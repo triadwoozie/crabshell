@@ -4,6 +4,14 @@ Breaking changes and notable fixes between Crabshell releases.
 
 From 1.0.0 onward, Crabshell follows SemVer: `1.x` minor and patch releases stay backwards-compatible, and Cargo keeps your config's `Cargo.toml` on the `1.x` line until you choose to bump to a new major version. Check the entries below before crossing a major release (or upgrading from `0.x`).
 
+## 1.0.1
+
+- Evict cached images of 1 MiB or more once the shell settles at idle (and drop pictures of 64 KiB or more when their `Image` widget drops), holding cold redraws until decoding finishes so wallpaper transitions do not flash.
+- Exclude software Vulkan ICDs (Lavapipe, SwiftShader) via `VK_DRIVER_FILES` and Mesa EGL via `__EGL_VENDOR_LIBRARY_FILENAMES` when a hardware driver is installed, preventing `libLLVM.so` (`NODELETE`) from staying pinned in RSS after `close_gpu()`. Child spawns strip these overrides.
+- Build configs with `opt-level = "s"`, `codegen-units = 16`, and `debug = "line-tables-only"` to shrink resident `.text` and binary size without slowing incremental reloads.
+- Place programs launched via `cx.desktop_entries().launch()`, `launch_action()`, and `cx.exec_detached()` into transient systemd user scopes under `app.slice` when systemd is on the session bus, so restarting `crabshell.service` leaves launched apps running.
+- Added `crabshell cleanup` / `crabshell cleanup --prune` for older config backups and a build cache size warning (configurable via `CRABSHELL_CACHE_WARN_MIB`).
+
 ## 1.0.0
 
 ### Upgrade from 0.x
