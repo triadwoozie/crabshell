@@ -867,7 +867,10 @@ impl Home {
   fn edit(&self, change: impl FnOnce(String) -> String) {
     let main = self.config().join("src/main.rs");
     let code = std::fs::read_to_string(&main).expect("the fake");
-    std::fs::write(&main, change(code)).expect("edited");
+    // Atomic rename so cargo never sees a 0-byte truncated main.rs mid-write.
+    let tmp = self.config().join("src/.main.rs.tmp");
+    std::fs::write(&tmp, change(code)).expect("edited");
+    std::fs::rename(&tmp, &main).expect("renamed");
   }
 
   /// The process ids the fake wrote when told to save.
@@ -924,7 +927,7 @@ fn an_edit_starts_the_new_build_beside_the_old_shell_until_it_is_ready() {
   let first = home.wait_for_starts(1, Duration::from_secs(60))[0].1;
   // Two saves close together build once.
   home.edit(|code| code + "// an edit\n");
-  std::thread::sleep(Duration::from_millis(100));
+  std::thread::sleep(Duration::from_millis(50));
   home.edit(|code| code + "// another\n");
   let starts = home.wait_for_starts(2, Duration::from_secs(60));
   assert_eq!(starts.len(), 2, "{starts:?}");

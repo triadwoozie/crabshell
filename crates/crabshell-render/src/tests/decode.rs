@@ -131,9 +131,9 @@ fn a_mask_takes_over_a_job_for_the_same_picture_and_it_is_decoded_once() {
   let mask = fixture("disc.png").display().to_string().leak();
   // A large blur first keeps the worker busy, so the second job waits.
   let busy = Image::new(fixture("stripes.jpg"))
-    .width(400)
-    .height(400)
-    .blur(30.0);
+    .width(1200)
+    .height(1200)
+    .blur(60.0);
   let masked = Stack::new()
     .style(
       Style::new()
@@ -148,7 +148,7 @@ fn a_mask_takes_over_a_job_for_the_same_picture_and_it_is_decoded_once() {
         .fit(Fit::Fill),
     );
   let row = Row::new().align(Align::Start).child(busy).child(masked);
-  let window = scene.window(scene.panel().child(row), 700.0, 400.0);
+  let window = scene.window(scene.panel().child(row), 1500.0, 1200.0);
   scene.full(&window, 1.0);
   let (blurred, disc) = (image_id(&window, &[0, 0]), image_id(&window, &[0, 1, 0]));
   let mut taken: BTreeSet<u64> = scene.renderer.take_decoded().into_iter().collect();
