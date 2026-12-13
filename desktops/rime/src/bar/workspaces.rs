@@ -71,12 +71,8 @@ fn notif_bell(cx: &Cx, ui: Ui) -> Stack {
     move || if hovered.get() { 1.15 } else { 1.0 },
     move || t.bouncy(),
   );
-  let has_unread = cx.memo(move || notifs.history.with(|h| !h.is_empty()));
-  let has_critical = cx.memo(move || {
-    notifs
-      .history
-      .with(|h| h.iter().any(|n| n.urgency == Urgency::Critical))
-  });
+  let has_unread = cx.memo(move || notifs.has_unread());
+  let has_critical = cx.memo(move || notifs.has_unread_critical());
   let icon = move || {
     if notifs.dnd.get() {
       0xF009B // md-bell_off
