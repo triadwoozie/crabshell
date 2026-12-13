@@ -20,7 +20,7 @@ pub fn toasts(cx: &Cx, output: &Output) -> PanelWindow {
   let right = cx.animate(
     move || {
       if ui.is_open(Panel::Cc) {
-        460.0
+        super::cc::WIDTH as f32 + (theme::GAP * 3) as f32
       } else {
         theme::GAP as f32
       }

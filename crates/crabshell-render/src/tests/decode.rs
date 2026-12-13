@@ -511,6 +511,22 @@ fn trim_idle_images_evicts_large_pictures_and_keeps_small_and_preloaded_ones() {
           .height(200)
           .fit(Fit::Fill)
       },
+    ))
+    .child(Row::new().children_keyed(
+      move || {
+        if keep_dropped.get() {
+          vec![()]
+        } else {
+          Vec::new()
+        }
+      },
+      |_| (),
+      move |_, _| {
+        Image::new(fixture("bands.png"))
+          .width(520)
+          .height(520)
+          .fit(Fit::Fill)
+      },
     ));
   let window = scene.window(scene.panel().child(stack), 600.0, 600.0);
   scene.renderer.load_images(&window.view(), 1.0);
@@ -519,26 +535,24 @@ fn trim_idle_images_evicts_large_pictures_and_keeps_small_and_preloaded_ones() {
   let big = 600 * 600 * 4;
   let small = 60 * 60 * 4;
   let thumb = 200 * 200 * 4;
-  assert_eq!(scene.renderer.cached_bytes(), 2 * big + small + thumb);
+  let dropped_big = 520 * 520 * 4;
+  assert_eq!(
+    scene.renderer.cached_bytes(),
+    2 * big + small + thumb + dropped_big
+  );
   assert_eq!(
     scene.renderer.cached_icons(),
-    5,
-    "four pictures plus one failure"
+    6,
+    "five pictures plus one failure"
   );
 
-  // Idle eviction drops the non-preloaded 600x600 picture, keeping the
-  // small picture, the 200x200 live thumbnail, the preloaded 600x600 and
-  // the failure marker.
-  scene.renderer.trim_idle_images();
-  assert_eq!(scene.renderer.cached_bytes(), big + small + thumb);
-  assert_eq!(scene.renderer.cached_icons(), 4);
-
-  // Dropping the 200x200 image widget frees its picture on the next idle trim.
+  // Dropping the keyed children drops the >= 1 MiB picture immediately while
+  // keeping the < 1 MiB thumbnail warm for reopening pickers.
   keep_dropped.set(false);
   scene.frame(&window);
   scene.renderer.trim_idle_images();
-  assert_eq!(scene.renderer.cached_bytes(), big + small);
-  assert_eq!(scene.renderer.cached_icons(), 3);
+  assert_eq!(scene.renderer.cached_bytes(), big + small + thumb);
+  assert_eq!(scene.renderer.cached_icons(), 4);
 }
 
 #[test]
@@ -565,9 +579,11 @@ fn a_transition_after_idle_eviction_waits_for_both_pictures_with_blank_wait() {
   let mut buffer = Buffer::new(&window, 1.0);
   let id = image_id(&window, &[0, 0]);
 
+  // First draw of a brand-new image waits for pictures (covered by the first-
+  // frame hold) without setting `blank_wait`.
   scene.draw(&window, &mut history, &mut buffer);
   assert!(scene.renderer.waits_for_pictures());
-  assert!(scene.renderer.blank_wait());
+  assert!(!scene.renderer.blank_wait());
   while scene.renderer.decoding() {
     wait(&mut scene);
   }
@@ -608,5 +624,55 @@ fn a_transition_after_idle_eviction_waits_for_both_pictures_with_blank_wait() {
   assert!(!scene.renderer.waits_for_pictures());
   assert!(!scene.renderer.blank_wait());
   assert_eq!(buffer.pixel(10, 10)[3], 255);
+  idle(&scene);
+}
+
+#[test]
+fn a_brand_new_image_on_a_later_draw_does_not_set_blank_wait() {
+  let mut scene = scene();
+  let show_second = scene.cx.signal(false);
+  let row = Row::new()
+    .align(Align::Start)
+    .child(
+      Image::new(fixture("stripes.png"))
+        .width(300)
+        .height(300)
+        .fit(Fit::Fill),
+    )
+    .children_keyed(
+      move || if show_second.get() { vec![()] } else { vec![] },
+      |_| (),
+      |_, _| {
+        Image::new(fixture("disc.png"))
+          .width(300)
+          .height(300)
+          .fit(Fit::Fill)
+      },
+    );
+  let window = scene.window(scene.panel().child(row), 600.0, 300.0);
+  let mut history = crate::DamageHistory::new();
+  let mut buffer = Buffer::new(&window, 1.0);
+
+  scene.draw(&window, &mut history, &mut buffer);
+  while scene.renderer.decoding() {
+    wait(&mut scene);
+  }
+  window.repaint_image(image_id(&window, &[0, 0]));
+  scene.draw(&window, &mut history, &mut buffer);
+  assert!(!scene.renderer.waits_for_pictures());
+  assert!(!scene.renderer.blank_wait());
+
+  // Mounting a brand-new image widget later must decode without triggering
+  // `blank_wait`, so interactive windows like launchers and pickers keep
+  // committing frames instead of freezing on FIRST_FRAME_HOLD.
+  show_second.set(true);
+  scene.frame(&window);
+  scene.draw(&window, &mut history, &mut buffer);
+  assert!(scene.renderer.waits_for_pictures());
+  assert!(!scene.renderer.blank_wait());
+
+  while scene.renderer.decoding() {
+    wait(&mut scene);
+  }
   idle(&scene);
 }

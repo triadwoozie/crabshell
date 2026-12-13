@@ -754,7 +754,7 @@ impl Platform {
       }
       if damaged
         || surface.frames.pacing.waiting()
-        || surface.held.is_some()
+        || surface.held.as_ref().is_some_and(|hold| !hold.ended)
         || matches!(surface.role, Role::Lock(_))
       {
         all_settled = false;
@@ -843,12 +843,17 @@ impl Platform {
       let Some(hold) = &mut surface.held else {
         continue;
       };
-      if surface.commits > hold.commits {
+      if !hold.active || (!hold.ended && surface.commits > hold.commits) {
         if let Some(token) = hold.timer.take() {
           self.handle.remove(token);
         }
         surface.held = None;
         continue;
+      }
+      if surface.commits > hold.commits
+        && let Some(token) = hold.timer.take()
+      {
+        self.handle.remove(token);
       }
       if hold.timer.is_some() || hold.ended {
         continue;

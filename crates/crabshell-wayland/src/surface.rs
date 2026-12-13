@@ -233,8 +233,11 @@ pub(crate) struct Hold {
   pub(crate) commits: u64,
   /// The one-shot timer that ends the wait, while it runs.
   pub(crate) timer: Option<calloop::RegistrationToken>,
-  /// The timer fired: the next draw commits whatever it shows.
+  /// The timer fired: the next draw commits whatever it shows and doesn't
+  /// start another hold until the current wait clears.
   pub(crate) ended: bool,
+  /// Whether the latest draw still wanted a hold.
+  pub(crate) active: bool,
 }
 
 /// What a surface is to the compositor.
@@ -598,7 +601,9 @@ impl Surface {
         commits: *commits,
         timer: None,
         ended: false,
+        active: true,
       });
+      hold.active = true;
       if !hold.ended && hold.since.elapsed() < FIRST_FRAME_HOLD {
         // Not shown, so the next draw, when they come in, repaints all.
         slot.age = BufferAge::default();
@@ -606,6 +611,9 @@ impl Surface {
         frames.pacing.held();
         return false;
       }
+      hold.ended = true;
+    } else if let Some(hold) = held {
+      hold.active = false;
     }
     // Not `self.wl_surface()`: `frames` is borrowed from `self`.
     let surface = match &self.role {

@@ -514,9 +514,7 @@ fn run(service: &Service, app: &DesktopEntry, exec: &str, token: Option<&str>) {
     activation::set_env(&mut command, token);
   }
   // A failure is logged there.
-  if let Ok(pid) = spawn::spawn(shared, &mut command) {
-    spawn::move_to_systemd_scope(shared, pid, &app.id, &app.name);
-  }
+  let _ = spawn::spawn_scoped(shared, &mut command, &app.id, &app.name);
 }
 
 /// `cx.desktop_entries()`.

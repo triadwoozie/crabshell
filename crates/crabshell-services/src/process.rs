@@ -252,15 +252,14 @@ pub(crate) fn exec_detached(cx: &Cx, command: impl IntoCommand) {
     if let Some(token) = &token {
       activation::set_env(&mut command, token);
     }
+    let program = command.get_program();
+    let name = std::path::Path::new(program)
+      .file_name()
+      .unwrap_or(program)
+      .to_string_lossy()
+      .into_owned();
     // Logged there.
-    if let Ok(pid) = spawn::spawn(&shared, &mut command) {
-      let program = command.get_program();
-      let name = std::path::Path::new(program)
-        .file_name()
-        .unwrap_or(program)
-        .to_string_lossy();
-      spawn::move_to_systemd_scope(&shared, pid, &name, &name);
-    }
+    let _ = spawn::spawn_scoped(&shared, &mut command, &name, &name);
   });
 }
 

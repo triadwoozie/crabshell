@@ -201,6 +201,9 @@ fn check_builds_dependencies_optimized_without_a_profile_in_the_config() {
     "profile.dev.package.\"*\".debug-assertions=false",
     "profile.dev.package.\"*\".overflow-checks=false",
     "profile.dev.package.\"*\".debug=\"line-tables-only\"",
+    "profile.dev.package.\"tiny-skia\".opt-level=3",
+    "profile.dev.package.\"png\".opt-level=3",
+    "profile.dev.package.\"crabshell-render\".opt-level=3",
   ] {
     assert!(
       said.contains(&format!("--config\n{setting}\n")),

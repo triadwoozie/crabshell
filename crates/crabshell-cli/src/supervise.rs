@@ -1568,34 +1568,38 @@ fn timed_build(config: &Path, target: &Path) -> Result<Built, String> {
   built
 }
 
-/// glibc's tunable that keeps its threshold for using `mmap` where it is.
-/// By default the threshold rises to the size of each large block freed,
-/// so after a wallpaper is decoded the next one's buffers come from the
-/// heap and stay there: tens of MiB for a 4K image. The shell's own
-/// `spawn` takes it out of what it starts. A shell started without the
-/// supervisor starts itself again with crabshell-services'
-/// `shell_tunables`, which a test keeps this in step with; set here, the
-/// shell skips that.
-pub(crate) const TUNABLE: &str = "glibc.malloc.mmap_threshold=131072";
+/// glibc tunables for the shell: fix the `mmap` threshold so large decoded
+/// pictures don't lift it and stay on the heap, and cap per-thread arenas at
+/// 2 so short-lived GPU and decode threads don't scatter freed memory across
+/// dozens of 64 MiB arenas on high-core CPUs. The shell's own `spawn` takes
+/// it out of what it starts. A shell started without the supervisor starts
+/// itself again with crabshell-services' `shell_tunables`, which a test
+/// keeps this in step with; set here, the shell skips that.
+const MMAP_TUNABLE: &str = "glibc.malloc.mmap_threshold=131072";
+const ARENA_TUNABLE: &str = "glibc.malloc.arena_max=2";
+#[cfg(test)]
+pub(crate) const TUNABLE: &str = "glibc.malloc.mmap_threshold=131072:glibc.malloc.arena_max=2";
 
-/// `GLIBC_TUNABLES` for the shell: `old` with [`TUNABLE`] added, unless it
-/// sets that threshold already.
+/// `GLIBC_TUNABLES` for the shell: `old` with whichever of [`MMAP_TUNABLE`]
+/// and [`ARENA_TUNABLE`] it doesn't set already.
 pub(crate) fn tunables(old: Option<std::ffi::OsString>) -> std::ffi::OsString {
-  match old {
-    Some(old)
-      if old
-        .to_string_lossy()
-        .contains("glibc.malloc.mmap_threshold") =>
-    {
-      old
+  let current = old.as_deref().map(|value| value.to_string_lossy());
+  let has_mmap = current
+    .as_deref()
+    .is_some_and(|value| value.contains("glibc.malloc.mmap_threshold"));
+  let has_arena = current
+    .as_deref()
+    .is_some_and(|value| value.contains("glibc.malloc.arena_max"));
+  let mut out = old.filter(|value| !value.is_empty()).unwrap_or_default();
+  for (present, entry) in [(has_mmap, MMAP_TUNABLE), (has_arena, ARENA_TUNABLE)] {
+    if !present {
+      if !out.is_empty() {
+        out.push(":");
+      }
+      out.push(entry);
     }
-    Some(mut old) if !old.is_empty() => {
-      old.push(":");
-      old.push(TUNABLE);
-      old
-    }
-    _ => TUNABLE.into(),
   }
+  out
 }
 
 /// Environment overrides that keep Vulkan probing from loading software

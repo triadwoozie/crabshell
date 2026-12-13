@@ -459,13 +459,23 @@ fn the_shell_gets_a_fixed_mmap_threshold_added_to_the_users_tunables() {
   assert_eq!(tunables(None), TUNABLE);
   assert_eq!(tunables(Some("".into())), TUNABLE);
   assert_eq!(
-    tunables(Some("glibc.malloc.arena_max=2".into())),
-    format!("glibc.malloc.arena_max=2:{TUNABLE}").as_str()
+    tunables(Some("glibc.malloc.arena_max=4".into())),
+    "glibc.malloc.arena_max=4:glibc.malloc.mmap_threshold=131072"
   );
-  let own = "glibc.malloc.mmap_threshold=65536";
+  assert_eq!(
+    tunables(Some("glibc.malloc.mmap_threshold=65536".into())),
+    "glibc.malloc.mmap_threshold=65536:glibc.malloc.arena_max=2"
+  );
+  let own = "glibc.malloc.mmap_threshold=65536:glibc.malloc.arena_max=4";
   assert_eq!(tunables(Some(own.into())), own, "the user's own wins");
   // What a shell started without the supervisor gives itself.
-  for old in [None, Some(""), Some("glibc.malloc.arena_max=2"), Some(own)] {
+  for old in [
+    None,
+    Some(""),
+    Some("glibc.malloc.arena_max=4"),
+    Some("glibc.malloc.mmap_threshold=65536"),
+    Some(own),
+  ] {
     let old = old.map(std::ffi::OsString::from);
     let own = crabshell_services::shell_tunables(old.clone()).or(old.clone());
     assert_eq!(Some(tunables(old)), own);

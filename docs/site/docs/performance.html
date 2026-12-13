@@ -100,18 +100,35 @@
               <td>261.2 MiB / 186.3 MiB</td>
             </tr>
             <tr>
-              <th scope="row">Closed after use</th>
-              <td>66.5 MiB / 49.6 MiB</td>
+              <th scope="row">Closed after use (6x opens)</th>
+              <td>59.2 MiB / 40.0 MiB</td>
             </tr>
           </tbody>
         </table>
         <p>
           Closing the picker unloads the GPU device and its driver libraries,
-          leaving only the allocator arenas grown during the open (~20 MiB over
-          pre-open idle) and waking once a minute for the clock. The device
-          opens on a helper thread each time the picker opens. The picker draws
-          on the CPU until the device is ready.
+          calls glibc <code>malloc_trim(0)</code> on Linux to return freed
+          Vulkan arenas to the OS (holding ~40 MiB PSS across repeated opens
+          with picker card thumbnails kept warm, vs ~90 MiB PSS before), and
+          wakes once a minute for the clock. The device opens on a helper thread
+          each time the picker opens. The picker draws on the CPU until the
+          device is ready.
         </p>
+        <div class="warn">
+          <p class="callout-title">
+            Single unsafe FFI call for glibc heap trimming
+          </p>
+          <p>
+            Reclaiming freed Vulkan and decoder heap pages after closing the GPU
+            renderer or evicting idle images relies on a single scoped
+            <code>unsafe</code> FFI call to Linux glibc's
+            <code>malloc_trim(0)</code> in
+            <code>crabshell-render/src/trim.rs</code> (no-op on musl and
+            non-Linux targets), paired with
+            <code>glibc.malloc.arena_max=2</code>. All other crates keep
+            <code>#![forbid(unsafe_code)]</code>.
+          </p>
+        </div>
         <p>
           In 16 opens on a busy machine, the first frame came 7 to 64 ms after
           the request, or 0.3 to 0.4 s the first time. Back-to-back IPC calls
@@ -231,15 +248,17 @@
           animating, no keyboard focus, no lock surface), cached pictures of 1
           MiB or more are evicted because their pixels already live in the
           committed <code>wl_shm</code> buffers, freeing ~8 MiB per 1080p
-          wallpaper while keeping small icons, thumbnails and
-          <code>preload(true)</code> images warm. Dropping an
-          <code>Image</code> widget also frees pictures of 64 KiB or more right
+          wallpaper while keeping small icons, picker card thumbnails (&lt; 1
+          MiB) and <code>preload(true)</code> images warm. Dropping an
+          <code>Image</code> widget also frees pictures of 1 MiB or more right
           away. If an evicted picture is needed again on a redraw or transition,
           the surface holds its commit until the worker decodes it so nothing
-          flashes blank. <code>decode_size</code> saves time on filters, not
-          memory. <code>thumbnail((w, h))</code> saves the read: the image reads
-          the file's freedesktop thumbnail, at most 1024 pixels a side, and
-          makes it once if it is missing.
+          flashes blank (brand-new <code>Image</code> widgets added to an
+          already-shown window don't hold commits).
+          <code>decode_size</code> saves time on filters, not memory.
+          <code>thumbnail((w, h))</code> saves the read: the image reads the
+          file's freedesktop thumbnail, at most 1024 pixels a side, and makes it
+          once if it is missing.
           <a href="windows.html#wall-picker"><code>WallPicker</code></a> cards
           do this: for 16 8K JPEGs on a 1080p output, an open after the first
           takes 0.25 s of CPU and peaks at 37 MiB, against 5 s and 141 MiB when
@@ -259,12 +278,16 @@
         </p>
         <p>
           The supervisor starts the shell with glibc's
-          <code>mmap</code> threshold fixed at 128 KiB, and a shell started any
-          other way starts itself again with it, so code in
-          <code>main</code> before <code>crabshell::run</code> runs twice.
-          Without it, glibc keeps a replaced wallpaper's buffers in the heap: 41
-          MiB for a 4K picture. A setuid shell can't start itself again, so it
-          logs why and runs without.
+          <code>mmap</code> threshold fixed at 128 KiB and
+          <code>arena_max</code> capped at 2, and a shell started any other way
+          starts itself again with them, so code in <code>main</code> before
+          <code>crabshell::run</code> runs twice. Without
+          <code>mmap_threshold</code>, glibc keeps a replaced wallpaper's
+          buffers in the heap (41 MiB for a 4K picture); without
+          <code>arena_max=2</code>, short-lived GPU and decode threads scatter
+          freed memory across dozens of 64 MiB arenas on high-core CPUs. A
+          setuid shell can't start itself again, so it logs why and runs
+          without.
         </p>
         <h2 id="desktop-entries">Desktop entries</h2>
         <p>

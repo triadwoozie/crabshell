@@ -307,6 +307,7 @@ impl Renderer {
     #[cfg(feature = "gpu")]
     if self.gpu.take().is_some() {
       tracing::info!("closed the GPU renderer");
+      crate::trim::heap();
     }
   }
 
@@ -531,10 +532,13 @@ impl Renderer {
   /// Drops large cached images (>= 1 MiB) once the shell is idle, keeping
   /// small icons, preloaded images, playing GIFs and failure markers.
   pub fn trim_idle_images(&mut self) {
-    self.icons.trim_idle_images();
+    let evicted = self.icons.trim_idle_images();
     #[cfg(feature = "gpu")]
     if let Some(gpu) = &mut self.gpu {
       gpu.trim_idle_images();
+    }
+    if evicted {
+      crate::trim::heap();
     }
   }
 

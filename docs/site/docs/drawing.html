@@ -907,8 +907,10 @@ cx.lazy_window(
             while the picker was closed. Crabshell filters out software Vulkan
             ICDs (Lavapipe) and Mesa EGL when a hardware driver is installed so
             <code>libLLVM.so</code> never loads. After the picker closes, the
-            driver libraries unload and the shell keeps about 20 MiB more RSS
-            than before it opened from grown allocator arenas.
+            driver libraries unload and Crabshell trims freed glibc heap pages
+            (via <code>malloc_trim(0)</code> on Linux), holding ~59 MiB RSS (~40
+            MiB PSS) across repeated opens with picker thumbnails kept warm
+            instead of climbing past 90 to 105 MiB.
           </p>
         </div>
         <h2 id="shaders">Custom WGSL shaders</h2>

@@ -15,13 +15,15 @@ pub(crate) fn cargo() -> OsString {
 /// What every build and check adds to the config's own profile, so a
 /// config needs none: dependencies and the config itself built with
 /// `opt-level = "s"`, `codegen-units = 16`, and `debug = "line-tables-only"`,
-/// plus no debug assertions or overflow checks on dependencies. That cuts
+/// plus no debug assertions or overflow checks on dependencies, while keeping
+/// `opt-level = 3` on the hot CPU rasterization, image-decoding, and glyph
+/// crates whose pixel loops rely on SIMD auto-vectorization. That cuts
 /// resident `.text` and binary size substantially compared to `opt-level = 3`
-/// and dev's 256 codegen units while keeping backtraces line-accurate and
-/// incremental reloads around a second. Cargo lets these beat the same keys
-/// in the config's `Cargo.toml`; a `[profile.dev.package.<name>]` there still
-/// wins for that package.
-pub(crate) const PROFILE: [&str; 7] = [
+/// across the whole graph while matching `opt-level = 3` frame and decode
+/// speed and keeping incremental reloads around a second. Cargo lets these
+/// beat the same keys in the config's `Cargo.toml`; a
+/// `[profile.dev.package.<name>]` there still wins for that package.
+pub(crate) const PROFILE: [&str; 20] = [
   "profile.dev.opt-level=\"s\"",
   "profile.dev.codegen-units=16",
   "profile.dev.debug=\"line-tables-only\"",
@@ -29,6 +31,19 @@ pub(crate) const PROFILE: [&str; 7] = [
   "profile.dev.package.\"*\".debug-assertions=false",
   "profile.dev.package.\"*\".overflow-checks=false",
   "profile.dev.package.\"*\".debug=\"line-tables-only\"",
+  "profile.dev.package.\"tiny-skia\".opt-level=3",
+  "profile.dev.package.\"tiny-skia-path\".opt-level=3",
+  "profile.dev.package.\"png\".opt-level=3",
+  "profile.dev.package.\"fdeflate\".opt-level=3",
+  "profile.dev.package.\"flate2\".opt-level=3",
+  "profile.dev.package.\"miniz_oxide\".opt-level=3",
+  "profile.dev.package.\"zune-jpeg\".opt-level=3",
+  "profile.dev.package.\"image-webp\".opt-level=3",
+  "profile.dev.package.\"gif\".opt-level=3",
+  "profile.dev.package.\"swash\".opt-level=3",
+  "profile.dev.package.\"resvg\".opt-level=3",
+  "profile.dev.package.\"crabshell-render\".opt-level=3",
+  "profile.dev.package.\"vello_encoding\".opt-level=3",
 ];
 
 /// `cargo <subcommand>` on the config in `config`, built into `target`

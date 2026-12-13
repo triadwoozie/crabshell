@@ -287,8 +287,8 @@
           offscreen through <a href="https://docs.rs/vello">vello</a> on
           <a href="https://docs.rs/wgpu">wgpu</a>, crops to the dirty region's
           bounds and packs the pixels back into the same shared-memory buffer.
-          That keeps Wayland in pure Rust, and every crate forbids
-          <code>unsafe</code>. On an integrated Radeon GPU, a 1080p 15-card
+          That keeps Wayland in pure Rust without <code>libwayland-client</code>
+          or GPU surface FFI. On an integrated Radeon GPU, a 1080p 15-card
           slanted wallpaper picker takes 4.9 ms to draw, against 28 ms on the
           CPU (about 53 MiB RSS once Vulkan initializes; 0 bytes added to
           default CPU builds).
@@ -491,11 +491,29 @@
           </tbody>
         </table>
         <p>
-          Every crate forbids <code>unsafe</code>, and Wayland is spoken in pure
+          Every workspace crate except <code>crabshell-render</code> uses
+          <code>#![forbid(unsafe_code)]</code>, and Wayland is spoken in pure
           Rust. Four system libraries are linked: fontconfig, libpulse,
           libxkbcommon and PAM. Dependencies must be MIT, Apache-2.0, BSD, ISC,
           Zlib or Unicode licensed, which CI checks on every push.
         </p>
+        <div class="warn">
+          <p class="callout-title">
+            Single unsafe exception: Linux glibc malloc_trim(0)
+          </p>
+          <p>
+            <code>crabshell-render</code> uses
+            <code>#![deny(unsafe_code)]</code> with one scoped
+            <code>#[allow(unsafe_code)]</code> in
+            <code>crates/crabshell-render/src/trim.rs</code> to call Linux
+            glibc's <code>malloc_trim(0)</code> (a no-op on non-glibc targets)
+            after closing the GPU renderer or evicting large idle images. That
+            returns freed Vulkan and decoder heap arenas to the OS instead of
+            leaving 30 to 55 MiB resident in RSS; no other
+            <code>unsafe</code> code is permitted in Crabshell (outside
+            <code>wayland-scanner</code>'s generated Hyprland bindings).
+          </p>
+        </div>
       </article>
     </main>
   </body>

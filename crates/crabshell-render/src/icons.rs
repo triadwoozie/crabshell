@@ -33,14 +33,11 @@ const RECENT: u64 = 16;
 /// what no recent draw used is dropped: a slideshow's pictures add up.
 const MAX_CACHED_BYTES: usize = 32 * 1024 * 1024;
 
-/// The smallest cached picture evicted when the shell goes idle: a 512 by
-/// 512 picture, 1 MiB. Small icons and thumbnails stay warm, while full-screen
-/// wallpapers don't keep a duplicate copy beside their `wl_shm` buffer.
+/// The smallest cached picture evicted when the shell goes idle or when its
+/// `Image` widget drops: a 512 by 512 picture, 1 MiB. Small icons and
+/// picker card thumbnails stay warm, while full-screen wallpapers don't keep
+/// a duplicate copy beside their `wl_shm` buffer.
 pub(crate) const IDLE_IMAGE_BYTES: usize = 1024 * 1024;
-
-/// The smallest picture dropped immediately when the `Image` widget showing
-/// it is dropped (such as closing a wallpaper picker): 128 by 128, 64 KiB.
-const DROPPED_IMAGE_BYTES: usize = 64 * 1024;
 
 /// The largest SVG file read, in bytes.
 const MAX_SVG_BYTES: u64 = 1024 * 1024;
@@ -1119,14 +1116,20 @@ impl Icons {
       shown.window = self.window;
       match self.leaving(image, key, size, scale) {
         Leaving::Ready(key) => Some(key),
-        Leaving::None | Leaving::Empty | Leaving::Pending => None,
+        Leaving::Pending => {
+          self.blank_wait = true;
+          return None;
+        }
+        Leaving::None | Leaving::Empty => None,
       }
     };
     let Some(before) = left
       .or_else(|| self.cached_other_size(key))
       .or_else(|| self.shows.get(&image.id).map(|(shown, _)| shown.clone()))
     else {
-      self.blank_wait = true;
+      // Brand-new image widget with nothing shown before: don't hold
+      // redraws of an already-committed window (e.g. scrolling cards or
+      // launcher rows); first-frame hold still covers `commits == 0`.
       return None;
     };
     let Some(entry) = self.cache.get_mut(&before) else {
@@ -1669,7 +1672,7 @@ impl Icons {
         && self
           .cache
           .get(&shown)
-          .is_some_and(|entry| frame_bytes(entry) >= DROPPED_IMAGE_BYTES)
+          .is_some_and(|entry| frame_bytes(entry) >= IDLE_IMAGE_BYTES)
       {
         gone.push((id, shown));
       }
@@ -1751,7 +1754,8 @@ impl Icons {
   /// markers. Already-drawn windows keep their pixels in their `wl_shm`
   /// buffers, so dropping the duplicate `Pixmap` frees the RAM until a draw
   /// needs the picture again.
-  pub(crate) fn trim_idle_images(&mut self) {
+  pub(crate) fn trim_idle_images(&mut self) -> bool {
+    let before = self.cache.len();
     self.let_go_of_left_pictures();
     self.drop_unreachable_pixels();
     self
@@ -1769,13 +1773,14 @@ impl Icons {
       )
       .cloned()
       .collect();
-    let before = self.cache.len();
     self.cache.retain(|key, entry| {
       entry.frames.is_none() || frame_bytes(entry) < IDLE_IMAGE_BYTES || protected.contains(key)
     });
-    if self.cache.len() != before {
+    let evicted = self.cache.len() < before;
+    if evicted {
       self.memo = None;
     }
+    evicted
   }
 }
 

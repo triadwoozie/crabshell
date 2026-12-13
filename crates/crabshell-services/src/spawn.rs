@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::rc::Rc;
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use calloop::Interest;
 use rustix::process::{Pid, PidfdFlags};
@@ -40,6 +41,155 @@ pub(crate) fn spawn(shared: &Rc<Shared>, command: &mut Command) -> io::Result<u3
   let pid = child.id();
   reap(shared, child, program);
   Ok(pid)
+}
+
+/// Starts `command` apart from the shell inside a transient systemd user
+/// scope under `app.slice` when systemd is active.
+///
+/// When `systemd-run` and a live systemd user manager are present on the real
+/// session bus, wraps the launch with `systemd-run --user --scope` so the
+/// process enters its scope before `exec`: fast-forking apps (such as
+/// Electron/Chromium zygotes) inherit the scope from their first millisecond
+/// and never leave child processes stranded in the shell's service cgroup.
+/// Otherwise spawns directly and falls back to an asynchronous D-Bus
+/// `StartTransientUnit` call when a session bus is configured.
+pub(crate) fn spawn_scoped(
+  shared: &Rc<Shared>,
+  command: &mut Command,
+  label: &str,
+  description: &str,
+) -> io::Result<u32> {
+  if let Some(systemd_run) = real_systemd_run(shared)
+    && let Some(mut wrapped) = wrap_with_systemd_run(&systemd_run, command, label, description)
+  {
+    return spawn(shared, &mut wrapped);
+  }
+  let pid = spawn(shared, command)?;
+  move_to_systemd_scope(shared, pid, label, description);
+  Ok(pid)
+}
+
+/// Returns `systemd-run`'s path when the shell runs against the real host
+/// session bus and a systemd user manager socket is live. Skips fake test
+/// buses and non-systemd hosts.
+fn real_systemd_run(shared: &Shared) -> Option<PathBuf> {
+  let configured = shared.config.session_bus.as_ref()?;
+  let host = zbus::Address::session().ok()?;
+  if configured != &host {
+    return None;
+  }
+  let runtime = std::env::var_os("XDG_RUNTIME_DIR").filter(|dir| !dir.is_empty())?;
+  if !Path::new(&runtime).join("systemd/private").exists() {
+    return None;
+  }
+  find_executable(
+    OsStr::new("systemd-run"),
+    std::env::var_os("PATH").as_deref(),
+  )
+}
+
+/// Builds a `systemd-run --user --scope` wrapper command preserving
+/// `command`'s program, arguments, working directory, and environment.
+/// Returns `None` if `command`'s executable can't be resolved or if the
+/// command explicitly clears `XDG_RUNTIME_DIR` or `DBUS_SESSION_BUS_ADDRESS`.
+fn wrap_with_systemd_run(
+  systemd_run: &Path,
+  command: &mut Command,
+  label: &str,
+  description: &str,
+) -> Option<Command> {
+  let mut path_override: Option<Option<&OsStr>> = None;
+  for (key, value) in command.get_envs() {
+    if (key == OsStr::new("XDG_RUNTIME_DIR") || key == OsStr::new("DBUS_SESSION_BUS_ADDRESS"))
+      && value.is_none()
+    {
+      return None;
+    }
+    if key == OsStr::new("PATH") {
+      path_override = Some(value);
+    }
+  }
+  let env_path = std::env::var_os("PATH");
+  let search_path = match path_override {
+    Some(value) => value,
+    None => env_path.as_deref(),
+  };
+  if !program_resolvable(
+    command.get_program(),
+    command.get_current_dir(),
+    search_path,
+  ) {
+    return None;
+  }
+
+  static SEQ: AtomicU64 = AtomicU64::new(1);
+  let seq = SEQ.fetch_add(1, Ordering::Relaxed);
+  let unit = scope_unit_name_tag(label, &format!("{}-{seq}", std::process::id()));
+  let description = if description.is_empty() {
+    label
+  } else {
+    description
+  };
+
+  let mut wrapped = Command::new(systemd_run);
+  wrapped
+    .args([
+      "--user",
+      "--scope",
+      "--quiet",
+      "--slice=app.slice",
+      "--property=CollectMode=inactive-or-failed",
+    ])
+    .arg(format!("--unit={unit}"));
+  if !description.is_empty() {
+    wrapped.arg(format!("--description={description}"));
+  }
+  wrapped
+    .arg("--")
+    .arg(command.get_program())
+    .args(command.get_args());
+  if let Some(dir) = command.get_current_dir() {
+    wrapped.current_dir(dir);
+  }
+  for (key, value) in command.get_envs() {
+    match value {
+      Some(value) => {
+        wrapped.env(key, value);
+      }
+      None => {
+        wrapped.env_remove(key);
+      }
+    }
+  }
+  Some(wrapped)
+}
+
+/// Whether `program` resolves to an existing file either directly or on `path`.
+fn program_resolvable(program: &OsStr, cwd: Option<&Path>, path: Option<&OsStr>) -> bool {
+  let candidate = Path::new(program);
+  if program.to_string_lossy().contains('/') {
+    let resolved = if candidate.is_absolute() {
+      candidate.to_path_buf()
+    } else if let Some(dir) = cwd {
+      dir.join(candidate)
+    } else {
+      candidate.to_path_buf()
+    };
+    return resolved.is_file();
+  }
+  find_executable(program, path).is_some()
+}
+
+/// Finds `program` as a file in `path`.
+fn find_executable(program: &OsStr, path: Option<&OsStr>) -> Option<PathBuf> {
+  let path = path?;
+  for dir in std::env::split_paths(path) {
+    let candidate = dir.join(program);
+    if candidate.is_file() {
+      return Some(candidate);
+    }
+  }
+  None
 }
 
 /// Moves `pid` into a transient systemd user scope under `app.slice` when
@@ -125,9 +275,14 @@ fn systemd_absent_or_exited(error: &zbus::Error) -> bool {
 /// The XDG systemd transient scope unit name for `label` and `pid`,
 /// escaped as systemd requires and bounded to 255 bytes.
 pub(crate) fn scope_unit_name(label: &str, pid: u32) -> String {
+  scope_unit_name_tag(label, &pid.to_string())
+}
+
+/// Builds a bounded, systemd-escaped transient scope name ending in `-{tag}.scope`.
+fn scope_unit_name_tag(label: &str, tag: &str) -> String {
   const PREFIX: &str = "app-crabshell-";
   const MAX_UNIT_BYTES: usize = 255;
-  let suffix = format!("-{pid}.scope");
+  let suffix = format!("-{tag}.scope");
   let budget = MAX_UNIT_BYTES.saturating_sub(PREFIX.len() + suffix.len());
   let mut escaped = String::new();
   for (index, byte) in label.bytes().enumerate() {
@@ -152,12 +307,14 @@ pub(crate) fn scope_unit_name(label: &str, pid: u32) -> String {
   format!("{PREFIX}{escaped}{suffix}")
 }
 
-/// glibc's tunable that keeps its threshold for using `mmap` where it is.
-/// By default the threshold rises to the size of each large block freed,
-/// so after a wallpaper is decoded the next one's buffers come from the
-/// heap and stay there: tens of MiB for a 4K image. Kept in step with
+/// glibc tunables for the shell: fix the `mmap` threshold so large decoded
+/// pictures don't lift it and stay on the heap, and cap per-thread arenas at
+/// 2 so short-lived GPU and decode threads don't scatter freed memory across
+/// dozens of 64 MiB arenas on high-core CPUs. Kept in step with
 /// crabshell-cli's `supervise::TUNABLE`, which a test there checks.
-const TUNABLE: &str = "glibc.malloc.mmap_threshold=131072";
+const MMAP_TUNABLE: &str = "glibc.malloc.mmap_threshold=131072";
+const ARENA_TUNABLE: &str = "glibc.malloc.arena_max=2";
+const TUNABLE: &str = "glibc.malloc.mmap_threshold=131072:glibc.malloc.arena_max=2";
 
 /// Where a shell `crabshell::run` starts again leaves the time it first
 /// started, so its first frame is counted from then. Not passed on to
@@ -166,26 +323,32 @@ const TUNABLE: &str = "glibc.malloc.mmap_threshold=131072";
 pub const FIRST_START: &str = "CRABSHELL_STARTED";
 
 /// `GLIBC_TUNABLES` for the shell: `old` with the shell's fixed `mmap`
-/// threshold added, or `None` if it sets that threshold already.
-/// `crabshell::run` starts the shell again with it when the supervisor
-/// didn't, and [`spawn`] keeps it from the programs the shell starts.
+/// threshold and `arena_max` cap added for whichever is missing, or `None`
+/// if it sets both already. `crabshell::run` starts the shell again with it
+/// when the supervisor didn't, and [`spawn`] keeps it from the programs the
+/// shell starts.
 #[doc(hidden)]
 pub fn shell_tunables(old: Option<OsString>) -> Option<OsString> {
-  match old {
-    Some(old)
-      if old
-        .to_string_lossy()
-        .contains("glibc.malloc.mmap_threshold") =>
-    {
-      None
-    }
-    Some(mut old) if !old.is_empty() => {
-      old.push(":");
-      old.push(TUNABLE);
-      Some(old)
-    }
-    _ => Some(TUNABLE.into()),
+  let current = old.as_deref().map(|value| value.to_string_lossy());
+  let has_mmap = current
+    .as_deref()
+    .is_some_and(|value| value.contains("glibc.malloc.mmap_threshold"));
+  let has_arena = current
+    .as_deref()
+    .is_some_and(|value| value.contains("glibc.malloc.arena_max"));
+  if has_mmap && has_arena {
+    return None;
   }
+  let mut out = old.filter(|value| !value.is_empty()).unwrap_or_default();
+  for (present, entry) in [(has_mmap, MMAP_TUNABLE), (has_arena, ARENA_TUNABLE)] {
+    if !present {
+      if !out.is_empty() {
+        out.push(":");
+      }
+      out.push(entry);
+    }
+  }
+  Some(out)
 }
 
 /// Environment overrides that keep Vulkan probing from loading software
@@ -525,15 +688,19 @@ mod tests {
 
   #[test]
   fn the_shell_gets_a_fixed_mmap_threshold_added_to_the_users_tunables() {
-    use super::{TUNABLE, shell_tunables};
+    use super::{ARENA_TUNABLE, MMAP_TUNABLE, TUNABLE, shell_tunables};
     let tunables = |old: Option<&str>| shell_tunables(old.map(Into::into));
     assert_eq!(tunables(None), Some(TUNABLE.into()));
     assert_eq!(tunables(Some("")), Some(TUNABLE.into()));
     assert_eq!(
-      tunables(Some("glibc.malloc.arena_max=2")),
-      Some(format!("glibc.malloc.arena_max=2:{TUNABLE}").into())
+      tunables(Some("glibc.malloc.arena_max=4")),
+      Some(format!("glibc.malloc.arena_max=4:{MMAP_TUNABLE}").into())
     );
-    let own = "glibc.malloc.mmap_threshold=65536";
+    assert_eq!(
+      tunables(Some("glibc.malloc.mmap_threshold=65536")),
+      Some(format!("glibc.malloc.mmap_threshold=65536:{ARENA_TUNABLE}").into())
+    );
+    let own = "glibc.malloc.mmap_threshold=65536:glibc.malloc.arena_max=4";
     assert_eq!(tunables(Some(own)), None, "the user's own wins");
   }
 
@@ -653,5 +820,66 @@ mod tests {
         "{name} kept"
       );
     }
+  }
+
+  #[test]
+  fn wrap_with_systemd_run_preserves_command_and_skips_missing_or_stripped_env() {
+    use std::ffi::OsStr;
+    use std::path::Path;
+
+    let systemd_run = Path::new("/usr/bin/systemd-run");
+    let mut missing = Command::new("/nonexistent/crabshell-app");
+    assert!(
+      super::wrap_with_systemd_run(systemd_run, &mut missing, "app", "App").is_none(),
+      "missing binary falls back to direct spawn so io::Error is reported"
+    );
+
+    let mut stripped = Command::new("/bin/sh");
+    stripped.env_remove("XDG_RUNTIME_DIR");
+    assert!(
+      super::wrap_with_systemd_run(systemd_run, &mut stripped, "app", "App").is_none(),
+      "commands removing XDG_RUNTIME_DIR aren't wrapped"
+    );
+
+    let mut command = Command::new("/bin/sh");
+    command
+      .args(["-c", "echo hi"])
+      .current_dir("/tmp")
+      .env("FOO", "bar")
+      .env_remove("BAZ");
+    let wrapped =
+      super::wrap_with_systemd_run(systemd_run, &mut command, "t3-code", "T3 Code").expect("wraps");
+    assert_eq!(wrapped.get_program(), OsStr::new("/usr/bin/systemd-run"));
+    assert_eq!(wrapped.get_current_dir(), Some(Path::new("/tmp")));
+    let args: Vec<&str> = wrapped
+      .get_args()
+      .map(|arg| arg.to_str().expect("UTF-8"))
+      .collect();
+    assert_eq!(
+      &args[..5],
+      [
+        "--user",
+        "--scope",
+        "--quiet",
+        "--slice=app.slice",
+        "--property=CollectMode=inactive-or-failed",
+      ]
+    );
+    assert!(
+      args[5].starts_with("--unit=app-crabshell-t3\\x2dcode-") && args[5].ends_with(".scope"),
+      "{args:?}"
+    );
+    assert_eq!(args[6], "--description=T3 Code");
+    assert_eq!(&args[7..], ["--", "/bin/sh", "-c", "echo hi"]);
+    assert!(
+      wrapped
+        .get_envs()
+        .any(|(k, v)| k == OsStr::new("FOO") && v == Some(OsStr::new("bar")))
+    );
+    assert!(
+      wrapped
+        .get_envs()
+        .any(|(k, v)| k == OsStr::new("BAZ") && v.is_none())
+    );
   }
 }

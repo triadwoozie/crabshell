@@ -143,10 +143,12 @@ Button::new(Text::new("shot")).on_click(move |_cx| screenshot.restart())</code><
         <p>
           <code>cx.exec_detached(command)</code> starts a program that runs by
           itself, as a launcher does. The shell doesn't read its output or wait
-          for it, and when systemd runs on the session bus it moves the program
-          into its own transient user scope under <code>app.slice</code>, so it
-          keeps running across reloads and
-          <code>systemctl --user restart crabshell</code> without billing its
+          for it, and when systemd runs on the session it starts the program in
+          its own transient user scope under <code>app.slice</code> (via
+          <code>systemd-run --user --scope</code> before <code>exec</code>, with
+          an asynchronous D-Bus fallback), so the app and all of its child
+          processes keep running across reloads and
+          <code>systemctl --user restart crabshell</code> without billing their
           memory to the service.
         </p>
         <pre><code class="rs">Button::new(Text::new("Files")).on_click(|cx| cx.exec_detached(["nautilus"]))
@@ -224,9 +226,12 @@ let shown = cx.memo({
               <td>
                 Starts an application by its entry's <code>id</code>. A terminal
                 application runs through <code>xdg-terminal-exec</code>. When
-                systemd runs on the session bus, non-D-Bus launches move into
-                their own transient user scope under <code>app.slice</code> so
-                restarting <code>crabshell.service</code> leaves them running.
+                systemd runs on the session, non-D-Bus launches start inside
+                their own transient user scope under <code>app.slice</code> (via
+                <code>systemd-run --user --scope</code> before
+                <code>exec</code>, so multi-process apps such as browsers and
+                Electron keep every child process out of
+                <code>crabshell.service</code>).
               </td>
             </tr>
             <tr>

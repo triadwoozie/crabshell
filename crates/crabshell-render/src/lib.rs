@@ -60,7 +60,8 @@
 //! [Rendering](https://github.com/w0x7y/crabshell/blob/main/docs/design.md#rendering)
 //! section has the full rules.
 
-#![forbid(unsafe_code)]
+// Single approved `unsafe` exception lives in `trim::heap` (`malloc_trim(0)`).
+#![deny(unsafe_code)]
 #![warn(missing_docs)]
 
 mod animation;
@@ -76,6 +77,7 @@ mod icons;
 mod images;
 mod theme;
 mod thumbnails;
+mod trim;
 mod worker;
 
 #[cfg(test)]

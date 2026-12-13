@@ -257,9 +257,11 @@ end)</code></pre>
           gives you <code>systemctl --user restart crabshell</code> and sends
           the logs to <code>journalctl</code>. Applications launched with
           <code>cx.desktop_entries().launch()</code> or
-          <code>cx.exec_detached()</code> move into their own transient
-          <code>app.slice</code> scopes, so restarting the service leaves them
-          running and keeps their memory out of the service's cgroup.
+          <code>cx.exec_detached()</code> start inside their own transient
+          <code>app.slice</code> scopes (via
+          <code>systemd-run --user --scope</code> before <code>exec</code>), so
+          restarting the service leaves them and their child processes running
+          and keeps their memory out of the service's cgroup.
         </p>
         <div class="note">
           <p class="callout-title">Use one supervisor</p>

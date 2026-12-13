@@ -19,7 +19,7 @@ use crate::ui::{Panel, Ui};
 use drawers::Drawer;
 use slider::{ValueSlider, slider_row};
 
-const WIDTH: u32 = 376;
+pub(crate) const WIDTH: u32 = 376;
 const INNER: f32 = WIDTH as f32 - 28.0;
 
 /// A control center child that rises into place when the panel opens: it

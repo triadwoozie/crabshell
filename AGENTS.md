@@ -127,7 +127,9 @@ Everything runs on one thread: a calloop loop dispatches ready sources, runs `ru
 
 ## Taste
 
-- Every crate root has `#![forbid(unsafe_code)]`, a new crate's too, and tests and examples stay free of `unsafe`. If a task seems to need it, stop and explain why. The one accepted exception: the Hyprland protocol bindings `wayland-scanner` generates in crabshell-wayland hold `unsafe` that the lint doesn't see, as `wayland-protocols`' own do.
+- Every crate root except `crabshell-render` has `#![forbid(unsafe_code)]`, a new crate's too, and tests and examples stay free of `unsafe`. If a task seems to need it, stop and explain why. The two accepted exceptions:
+  1. The Hyprland protocol bindings `wayland-scanner` generates in `crabshell-wayland` hold `unsafe` that the lint doesn't see, as `wayland-protocols`' own do.
+  2. `crabshell-render` uses `#![deny(unsafe_code)]` with one scoped `#[allow(unsafe_code)]` in `crates/crabshell-render/src/trim.rs` (`trim::heap`) to call Linux glibc's `malloc_trim(0)` after `close_gpu` and idle image eviction so freed Vulkan and decoder heap arenas return to the OS. No other `unsafe` is allowed in `crabshell-render`.
 - `expect` is for internal invariants, with a message naming the invariant.
 - Dependencies come from the doc's crate table, declared once under `[workspace.dependencies]` with caret requirements (`"x.y.z"`) for external crates (`Cargo.lock` pins CI and binary builds) and exact `=x.y.z` pins only for sibling `crabshell-*` crates, and licensed MIT, Apache-2.0, BSD, ISC, Zlib or Unicode. That's why the icon theme lookup is in-house: `freedesktop-icons` pulls in an MPL-2.0 crate.
 - Work from specs: the Wayland protocol XML, the freedesktop specs, sway-ipc(7) and the PulseAudio docs. Quickshell is LGPL-3.0, so its source stays unread.
