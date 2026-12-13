@@ -470,6 +470,10 @@ fn the_shell_gets_a_fixed_mmap_threshold_added_to_the_users_tunables() {
     let own = crabshell_services::shell_tunables(old.clone()).or(old.clone());
     assert_eq!(Some(tunables(old)), own);
   }
+  assert_eq!(
+    crate::supervise::gpu_env(),
+    crabshell_services::shell_gpu_env()
+  );
 }
 
 #[test]

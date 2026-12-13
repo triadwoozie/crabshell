@@ -239,8 +239,9 @@
             does, longer on a busy machine. That window draws on the CPU until
             then, and repaints whole when it moves to the GPU. It closes with
             the last such window, so a picker that opens and closes pays this
-            each time. On an RTX 3080 Ti with NVIDIA's driver, the shell held 84
-            to 95 MiB after the first close, against 13.4 MiB before the first
+            each time. On an RTX 3080 Ti with NVIDIA's driver and a 1080p
+            wallpaper, the shell held 66.5 MiB RSS (49.6 MiB PSS) after the
+            first close, against 46.2 MiB RSS (29.6 MiB PSS) before the first
             open.
           </li>
           <li>

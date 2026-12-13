@@ -258,8 +258,10 @@ impl DesktopEntries {
   }
 
   /// Starts the application with ID `id`, on its own: in a process
-  /// group of its own, with no input or output, and in its `working_dir`
-  /// if it has one. A terminal app runs through `xdg-terminal-exec`. One
+  /// group of its own, in a transient systemd user scope under
+  /// `app.slice` when systemd is on the session bus, with no input or
+  /// output, and in its `working_dir` if it has one. A terminal app runs
+  /// through `xdg-terminal-exec`. One
   /// that is [`dbus_activatable`](DesktopEntry::dbus_activatable) is
   /// called with `org.freedesktop.Application.Activate` on the session
   /// bus, which starts it if it isn't running, and runs its `Exec` if
@@ -512,7 +514,9 @@ fn run(service: &Service, app: &DesktopEntry, exec: &str, token: Option<&str>) {
     activation::set_env(&mut command, token);
   }
   // A failure is logged there.
-  let _ = spawn::spawn(shared, &mut command);
+  if let Ok(pid) = spawn::spawn(shared, &mut command) {
+    spawn::move_to_systemd_scope(shared, pid, &app.id, &app.name);
+  }
 }
 
 /// `cx.desktop_entries()`.

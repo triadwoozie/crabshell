@@ -226,10 +226,11 @@ impl Frames {
 /// sends to be decoded, at most.
 pub(crate) const FIRST_FRAME_HOLD: std::time::Duration = std::time::Duration::from_millis(250);
 
-/// A window's first frame held back for the pictures its draw sent to be
-/// decoded.
+/// A window's frame held back for the pictures its draw sent to be decoded.
 pub(crate) struct Hold {
   pub(crate) since: std::time::Instant,
+  /// The commit count when the hold started; a later commit ends it.
+  pub(crate) commits: u64,
   /// The one-shot timer that ends the wait, while it runs.
   pub(crate) timer: Option<calloop::RegistrationToken>,
   /// The timer fired: the next draw commits whatever it shows.
@@ -588,15 +589,19 @@ impl Surface {
       return false;
     };
     // A first frame without its pictures would flash: a lock surface's
-    // locks the screen, and a wallpaper's shows only its background.
-    if *commits == 0 && renderer.waits_for_pictures() {
+    // locks the screen, and a wallpaper's shows only its background. A
+    // redraw whose evicted picture is decoding again with no fallback holds
+    // too, keeping the compositor's last committed frame on screen.
+    if renderer.waits_for_pictures() && (*commits == 0 || renderer.blank_wait()) {
       let hold = held.get_or_insert_with(|| Hold {
         since: std::time::Instant::now(),
+        commits: *commits,
         timer: None,
         ended: false,
       });
       if !hold.ended && hold.since.elapsed() < FIRST_FRAME_HOLD {
         // Not shown, so the next draw, when they come in, repaints all.
+        slot.age = BufferAge::default();
         frames.history = DamageHistory::new();
         frames.pacing.held();
         return false;

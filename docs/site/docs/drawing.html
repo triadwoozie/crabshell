@@ -902,10 +902,13 @@ cx.lazy_window(
             nothing moves. A shell used about 53 MiB on an AMD integrated GPU,
             against about 20 MiB on the CPU. With NVIDIA's driver, a config with
             every window on the GPU held 183.5 MiB and woke about 4 times a
-            second; with only its wallpaper picker on the GPU it held 17 MiB and
-            woke once a minute while the picker was closed. After the picker
-            closes, the shell keeps about 80 MiB more than before it opened: the
-            driver's libraries and some of its memory stay.
+            second; with only its wallpaper picker on the GPU it held 46.2 MiB
+            RSS (29.6 MiB PSS) with a 1080p wallpaper and woke once a minute
+            while the picker was closed. Crabshell filters out software Vulkan
+            ICDs (Lavapipe) and Mesa EGL when a hardware driver is installed so
+            <code>libLLVM.so</code> never loads. After the picker closes, the
+            driver libraries unload and the shell keeps about 20 MiB more RSS
+            than before it opened from grown allocator arenas.
           </p>
         </div>
         <h2 id="shaders">Custom WGSL shaders</h2>

@@ -522,6 +522,22 @@ impl Renderer {
     self.icons.waited()
   }
 
+  /// Whether the last draw had a decoding image with no fallback picture
+  /// cached, so the platform can hold a commit instead of flashing blank.
+  pub fn blank_wait(&self) -> bool {
+    self.icons.blank_wait()
+  }
+
+  /// Drops large cached images (>= 1 MiB) once the shell is idle, keeping
+  /// small icons, preloaded images, playing GIFs and failure markers.
+  pub fn trim_idle_images(&mut self) {
+    self.icons.trim_idle_images();
+    #[cfg(feature = "gpu")]
+    if let Some(gpu) = &mut self.gpu {
+      gpu.trim_idle_images();
+    }
+  }
+
   /// Caches the pictures decoded since the last call, logging each
   /// failure once, and returns the ids of the images that wait for them,
   /// for the platform to repaint with

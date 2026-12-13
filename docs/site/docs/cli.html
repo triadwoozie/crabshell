@@ -682,10 +682,16 @@ Crabshell's own bar draws its first frame within 100 ms, stays under 30 MiB and 
           <code>crabshell run</code> starts the shell with
           <code>GLIBC_TUNABLES=glibc.malloc.mmap_threshold=131072</code>.
           Without it, glibc keeps a replaced wallpaper's buffers in the heap, 41
-          MiB for a 4K picture. Started any other way,
-          <code>crabshell::run</code> starts the program again with that set, so
-          code in <code>main</code> before <code>run</code> runs twice. Keep
-          <code>main</code> to the <code>run</code> call.
+          MiB for a 4K picture. When a hardware Vulkan driver is installed
+          alongside a software ICD (such as Mesa Lavapipe), it also sets
+          <code>VK_DRIVER_FILES</code> to the hardware ICDs only (and
+          <code>__EGL_VENDOR_LIBRARY_FILENAMES</code> to skip Mesa EGL on
+          NVIDIA) unless you already set them, so probing Vulkan never loads
+          <code>libLLVM.so</code>. Started any other way,
+          <code>crabshell::run</code> starts the program again with those set,
+          so code in <code>main</code> before <code>run</code> runs twice. Keep
+          <code>main</code> to the <code>run</code> call. Programs the shell
+          launches don't inherit these overrides.
         </p>
         <p>
           <code>crabshell::run</code> exits with status 1 if the root closure
@@ -711,12 +717,14 @@ crabshell = "1.0"</code></pre>
         <p>
           It holds no profile. <code>run</code>, <code>check</code>,
           <code>preview</code> and <code>measure</code> build with cargo's dev
-          profile and give cargo its settings themselves: every dependency once
-          with full optimization, without debug assertions or overflow checks
-          and with only line tables as debug info, and your own crate lightly,
-          so an edit rebuilds in about a second while drawing runs at release
-          speed. They beat the same keys in your <code>Cargo.toml</code>; to
-          change one package, name it in
+          profile and give cargo its settings themselves:
+          <code>opt-level = "s"</code>, <code>codegen-units = 16</code> and
+          <code>debug = "line-tables-only"</code> for both dependencies and your
+          own crate, without debug assertions or overflow checks on
+          dependencies. That keeps resident <code>.text</code> and binary size
+          down while an edit still rebuilds in about a second and backtraces
+          name lines. They beat the same keys in your <code>Cargo.toml</code>;
+          to change one package, name it in
           <code>[profile.dev.package.NAME]</code>. A plain
           <code>cargo build</code> of the config doesn't get them.
         </p>

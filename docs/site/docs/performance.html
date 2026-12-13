@@ -79,36 +79,38 @@
         <p>
           With only the
           <a href="windows.html#wall-picker">Rime wallpaper picker</a>
-          drawn on the GPU, the same machine recorded the following on
-          2026-12-05.
+          drawn on the GPU and a 1080p wallpaper shown, the same RTX 3080 Ti
+          machine recorded the following on 2026-12-13 (with software Vulkan
+          ICDs and Mesa EGL skipped so <code>libLLVM.so</code> never loads).
         </p>
         <table>
           <thead>
             <tr>
               <th scope="col">Picker state</th>
-              <th scope="col">Shell RSS</th>
+              <th scope="col">Shell RSS / PSS</th>
             </tr>
           </thead>
           <tbody>
             <tr>
               <th scope="row">Closed before first open</th>
-              <td>13.4 MiB</td>
+              <td>46.2 MiB / 29.6 MiB</td>
             </tr>
             <tr>
               <th scope="row">Open</th>
-              <td>255 to 260 MiB</td>
+              <td>261.2 MiB / 186.3 MiB</td>
             </tr>
             <tr>
               <th scope="row">Closed after use</th>
-              <td>84 to 95 MiB</td>
+              <td>66.5 MiB / 49.6 MiB</td>
             </tr>
           </tbody>
         </table>
         <p>
-          A separate closed-picker idle sample held 17 MiB and woke once a
-          minute for its clock. The device opens on a helper thread each time
-          the picker opens. The picker draws on the CPU until the device is
-          ready.
+          Closing the picker unloads the GPU device and its driver libraries,
+          leaving only the allocator arenas grown during the open (~20 MiB over
+          pre-open idle) and waking once a minute for the clock. The device
+          opens on a helper thread each time the picker opens. The picker draws
+          on the CPU until the device is ready.
         </p>
         <p>
           In 16 opens on a busy machine, the first frame came 7 to 64 ms after
@@ -225,10 +227,19 @@
           many large pictures fills in slowly. Small files go first, so icons
           and thumbnails don't wait behind a wallpaper. Pictures past the
           cache's 32 MiB are dropped once no recent frame drew them, and read
-          again when they show. <code>decode_size</code> saves time on filters,
-          not memory. <code>thumbnail((w, h))</code> saves the read: the image
-          reads the file's freedesktop thumbnail, at most 1024 pixels a side,
-          and makes it once if it is missing.
+          again when they show. Once the shell settles at idle (nothing
+          animating, no keyboard focus, no lock surface), cached pictures of 1
+          MiB or more are evicted because their pixels already live in the
+          committed <code>wl_shm</code> buffers, freeing ~8 MiB per 1080p
+          wallpaper while keeping small icons, thumbnails and
+          <code>preload(true)</code> images warm. Dropping an
+          <code>Image</code> widget also frees pictures of 64 KiB or more right
+          away. If an evicted picture is needed again on a redraw or transition,
+          the surface holds its commit until the worker decodes it so nothing
+          flashes blank. <code>decode_size</code> saves time on filters, not
+          memory. <code>thumbnail((w, h))</code> saves the read: the image reads
+          the file's freedesktop thumbnail, at most 1024 pixels a side, and
+          makes it once if it is missing.
           <a href="windows.html#wall-picker"><code>WallPicker</code></a> cards
           do this: for 16 8K JPEGs on a 1080p output, an open after the first
           takes 0.25 s of CPU and peaks at 37 MiB, against 5 s and 141 MiB when

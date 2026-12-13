@@ -143,7 +143,11 @@ Button::new(Text::new("shot")).on_click(move |_cx| screenshot.restart())</code><
         <p>
           <code>cx.exec_detached(command)</code> starts a program that runs by
           itself, as a launcher does. The shell doesn't read its output or wait
-          for it, and it keeps running after a reload.
+          for it, and when systemd runs on the session bus it moves the program
+          into its own transient user scope under <code>app.slice</code>, so it
+          keeps running across reloads and
+          <code>systemctl --user restart crabshell</code> without billing its
+          memory to the service.
         </p>
         <pre><code class="rs">Button::new(Text::new("Files")).on_click(|cx| cx.exec_detached(["nautilus"]))
 Button::new(Text::new("docs")).on_click(|cx| cx.exec_detached(["xdg-open", "https://docs.rs/crabshell"]))</code></pre>
@@ -219,7 +223,10 @@ let shown = cx.memo({
               <td><code>launch(id)</code></td>
               <td>
                 Starts an application by its entry's <code>id</code>. A terminal
-                application runs through <code>xdg-terminal-exec</code>.
+                application runs through <code>xdg-terminal-exec</code>. When
+                systemd runs on the session bus, non-D-Bus launches move into
+                their own transient user scope under <code>app.slice</code> so
+                restarting <code>crabshell.service</code> leaves them running.
               </td>
             </tr>
             <tr>

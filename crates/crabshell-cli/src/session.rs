@@ -397,6 +397,9 @@ impl Session {
       .env("GLIBC_TUNABLES", supervise::tunables(None))
       .stdin(Stdio::null())
       .stderr(stderr);
+    for (name, value) in supervise::gpu_env() {
+      command.env(name, value);
+    }
     let child = self
       .spawn(&mut command)
       .map_err(|error| format!("can't start {}: {error}", program.display()))?;

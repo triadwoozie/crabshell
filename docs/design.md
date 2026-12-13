@@ -106,7 +106,7 @@ A config is a normal Cargo project in `~/.config/crabshell/`, created from a tem
     └── main.rs
 ```
 
-The template's `Cargo.toml` holds no profile: `crabshell run`, `check`, `preview` and `measure` give cargo one themselves, compiling dependencies once with full optimization, without debug assertions or overflow checks and with only line tables as debug info, and the config itself at `opt-level = 1`, so edits rebuild fast and the shell still runs fast. `crabshell init` fills in the current release version in place of `"1.x"`.
+The template's `Cargo.toml` holds no profile: `crabshell run`, `check`, `preview` and `measure` give cargo one themselves, compiling both dependencies and the config crate at `opt-level = "s"`, `codegen-units = 16`, and `debug = "line-tables-only"` (with debug assertions and overflow checks off for dependencies). That keeps resident `.text` and binary size down while edits rebuild in about a second and backtraces still name lines. `crabshell init` fills in the current release version in place of `"1.x"`.
 
 ```toml
 [package]
@@ -305,7 +305,7 @@ Sway and niri don't offer that protocol, so there the signal stays `false` and t
 
 Two processes run. The `crabshell` CLI, installed once per machine, is the supervisor. The shell is the user's own compiled binary, which links the `crabshell` library.
 
-Started without the supervisor on glibc, `crabshell::run` first starts the program again, with `GLIBC_TUNABLES` fixing malloc's `mmap` threshold at 131072 unless it sets one already, as the supervisor does; otherwise a freed wallpaper's memory stays in use. So code in `main` before `run` runs twice: keep `main` to the `run` call. In secure mode, as a setuid program, or when it can't start again, it logs why and runs on as it is. The logged time to the first frame counts from the first start, so the restart is included.
+Started without the supervisor on glibc, `crabshell::run` first starts the program again with `GLIBC_TUNABLES` fixing malloc's `mmap` threshold at 131072 unless it sets one already, as the supervisor does; otherwise a freed wallpaper's memory stays in use. When built with `gpu`, it and the supervisor also set `VK_DRIVER_FILES` (excluding Lavapipe and SwiftShader when a hardware Vulkan ICD is installed) and `__EGL_VENDOR_LIBRARY_FILENAMES` (excluding Mesa EGL when NVIDIA Vulkan and a non-Mesa EGL vendor are present) unless the user set them, so probing Vulkan never loads `libLLVM.so`. Both are stripped from child programs the shell spawns. Because of the re-exec, code in `main` before `run` runs twice when started directly: keep `main` to the `run` call. In secure mode, as a setuid program, or when it can't start again, it logs why and runs on as it is. The logged time to the first frame counts from the first start, so the restart is included.
 
 The CLI has nine commands. The first three shipped in v0.1.
 

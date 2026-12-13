@@ -253,7 +253,14 @@ pub(crate) fn exec_detached(cx: &Cx, command: impl IntoCommand) {
       activation::set_env(&mut command, token);
     }
     // Logged there.
-    let _ = spawn::spawn(&shared, &mut command);
+    if let Ok(pid) = spawn::spawn(&shared, &mut command) {
+      let program = command.get_program();
+      let name = std::path::Path::new(program)
+        .file_name()
+        .unwrap_or(program)
+        .to_string_lossy();
+      spawn::move_to_systemd_scope(&shared, pid, &name, &name);
+    }
   });
 }
 

@@ -957,3 +957,142 @@ fn highlighted_joins_neighboring_matched_letters_and_leaves_the_rest_plain() {
   }
   assert_eq!(DesktopEntries::highlighted("", "", bold()), [Span::new("")]);
 }
+
+#[test]
+fn scope_unit_name_escapes_and_bounds_app_ids() {
+  use crate::spawn::scope_unit_name;
+  assert_eq!(
+    scope_unit_name("org.gnome.Nautilus", 42),
+    "app-crabshell-org.gnome.Nautilus-42.scope"
+  );
+  assert_eq!(
+    scope_unit_name("my-app 1", 7),
+    "app-crabshell-my\\x2dapp\\x201-7.scope"
+  );
+  assert_eq!(
+    scope_unit_name(".hidden", 9),
+    "app-crabshell-\\x2ehidden-9.scope"
+  );
+  assert_eq!(scope_unit_name("", 5), "app-crabshell-app-5.scope");
+  let long = scope_unit_name(&"-".repeat(100), 123456);
+  assert!(long.len() <= 255, "len {} > 255: {long}", long.len());
+  assert!(long.ends_with("-123456.scope"), "{long}");
+  // Must not truncate mid-\xNN escape.
+  let middle = long
+    .strip_prefix("app-crabshell-")
+    .and_then(|s| s.strip_suffix("-123456.scope"))
+    .expect("prefix and suffix");
+  assert_eq!(middle.len() % 4, 0, "whole escapes only: {middle}");
+}
+
+#[test]
+fn a_launched_application_is_placed_in_a_transient_systemd_user_scope() {
+  let dirs = Dirs::new();
+  let pid_file = dirs.bin().join("pid");
+  let script = format!(
+    "#!/bin/sh\necho $$ > \"{0}.tmp\" && mv \"{0}.tmp\" \"{0}\"\nsleep 0.4\n",
+    pid_file.display()
+  );
+  let program = dirs.bin().join("scoped-app");
+  write_program(&program, &script);
+  let exec = format!("\"{}\"", program.display());
+  write(&dirs.user(), "my-app.desktop", &app("My App", &exec, ""));
+
+  let bus = PrivateBus::start();
+  let mut shell = Harness::new(Config {
+    desktop_entries: dirs.sources(),
+    session_bus: Some(bus.address.parse().expect("dbus-daemon's address")),
+    ..offline()
+  });
+  let entries = shell.cx.desktop_entries();
+  run(&mut shell, 50);
+
+  let fake = FakeService::start(&mut shell, &bus, "org.freedesktop.systemd1");
+  type Props = Vec<(String, zbus::OwnedVariant)>;
+  type Body = (String, String, Props, Vec<(String, Props)>);
+  let received: Rc<RefCell<Option<(String, String, Props)>>> = Rc::default();
+  let into = Rc::clone(&received);
+  fake.on("StartTransientUnit", move |call| {
+    let (name, mode, props, aux): Body = call.body().deserialize().expect("(ssa(sv)a(sa(sv)))");
+    assert!(aux.is_empty());
+    *into.borrow_mut() = Some((name, mode, props));
+    let job = zbus::OwnedObjectPath::try_from("/org/freedesktop/systemd1/job/1").expect("path");
+    reply(call, &job)
+  });
+  fake.own(&mut shell);
+
+  entries.launch("my-app");
+  shell.retry_until("the launched app's pid", || pid_file.exists(), |_| {});
+  let pid: u32 = std::fs::read_to_string(&pid_file)
+    .expect("pid written")
+    .trim()
+    .parse()
+    .expect("numeric pid");
+  shell.retry_until("StartTransientUnit", || received.borrow().is_some(), |_| {});
+
+  let (unit, mode, props) = received.borrow_mut().take().expect("received");
+  assert_eq!(unit, format!("app-crabshell-my\\x2dapp-{pid}.scope"));
+  assert_eq!(mode, "fail");
+  let prop = |key: &str| {
+    props
+      .iter()
+      .find(|(k, _)| k == key)
+      .map(|(_, v)| v)
+      .unwrap_or_else(|| panic!("missing property {key}"))
+  };
+  let pids: Vec<u32> = <&zbus::Array>::try_from(prop("PIDs"))
+    .expect("au")
+    .inner()
+    .iter()
+    .map(|entry| u32::try_from(entry).expect("u32"))
+    .collect();
+  assert_eq!(pids, vec![pid]);
+  assert_eq!(<&str>::try_from(prop("Slice")).expect("s"), "app.slice");
+  assert_eq!(
+    <&str>::try_from(prop("CollectMode")).expect("s"),
+    "inactive-or-failed"
+  );
+  assert_eq!(<&str>::try_from(prop("Description")).expect("s"), "My App");
+
+  // Wait for the child to exit and be reaped; nothing stays in the loop.
+  let proc = PathBuf::from(format!("/proc/{pid}"));
+  shell.retry_until("the reap", || !proc.exists(), |_| {});
+  assert_eq!(run(&mut shell, 300), 1, "idle after launch and reap");
+
+  // `cx.exec_detached` places its child in a transient systemd scope too.
+  std::fs::remove_file(&pid_file).expect("removed");
+  shell
+    .cx
+    .exec_detached([program.to_string_lossy().into_owned()]);
+  shell.retry_until("detached pid", || pid_file.exists(), |_| {});
+  let detached_pid: u32 = std::fs::read_to_string(&pid_file)
+    .expect("detached pid")
+    .trim()
+    .parse()
+    .expect("numeric");
+  shell.retry_until("detached scope", || received.borrow().is_some(), |_| {});
+  let (unit, _, _) = received.borrow_mut().take().expect("received");
+  assert_eq!(
+    unit,
+    format!("app-crabshell-scoped\\x2dapp-{detached_pid}.scope")
+  );
+  let proc_detached = PathBuf::from(format!("/proc/{detached_pid}"));
+  shell.retry_until("detached reap", || !proc_detached.exists(), |_| {});
+
+  // Without systemd on the bus, launch still runs quietly with no warning.
+  fake.leave(&mut shell);
+  std::fs::remove_file(&pid_file).expect("removed");
+  let logs = capture_logs(|| {
+    entries.launch("my-app");
+    shell.retry_until("re-launch without systemd", || pid_file.exists(), |_| {});
+    run(&mut shell, 200);
+  });
+  assert!(!logs.contains("WARN"), "no warning without systemd: {logs}");
+  let pid2: u32 = std::fs::read_to_string(&pid_file)
+    .expect("pid2")
+    .trim()
+    .parse()
+    .expect("numeric");
+  let proc2 = PathBuf::from(format!("/proc/{pid2}"));
+  shell.retry_until("the second reap", || !proc2.exists(), |_| {});
+}

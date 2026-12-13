@@ -52,6 +52,11 @@ impl Pacing {
     self.configured
   }
 
+  /// Whether the last commit's frame callback hasn't arrived yet.
+  pub(crate) fn waiting(&self) -> bool {
+    self.waiting
+  }
+
   /// Whether to draw now. `damaged` is whether the window has damage.
   pub(crate) fn should_draw(&self, damaged: bool) -> bool {
     self.configured && !self.waiting && (damaged || self.redraw)

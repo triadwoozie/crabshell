@@ -204,6 +204,12 @@ impl GpuCache {
     self.images.retain(|_, entry| entry.used >= keep_since);
     self.frame = self.frame.wrapping_add(1);
   }
+
+  fn trim_idle_images(&mut self) {
+    self
+      .images
+      .retain(|_, entry| entry.image.data.data().len() < crate::icons::IDLE_IMAGE_BYTES);
+  }
 }
 
 /// wgpu's instance flags: its release defaults whatever the build, since
@@ -231,6 +237,7 @@ impl GpuRenderer {
   pub(crate) fn try_new() -> Result<GpuRenderer, String> {
     let started = std::time::Instant::now();
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+      backends: wgpu::Backends::VULKAN,
       flags: instance_flags(),
       ..wgpu::InstanceDescriptor::new_without_display_handle()
     });
@@ -298,6 +305,10 @@ impl GpuRenderer {
 
   pub(crate) fn forget_captures(&mut self, gone: &[u64]) {
     self.shaders.forget_captures(gone);
+  }
+
+  pub(crate) fn trim_idle_images(&mut self) {
+    self.cache.trim_idle_images();
   }
 
   /// Draws `view`'s dirty area into `pixels` and returns the areas to report

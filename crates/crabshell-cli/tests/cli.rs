@@ -194,8 +194,10 @@ fn check_builds_dependencies_optimized_without_a_profile_in_the_config() {
   assert!(done.status.success(), "{}", text(&done.stderr));
   let said = std::fs::read_to_string(&said).expect("cargo ran");
   for setting in [
-    "profile.dev.opt-level=1",
-    "profile.dev.package.\"*\".opt-level=3",
+    "profile.dev.opt-level=\"s\"",
+    "profile.dev.codegen-units=16",
+    "profile.dev.debug=\"line-tables-only\"",
+    "profile.dev.package.\"*\".opt-level=\"s\"",
     "profile.dev.package.\"*\".debug-assertions=false",
     "profile.dev.package.\"*\".overflow-checks=false",
     "profile.dev.package.\"*\".debug=\"line-tables-only\"",

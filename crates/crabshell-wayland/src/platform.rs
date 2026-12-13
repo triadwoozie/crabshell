@@ -732,17 +732,36 @@ impl Platform {
   /// while nothing animates, once the compositor released them: the
   /// release woke the loop anyway, and the window's next frame takes a
   /// buffer again. An animation or a GIF would draw again within a frame,
-  /// so while one runs every window keeps its buffers.
+  /// so while one runs every window keeps its buffers. Once every shown
+  /// window is settled and unfocused, large cached images are evicted too,
+  /// since their pixels already live in the committed `wl_shm` buffers.
   fn trim_buffers(&mut self) {
     if crabshell_ui::animating() || self.images.is_some() {
       return;
     }
+    let mut all_settled = !self.renderer.decoding()
+      && !self
+        .keyboards
+        .iter()
+        .any(|keyboard| keyboard.focus.is_some());
     for entry in &mut self.windows.entries {
-      if let Some(surface) = &mut entry.surface
-        && !entry.window.has_damage()
-      {
+      let Some(surface) = &mut entry.surface else {
+        continue;
+      };
+      let damaged = entry.window.has_damage();
+      if !damaged {
         surface.trim_buffers();
       }
+      if damaged
+        || surface.frames.pacing.waiting()
+        || surface.held.is_some()
+        || matches!(surface.role, Role::Lock(_))
+      {
+        all_settled = false;
+      }
+    }
+    if all_settled {
+      self.renderer.trim_idle_images();
     }
   }
 
@@ -824,7 +843,7 @@ impl Platform {
       let Some(hold) = &mut surface.held else {
         continue;
       };
-      if surface.commits > 0 {
+      if surface.commits > hold.commits {
         if let Some(token) = hold.timer.take() {
           self.handle.remove(token);
         }

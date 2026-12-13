@@ -33,6 +33,15 @@ const RECENT: u64 = 16;
 /// what no recent draw used is dropped: a slideshow's pictures add up.
 const MAX_CACHED_BYTES: usize = 32 * 1024 * 1024;
 
+/// The smallest cached picture evicted when the shell goes idle: a 512 by
+/// 512 picture, 1 MiB. Small icons and thumbnails stay warm, while full-screen
+/// wallpapers don't keep a duplicate copy beside their `wl_shm` buffer.
+pub(crate) const IDLE_IMAGE_BYTES: usize = 1024 * 1024;
+
+/// The smallest picture dropped immediately when the `Image` widget showing
+/// it is dropped (such as closing a wallpaper picker): 128 by 128, 64 KiB.
+const DROPPED_IMAGE_BYTES: usize = 64 * 1024;
+
 /// The largest SVG file read, in bytes.
 const MAX_SVG_BYTES: u64 = 1024 * 1024;
 
@@ -104,6 +113,9 @@ pub(crate) struct Icons {
   decoded_off_thread: usize,
   /// Whether the draw drew an image whose picture is being decoded.
   waited: bool,
+  /// Whether the draw had to skip drawing a decoding image with no fallback
+  /// picture (such as after an idle eviction).
+  blank_wait: bool,
   /// What the last still image drawn showed, so its other tiles in the
   /// same draw skip the lookups.
   memo: Option<Memo>,
@@ -440,6 +452,7 @@ impl Icons {
       ready: Vec::new(),
       decoded_off_thread: 0,
       waited: false,
+      blank_wait: false,
       memo: None,
       skipped: HashSet::new(),
       looked: HashMap::new(),
@@ -452,6 +465,12 @@ impl Icons {
   /// Whether the last draw drew an image whose picture is being decoded.
   pub(crate) fn waited(&self) -> bool {
     self.waited
+  }
+
+  /// Whether the last draw had a decoding image with no fallback picture
+  /// to draw in its place.
+  pub(crate) fn blank_wait(&self) -> bool {
+    self.blank_wait
   }
 
   /// How many jobs the worker did, and whether it runs, for tests.
@@ -557,6 +576,7 @@ impl Icons {
     self.window = window;
     self.images = images;
     self.waited = false;
+    self.blank_wait = false;
   }
 
   /// Starts drawing the tile at `row` and `column`.
@@ -773,7 +793,19 @@ impl Icons {
       }
       return frame(&self.cache, &key, index).map(Drawn::One);
     }
-    let from = self.leaving(image, &key, size, scale);
+    let from = match self.leaving(image, &key, size, scale) {
+      Leaving::Pending => {
+        self.waited = true;
+        self.blank_wait = true;
+        if image.leaving.is_some() {
+          crabshell_ui::image_source_decoding(image.id, image.source);
+        }
+        return None;
+      }
+      Leaving::None => None,
+      Leaving::Empty => Some(None),
+      Leaving::Ready(left) => Some(Some(left)),
+    };
     let shown = self.transitions.entry(image.id).or_default();
     shown.used = self.frame;
     shown.window = self.window;
@@ -961,26 +993,21 @@ impl Icons {
       .sum()
   }
 
-  /// The key of the picture `image`'s transition leaves, `Some(None)` for
-  /// nothing that loads, and `None` while none runs or it leaves `key`
+  /// The key of the picture `image`'s transition leaves, `Leaving::Empty` for
+  /// nothing that loads, `Leaving::Pending` while it is still decoding on
+  /// the worker, and `Leaving::None` while none runs or it leaves `key`
   /// itself. The file it leaves is looked at once a transition, falling
   /// back to the last good one, so every tile draws the same. A picture a
   /// transition stops leaving, as it ends or another replaces it, is
   /// dropped from the cache at once.
-  fn leaving(
-    &mut self,
-    image: &ImageView<'_>,
-    key: &Key,
-    size: (u32, u32),
-    scale: f32,
-  ) -> Option<Option<Key>> {
+  fn leaving(&mut self, image: &ImageView<'_>, key: &Key, size: (u32, u32), scale: f32) -> Leaving {
     let shown = self.transitions.entry(image.id).or_default();
     let Some((named, _)) = image.leaving else {
       shown.leaving = None;
       if let Some(left) = shown.left.take() {
         self.forget(left, image.id, Some(key));
       }
-      return None;
+      return Leaving::None;
     };
     let drawn = match &shown.leaving {
       Some((before, drawn)) if before == named => drawn.clone(),
@@ -989,7 +1016,7 @@ impl Icons {
         let left = self.load(named, image, size, scale, true, Some(image.id));
         if self.pending.contains_key(&left) {
           // Looked at again once it is decoded.
-          return Some(None);
+          return Leaving::Pending;
         }
         let loads = self
           .cache
@@ -1004,7 +1031,11 @@ impl Icons {
     let nothing = drawn.is_none();
     let left = match drawn {
       Some(drawn) => {
-        Some(self.load(&drawn, image, size, scale, true, Some(image.id))).filter(|left| left != key)
+        let left = self.load(&drawn, image, size, scale, true, Some(image.id));
+        if self.pending.contains_key(&left) {
+          return Leaving::Pending;
+        }
+        Some(left).filter(|left| left != key)
       }
       None => None,
     };
@@ -1016,8 +1047,9 @@ impl Icons {
       }
     }
     match left {
-      Some(left) => Some(Some(left)),
-      None => nothing.then_some(None),
+      Some(left) => Leaving::Ready(left),
+      None if nothing => Leaving::Empty,
+      None => Leaving::None,
     }
   }
 
@@ -1085,13 +1117,30 @@ impl Icons {
       let shown = self.transitions.entry(image.id).or_default();
       shown.used = self.frame;
       shown.window = self.window;
-      self.leaving(image, key, size, scale).flatten()
+      match self.leaving(image, key, size, scale) {
+        Leaving::Ready(key) => Some(key),
+        Leaving::None | Leaving::Empty | Leaving::Pending => None,
+      }
     };
-    let before = left
+    let Some(before) = left
       .or_else(|| self.cached_other_size(key))
-      .or_else(|| self.shows.get(&image.id).map(|(shown, _)| shown.clone()))?;
-    self.cache.get_mut(&before)?.used = self.frame;
-    frame(&self.cache, &before, 0).map(Drawn::One)
+      .or_else(|| self.shows.get(&image.id).map(|(shown, _)| shown.clone()))
+    else {
+      self.blank_wait = true;
+      return None;
+    };
+    let Some(entry) = self.cache.get_mut(&before) else {
+      self.blank_wait = true;
+      return None;
+    };
+    entry.used = self.frame;
+    match frame(&self.cache, &before, 0) {
+      Some(pixmap) => Some(Drawn::One(pixmap)),
+      None => {
+        self.blank_wait = true;
+        None
+      }
+    }
   }
 
   /// Drops the picture cached under `key`, which image `id`'s transition
@@ -1102,6 +1151,7 @@ impl Icons {
   fn forget(&mut self, key: Key, id: u64, current: Option<&Key>) {
     let recent = self.frame.saturating_sub(RECENT - 1);
     let kept = current == Some(&key)
+      || self.preloads.values().any(|preloaded| *preloaded == key)
       || self.masked.get(&key).is_some_and(|&when| when >= recent)
       || self
         .shows
@@ -1615,7 +1665,14 @@ impl Icons {
   fn let_go_of_left_pictures(&mut self) {
     let mut gone = Vec::new();
     for id in crabshell_ui::dropped_images() {
-      self.shows.remove(&id);
+      if let Some((shown, _)) = self.shows.remove(&id)
+        && self
+          .cache
+          .get(&shown)
+          .is_some_and(|entry| frame_bytes(entry) >= DROPPED_IMAGE_BYTES)
+      {
+        gone.push((id, shown));
+      }
       self.playbacks.remove(&id);
       if let Some(left) = self.transitions.remove(&id).and_then(|shown| shown.left) {
         gone.push((id, left));
@@ -1688,17 +1745,62 @@ impl Icons {
     }
     self.frame += 1;
   }
+
+  /// Evicts cached pictures of at least [`IDLE_IMAGE_BYTES`] when the shell
+  /// is idle, keeping preloaded pictures, playing animations and failure
+  /// markers. Already-drawn windows keep their pixels in their `wl_shm`
+  /// buffers, so dropping the duplicate `Pixmap` frees the RAM until a draw
+  /// needs the picture again.
+  pub(crate) fn trim_idle_images(&mut self) {
+    self.let_go_of_left_pictures();
+    self.drop_unreachable_pixels();
+    self
+      .preloads
+      .retain(|id, _| crabshell_ui::image_preloads(*id));
+    let protected: HashSet<Key> = self
+      .preloads
+      .values()
+      .chain(
+        self
+          .playbacks
+          .values()
+          .filter(|playback| playback.due.is_some())
+          .map(|playback| &playback.key),
+      )
+      .cloned()
+      .collect();
+    let before = self.cache.len();
+    self.cache.retain(|key, entry| {
+      entry.frames.is_none() || frame_bytes(entry) < IDLE_IMAGE_BYTES || protected.contains(key)
+    });
+    if self.cache.len() != before {
+      self.memo = None;
+    }
+  }
+}
+
+/// What [`Icons::leaving`] found for a transition's outgoing picture.
+enum Leaving {
+  None,
+  Empty,
+  Ready(Key),
+  Pending,
+}
+
+/// The bytes held by `entry`'s decoded frames.
+fn frame_bytes(entry: &Entry) -> usize {
+  entry
+    .frames
+    .iter()
+    .flat_map(|frames| &frames.frames)
+    .map(|frame| frame.pixmap.data().len())
+    .sum()
 }
 
 /// The bytes the picture cached under `key` keeps: its frames, and the
 /// raw pixels of an image's picture.
 fn bytes(key: &Key, entry: &Entry) -> usize {
-  let frames: usize = entry
-    .frames
-    .iter()
-    .flat_map(|frames| &frames.frames)
-    .map(|frame| frame.pixmap.data().len())
-    .sum();
+  let frames = frame_bytes(entry);
   match key {
     Key::Picture { data, .. } => frames + data.0.len(),
     _ => frames,

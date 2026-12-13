@@ -14,14 +14,22 @@ use crabshell_services::FIRST_START;
 const MAX_RESTART: Duration = Duration::from_secs(10);
 
 /// Replaces this process with the shell started again with
-/// `GLIBC_TUNABLES` fixing glibc's `mmap` threshold, unless it fixes one
-/// already, and with [`FIRST_START`] holding `started`, when this process
-/// started, so its first frame counts the restart. Everything `main` did
-/// before `run` happens again. It runs before logging starts, so nothing
-/// is logged twice: if it can't, it returns why, for `run` to log, and the
-/// shell runs on as it is.
+/// `GLIBC_TUNABLES` fixing glibc's `mmap` threshold (unless it fixes one
+/// already), with software Vulkan/Mesa EGL ICDs excluded when built with
+/// `gpu` and a hardware driver is installed, and with [`FIRST_START`]
+/// holding `started`, when this process started, so its first frame counts
+/// the restart. Everything `main` did before `run` happens again. It runs
+/// before logging starts, so nothing is logged twice: if it can't, it
+/// returns why, for `run` to log, and the shell runs on as it is.
 pub(crate) fn start_again_tuned(started: Instant) -> Option<String> {
-  let tunables = crabshell_services::shell_tunables(std::env::var_os("GLIBC_TUNABLES"))?;
+  let tunables = crabshell_services::shell_tunables(std::env::var_os("GLIBC_TUNABLES"));
+  #[cfg(feature = "gpu")]
+  let gpu_env = crabshell_services::shell_gpu_env();
+  #[cfg(not(feature = "gpu"))]
+  let gpu_env: Vec<(&'static str, std::ffi::OsString)> = Vec::new();
+  if tunables.is_none() && gpu_env.is_empty() {
+    return None;
+  }
   // In secure mode glibc drops `GLIBC_TUNABLES`, so this would loop.
   if std::fs::read("/proc/self/auxv").map_or(true, |auxv| secure(&auxv)) {
     return Some(String::from(
@@ -40,11 +48,14 @@ pub(crate) fn start_again_tuned(started: Instant) -> Option<String> {
       if let Some(name) = args.next() {
         command.arg0(name);
       }
-      command
-        .args(args)
-        .env("GLIBC_TUNABLES", tunables)
-        .env(FIRST_START, nanos.to_string())
-        .exec()
+      command.args(args).env(FIRST_START, nanos.to_string());
+      if let Some(tunables) = tunables {
+        command.env("GLIBC_TUNABLES", tunables);
+      }
+      for (name, value) in gpu_env {
+        command.env(name, value);
+      }
+      command.exec()
     }
     Err(error) => error,
   };

@@ -110,7 +110,7 @@ pub use process::{IntoCommand, Process};
 pub use socket::Socket;
 pub use socket_server::SocketServer;
 #[doc(hidden)]
-pub use spawn::{FIRST_START, shell_tunables};
+pub use spawn::{FIRST_START, shell_gpu_env, shell_tunables};
 pub use stats::{DiskUsage, GpuStats, NetworkThroughput, SystemStats, Temperature};
 pub use sway::{Sway, SwayEvent, SwayEventKind, SwayOutput, SwayWindow, Workspace};
 pub use system_info::SystemInfo;
@@ -453,7 +453,9 @@ pub trait ServicesExt {
 
   /// Starts `command` and lets it run on its own, as a launcher does:
   /// its input and outputs are empty, it has a process group of its own,
-  /// and it is reaped when it ends. A failure to start is logged. When
+  /// it is placed in a transient systemd user scope under `app.slice`
+  /// when systemd is on the session bus, and it is reaped when it ends. A
+  /// failure to start is logged. When
   /// the compositor hands out activation tokens, it starts once one comes,
   /// or after 100 ms without one, with the token in
   /// `XDG_ACTIVATION_TOKEN` and `DESKTOP_STARTUP_ID`, so the compositor

@@ -466,3 +466,147 @@ fn a_narrow_cover_picture_stays_centered_instead_of_stretching_while_a_wider_dec
   assert_eq!(buffer.pixel(290, 150)[3], 255);
   idle(&scene);
 }
+
+#[test]
+fn trim_idle_images_evicts_large_pictures_and_keeps_small_and_preloaded_ones() {
+  let mut scene = Scene::new();
+  let keep_dropped = scene.cx.signal(true);
+  let stack = Stack::new()
+    .child(
+      Image::new(fixture("stripes.png"))
+        .width(600)
+        .height(600)
+        .fit(Fit::Fill),
+    )
+    .child(
+      Image::new(fixture("stripes.png"))
+        .width(60)
+        .height(60)
+        .fit(Fit::Fill),
+    )
+    .child(
+      Image::new(fixture("disc.png"))
+        .width(600)
+        .height(600)
+        .fit(Fit::Fill)
+        .preload(true),
+    )
+    .child(
+      Image::new(PathBuf::from("/nonexistent/crabshell-idle-test.png"))
+        .width(600)
+        .height(600),
+    )
+    .child(Row::new().children_keyed(
+      move || {
+        if keep_dropped.get() {
+          vec![()]
+        } else {
+          Vec::new()
+        }
+      },
+      |_| (),
+      move |_, _| {
+        Image::new(fixture("disc.png"))
+          .width(200)
+          .height(200)
+          .fit(Fit::Fill)
+      },
+    ));
+  let window = scene.window(scene.panel().child(stack), 600.0, 600.0);
+  scene.renderer.load_images(&window.view(), 1.0);
+  scene.full(&window, 1.0);
+
+  let big = 600 * 600 * 4;
+  let small = 60 * 60 * 4;
+  let thumb = 200 * 200 * 4;
+  assert_eq!(scene.renderer.cached_bytes(), 2 * big + small + thumb);
+  assert_eq!(
+    scene.renderer.cached_icons(),
+    5,
+    "four pictures plus one failure"
+  );
+
+  // Idle eviction drops the non-preloaded 600x600 picture, keeping the
+  // small picture, the 200x200 live thumbnail, the preloaded 600x600 and
+  // the failure marker.
+  scene.renderer.trim_idle_images();
+  assert_eq!(scene.renderer.cached_bytes(), big + small + thumb);
+  assert_eq!(scene.renderer.cached_icons(), 4);
+
+  // Dropping the 200x200 image widget frees its picture on the next idle trim.
+  keep_dropped.set(false);
+  scene.frame(&window);
+  scene.renderer.trim_idle_images();
+  assert_eq!(scene.renderer.cached_bytes(), big + small);
+  assert_eq!(scene.renderer.cached_icons(), 3);
+}
+
+#[test]
+fn a_transition_after_idle_eviction_waits_for_both_pictures_with_blank_wait() {
+  use crabshell_ui::{Easing, ImageTransition, Transition};
+
+  let mut scene = scene();
+  let source = scene.cx.signal("stripes.png");
+  let image = Image::new(move || fixture(source.get()))
+    .width(600)
+    .height(600)
+    .fit(Fit::Fill)
+    .transition(ImageTransition::crossfade(
+      Transition::new(400).easing(Easing::Linear),
+    ));
+  let window = scene.window(
+    scene
+      .panel()
+      .child(Row::new().align(Align::Start).child(image)),
+    600.0,
+    600.0,
+  );
+  let mut history = crate::DamageHistory::new();
+  let mut buffer = Buffer::new(&window, 1.0);
+  let id = image_id(&window, &[0, 0]);
+
+  scene.draw(&window, &mut history, &mut buffer);
+  assert!(scene.renderer.waits_for_pictures());
+  assert!(scene.renderer.blank_wait());
+  while scene.renderer.decoding() {
+    wait(&mut scene);
+  }
+  window.repaint_image(id);
+  scene.draw(&window, &mut history, &mut buffer);
+  assert!(!scene.renderer.waits_for_pictures());
+  assert!(!scene.renderer.blank_wait());
+  assert_eq!(buffer.pixel(10, 10)[3], 255);
+
+  // Evict the large picture while idle.
+  scene.renderer.trim_idle_images();
+  assert_eq!(scene.renderer.cached_bytes(), 0);
+
+  // Switch source: both the new and the evicted outgoing picture decode
+  // off-thread, and blank_wait stays true until both are ready.
+  source.set("disc.png");
+  scene.frame(&window);
+  scene.draw(&window, &mut history, &mut buffer);
+  assert!(scene.renderer.waits_for_pictures());
+  assert!(scene.renderer.blank_wait());
+
+  while scene.renderer.decoding() {
+    wait(&mut scene);
+    window.repaint_image(id);
+    let mut fresh = Buffer::new(&window, 1.0);
+    let mut fresh_history = crate::DamageHistory::new();
+    scene.draw(&window, &mut fresh_history, &mut fresh);
+    if scene.renderer.decoding() {
+      assert!(scene.renderer.waits_for_pictures());
+      assert!(
+        scene.renderer.blank_wait() || fresh.pixel(10, 10)[3] == 255,
+        "either holds a blank wait or draws the outgoing picture"
+      );
+    } else {
+      buffer = fresh;
+    }
+  }
+  assert!(!scene.renderer.waits_for_pictures());
+  assert!(!scene.renderer.blank_wait());
+  assert_eq!(buffer.pixel(10, 10)[3], 255);
+  idle(&scene);
+}

@@ -13,17 +13,19 @@ pub(crate) fn cargo() -> OsString {
 }
 
 /// What every build and check adds to the config's own profile, so a
-/// config needs none: dependencies built once with full optimization,
-/// without debug assertions or overflow checks, as release builds them,
-/// and with only line tables for debug info, which shrinks the program
-/// and the cache while backtraces still name lines; and the config
-/// itself at `opt-level = 1`, so an edit rebuilds fast and the shell
-/// still runs fast. Cargo lets these beat the same keys in the config's
-/// `Cargo.toml`; a `[profile.dev.package.<name>]` there still wins for
-/// that package.
-pub(crate) const PROFILE: [&str; 5] = [
-  "profile.dev.opt-level=1",
-  "profile.dev.package.\"*\".opt-level=3",
+/// config needs none: dependencies and the config itself built with
+/// `opt-level = "s"`, `codegen-units = 16`, and `debug = "line-tables-only"`,
+/// plus no debug assertions or overflow checks on dependencies. That cuts
+/// resident `.text` and binary size substantially compared to `opt-level = 3`
+/// and dev's 256 codegen units while keeping backtraces line-accurate and
+/// incremental reloads around a second. Cargo lets these beat the same keys
+/// in the config's `Cargo.toml`; a `[profile.dev.package.<name>]` there still
+/// wins for that package.
+pub(crate) const PROFILE: [&str; 7] = [
+  "profile.dev.opt-level=\"s\"",
+  "profile.dev.codegen-units=16",
+  "profile.dev.debug=\"line-tables-only\"",
+  "profile.dev.package.\"*\".opt-level=\"s\"",
   "profile.dev.package.\"*\".debug-assertions=false",
   "profile.dev.package.\"*\".overflow-checks=false",
   "profile.dev.package.\"*\".debug=\"line-tables-only\"",

@@ -255,7 +255,11 @@ end)</code></pre>
           <code>WAYLAND_DISPLAY</code> in the user manager's environment, as in
           <a href="https://github.com/Vladimir-csp/uwsm">UWSM</a>. The service
           gives you <code>systemctl --user restart crabshell</code> and sends
-          the logs to <code>journalctl</code>.
+          the logs to <code>journalctl</code>. Applications launched with
+          <code>cx.desktop_entries().launch()</code> or
+          <code>cx.exec_detached()</code> move into their own transient
+          <code>app.slice</code> scopes, so restarting the service leaves them
+          running and keeps their memory out of the service's cgroup.
         </p>
         <div class="note">
           <p class="callout-title">Use one supervisor</p>

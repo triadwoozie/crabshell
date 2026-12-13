@@ -391,6 +391,9 @@ impl Supervisor {
     if self.old.is_some() {
       command.env(BESIDE, "1");
     }
+    for (name, value) in gpu_env() {
+      command.env(name, value);
+    }
     let spawned = command
       .env(CONTROL, &self.socket)
       .env(
@@ -1593,4 +1596,150 @@ pub(crate) fn tunables(old: Option<std::ffi::OsString>) -> std::ffi::OsString {
     }
     _ => TUNABLE.into(),
   }
+}
+
+/// Environment overrides that keep Vulkan probing from loading software
+/// ICDs (Lavapipe / `libLLVM.so`) or Mesa EGL when a hardware driver is
+/// installed. Kept in step with crabshell-services' `shell_gpu_env`, which
+/// a test checks; set here, a GPU shell skips re-execing at startup.
+pub(crate) fn gpu_env() -> Vec<(&'static str, std::ffi::OsString)> {
+  let has = |name: &str| std::env::var_os(name).is_some_and(|value| !value.is_empty());
+  let mut out = Vec::new();
+  let mut hardware = Vec::new();
+  let mut saw_software = false;
+  let mut has_nvidia = false;
+  for path in json_files(&icd_dirs("vulkan/icd.d", true)) {
+    let name = path
+      .file_name()
+      .map(|n| n.to_string_lossy().to_ascii_lowercase())
+      .unwrap_or_default();
+    let lib = icd_library_path(&path).map(|s| s.to_ascii_lowercase());
+    let is_software = name.starts_with("lvp_icd")
+      || name.starts_with("vk_swiftshader")
+      || name.starts_with("swiftshader_icd")
+      || lib
+        .as_deref()
+        .is_some_and(|lib| lib.contains("vulkan_lvp") || lib.contains("swiftshader"));
+    if is_software {
+      saw_software = true;
+      continue;
+    }
+    if name.contains("nvidia") || lib.as_deref().is_some_and(|lib| lib.contains("nvidia")) {
+      has_nvidia = true;
+    }
+    hardware.push(path);
+  }
+  if saw_software
+    && !hardware.is_empty()
+    && !(has("VK_DRIVER_FILES") || has("VK_ICD_FILENAMES"))
+    && let Ok(joined) = std::env::join_paths(&hardware)
+  {
+    out.push(("VK_DRIVER_FILES", joined));
+  }
+  if has_nvidia && !(has("__EGL_VENDOR_LIBRARY_FILENAMES") || has("__EGL_VENDOR_LIBRARY_DIRS")) {
+    let mut non_mesa = Vec::new();
+    let mut saw_mesa = false;
+    for path in json_files(&icd_dirs("glvnd/egl_vendor.d", false)) {
+      let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().to_ascii_lowercase())
+        .unwrap_or_default();
+      let lib = icd_library_path(&path).map(|s| s.to_ascii_lowercase());
+      let is_mesa = name.ends_with("mesa.json")
+        || lib
+          .as_deref()
+          .is_some_and(|lib| lib.contains("libegl_mesa"));
+      if is_mesa {
+        saw_mesa = true;
+        continue;
+      }
+      non_mesa.push(path);
+    }
+    if saw_mesa
+      && !non_mesa.is_empty()
+      && let Ok(joined) = std::env::join_paths(&non_mesa)
+    {
+      out.push(("__EGL_VENDOR_LIBRARY_FILENAMES", joined));
+    }
+  }
+  out
+}
+
+fn icd_dirs(sub: &str, with_xdg_lists: bool) -> Vec<PathBuf> {
+  let mut dirs = Vec::new();
+  let push = |dirs: &mut Vec<PathBuf>, dir: PathBuf| {
+    if !dirs.contains(&dir) {
+      dirs.push(dir);
+    }
+  };
+  let var = |name: &str| std::env::var_os(name).filter(|value| !value.is_empty());
+  if let Some(config) = var("XDG_CONFIG_HOME")
+    .map(PathBuf::from)
+    .filter(|dir| dir.is_absolute())
+    .or_else(|| var("HOME").map(|home| PathBuf::from(home).join(".config")))
+  {
+    push(&mut dirs, config.join(sub));
+  }
+  if with_xdg_lists {
+    let config_dirs =
+      var("XDG_CONFIG_DIRS").unwrap_or_else(|| std::ffi::OsString::from("/etc/xdg"));
+    for dir in std::env::split_paths(&config_dirs).filter(|dir| dir.is_absolute()) {
+      push(&mut dirs, dir.join(sub));
+    }
+  }
+  push(&mut dirs, PathBuf::from("/etc").join(sub));
+  if let Some(data) = var("XDG_DATA_HOME")
+    .map(PathBuf::from)
+    .filter(|dir| dir.is_absolute())
+    .or_else(|| var("HOME").map(|home| PathBuf::from(home).join(".local/share")))
+  {
+    push(&mut dirs, data.join(sub));
+  }
+  if with_xdg_lists {
+    let data_dirs = var("XDG_DATA_DIRS")
+      .unwrap_or_else(|| std::ffi::OsString::from("/usr/local/share:/usr/share"));
+    for dir in std::env::split_paths(&data_dirs).filter(|dir| dir.is_absolute()) {
+      push(&mut dirs, dir.join(sub));
+    }
+  } else {
+    push(&mut dirs, PathBuf::from("/usr/share").join(sub));
+  }
+  dirs
+}
+
+fn json_files(dirs: &[PathBuf]) -> Vec<PathBuf> {
+  let mut out = Vec::new();
+  for dir in dirs {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+      continue;
+    };
+    let mut found: Vec<PathBuf> = entries
+      .flatten()
+      .map(|entry| entry.path())
+      .filter(|path| {
+        path
+          .extension()
+          .is_some_and(|ext| ext.eq_ignore_ascii_case("json"))
+          && std::fs::metadata(path).is_ok_and(|meta| meta.is_file())
+      })
+      .collect();
+    found.sort();
+    out.extend(found);
+  }
+  out
+}
+
+fn icd_library_path(path: &Path) -> Option<String> {
+  const MAX_MANIFEST: u64 = 64 * 1024;
+  let file = std::fs::File::open(path).ok()?;
+  let mut raw = Vec::new();
+  std::io::Read::take(file, MAX_MANIFEST)
+    .read_to_end(&mut raw)
+    .ok()?;
+  let json: serde_json::Value = serde_json::from_slice(&raw).ok()?;
+  json
+    .get("ICD")?
+    .get("library_path")?
+    .as_str()
+    .map(str::to_owned)
 }
