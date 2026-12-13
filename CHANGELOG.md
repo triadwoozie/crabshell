@@ -4,6 +4,14 @@ Breaking changes and notable fixes between Crabshell releases.
 
 From 1.0.0 onward, Crabshell follows SemVer: `1.x` minor and patch releases stay backwards-compatible, and Cargo keeps your config's `Cargo.toml` on the `1.x` line until you choose to bump to a new major version. Check the entries below before crossing a major release (or upgrading from `0.x`).
 
+## 1.0.2
+
+- Keep `opt-level = 3` on hot CPU rasterization, image-decoding, and glyph crates (`tiny-skia`, `png`, `fdeflate`, `flate2`, `zune-jpeg`, `swash`, `resvg`, `crabshell-render`, `vello_encoding`, and peers) while building the rest of the dependency graph at `opt-level = "s"`, restoring full 240 Hz animation and image decode speed while keeping resident `.text` savings.
+- Trigger `blank_wait` commit holds only when an image's previously shown or leaving picture was evicted (never for brand-new `Image` widgets), prevent back-to-back 250 ms holds after a timeout, and raise dropped-widget eviction from 64 KiB to 1 MiB so `WallPicker` side thumbnails stay warm across opens.
+- Cap glibc per-thread arenas with `glibc.malloc.arena_max=2` and call Linux glibc `malloc_trim(0)` (the single scoped `unsafe` FFI call in `crabshell-render/src/trim.rs`) after `close_gpu()` and idle image eviction so freed Vulkan and decoder heap arenas return to the OS.
+- Wrap detached app launches with `systemd-run --user --scope` when a live systemd user manager is present so multi-process apps (such as browsers and Electron) start inside their `app.slice` scope before `exec` instead of leaving early child processes in `crabshell.service`.
+- Tighten Rime's notification toast gap beside Control Center and update `serde` off the yanked `1.0.229` release to `1.0.230`.
+
 ## 1.0.1
 
 - Evict cached images of 1 MiB or more once the shell settles at idle (and drop pictures of 64 KiB or more when their `Image` widget drops), holding cold redraws until decoding finishes so wallpaper transitions do not flash.
