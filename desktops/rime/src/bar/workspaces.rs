@@ -1,9 +1,11 @@
-//! Arch mark (opens the notification center) + workspace dots: empty = ring,
-//! occupied = filled, focused = a blue pill that stretches in with a spring.
+//! Notification bell (opens the notification center; right-click toggles
+//! Do Not Disturb) + workspace dots: empty = ring, occupied = filled,
+//! focused = a blue pill that stretches in with a spring.
 
 use crabshell::prelude::*;
 
 use crate::components::{Grow, Island, glyph, hit_area};
+use crate::services::Services;
 use crate::theme::{self, Theme};
 use crate::ui::{Panel, Ui};
 
@@ -24,7 +26,8 @@ pub fn island(cx: &Cx, output: &Output) -> (Memo<Option<Rect>>, Memo<f32>) {
         .collect::<Vec<_>>()
     })
   });
-  let focused = cx.memo(move || workspaces.with(|all| all.iter().find(|w| w.focused).and_then(ws_num)));
+  let focused =
+    cx.memo(move || workspaces.with(|all| all.iter().find(|w| w.focused).and_then(ws_num)));
   let count = cx.memo(move || {
     occupied_nums
       .with(|n| n.iter().copied().max().unwrap_or(0))
@@ -39,7 +42,7 @@ pub fn island(cx: &Cx, output: &Output) -> (Memo<Option<Rect>>, Memo<f32>) {
     .lit(move || ui.is_open(Panel::Notifs))
     .build(cx, output, move |cx, _| {
       Row::new()
-        .child(distro_mark(cx, ui))
+        .child(notif_bell(cx, ui))
         .child(Row::new().align(Align::Center).children_keyed(
           move || (1..=count.get()).collect::<Vec<u32>>(),
           |n| *n,
@@ -57,19 +60,59 @@ pub fn island(cx: &Cx, output: &Output) -> (Memo<Option<Rect>>, Memo<f32>) {
     })
 }
 
-fn distro_mark(cx: &Cx, ui: Ui) -> Stack {
-  let t = Theme::get(cx);
+fn notif_bell(cx: &Cx, ui: Ui) -> Stack {
+  let (t, notifs) = (Theme::get(cx), Services::get(cx).notifs);
   let hovered = cx.signal(false);
-  let turn = cx.animate(move || if hovered.get() { -14.0 } else { 0.0 }, move || t.bouncy());
-  let grow = cx.animate(move || if hovered.get() { 1.15 } else { 1.0 }, move || t.bouncy());
+  let turn = cx.animate(
+    move || if hovered.get() { -14.0 } else { 0.0 },
+    move || t.bouncy(),
+  );
+  let grow = cx.animate(
+    move || if hovered.get() { 1.15 } else { 1.0 },
+    move || t.bouncy(),
+  );
+  let has_unread = cx.memo(move || notifs.history.with(|h| !h.is_empty()));
+  let has_critical = cx.memo(move || {
+    notifs
+      .history
+      .with(|h| h.iter().any(|n| n.urgency == Urgency::Critical))
+  });
+  let icon = move || {
+    if notifs.dnd.get() {
+      0xF009B // md-bell_off
+    } else if has_unread.get() {
+      0xF116B // md-bell_badge
+    } else {
+      0xF009A // md-bell
+    }
+  };
+  let color = move || {
+    let p = t.pal.get();
+    if notifs.dnd.get() {
+      p.comment
+    } else if has_critical.get() {
+      p.red
+    } else if has_unread.get() || ui.is_open(Panel::Notifs) || hovered.get() {
+      p.violet
+    } else {
+      p.muted
+    }
+  };
+  let toggle_dnd = move |_: &Cx| notifs.dnd.update(|d| *d = !*d);
   Stack::new()
     .child(
       Row::new()
         .style(move || Style::new().rotate(turn.get()).scale(grow.get()))
-        .child(glyph(cx, 0xF303, 21.0, move || t.pal.get().violet)),
+        .child(glyph(cx, icon, 18.0, color)),
     )
     // the hit area reaches 6 px past the glyph
-    .child(hit_area().hovered(hovered).on_click(move |_| ui.toggle(Panel::Notifs)))
+    .child(
+      hit_area()
+        .hovered(hovered)
+        .on_click(move |_| ui.toggle(Panel::Notifs))
+        .on_right_click(toggle_dnd)
+        .on_middle_click(toggle_dnd),
+    )
 }
 
 fn slot(
@@ -85,7 +128,10 @@ fn slot(
   // a gentle spring (5 % overshoot); Bouncy felt like too much
   let width = cx.animate(move || if a() { 24.0 } else { 7.5 }, move || t.panel());
   let a = active.clone();
-  let scale = cx.animate(move || if hovered.get() && !a() { 1.35 } else { 1.0 }, move || t.snap());
+  let scale = cx.animate(
+    move || if hovered.get() && !a() { 1.35 } else { 1.0 },
+    move || t.snap(),
+  );
   let a = active.clone();
   Button::new(Row::new().style(move || {
     let p = t.pal.get();
