@@ -33,6 +33,8 @@ const MAX_STAT: u64 = 1024 * 1024;
 const MAX_ENTRIES: u32 = 100_000;
 /// The most GPUs named.
 const MAX_GPUS: usize = 32;
+/// The most power supplies checked for laptop fallback detection.
+const MAX_POWER_SUPPLIES: usize = 64;
 /// The most kept of one text, in bytes, cut at a character.
 const MAX_TEXT: usize = 256;
 
@@ -80,6 +82,11 @@ pub struct SystemInfo {
   /// id database's, else the vendor and the ids, such as `AMD 1002:73bf`.
   /// Read once, without waking a card or starting a program.
   pub gpus: Vec<String>,
+  /// Whether the machine is a laptop, from `/sys/class/dmi/id/chassis_type`
+  /// (SMBIOS portable, laptop, notebook, sub-notebook, convertible or
+  /// detachable), falling back to a system battery in
+  /// `/sys/class/power_supply` when the chassis type is missing or unknown.
+  pub is_laptop: bool,
 }
 
 /// What `cx.system_info()` shares: the one signal, made on the first call.
@@ -204,7 +211,41 @@ pub(crate) fn read(root: &Path, proc: &Path, sys: &Path) -> SystemInfo {
     boot_time: boot_time(&proc.join("stat")),
     packages: packages(root),
     gpus: gpus(root, proc, sys),
+    is_laptop: is_laptop(sys),
   }
+}
+
+/// Whether the machine under `sys` is a laptop: SMBIOS DMI `chassis_type`
+/// (8 Portable, 9 Laptop, 10 Notebook, 14 Sub Notebook, 31 Convertible,
+/// 32 Detachable), falling back to a system battery under
+/// `class/power_supply` when the chassis type is missing, Other (1) or
+/// Unknown (2).
+pub(crate) fn is_laptop(sys: &Path) -> bool {
+  if let Some(code) = read_text(&sys.join("class/dmi/id/chassis_type"))
+    .and_then(|text| text.trim().parse::<u32>().ok())
+  {
+    match code {
+      8 | 9 | 10 | 14 | 31 | 32 => return true,
+      1 | 2 => {}
+      _ => return false,
+    }
+  }
+  let Ok(entries) = std::fs::read_dir(sys.join("class/power_supply")) else {
+    return false;
+  };
+  entries
+    .take(MAX_POWER_SUPPLIES)
+    .filter_map(Result::ok)
+    .any(|entry| {
+      let dir = entry.path();
+      let is_battery = read_text(&dir.join("type")).is_some_and(|t| t.trim() == "Battery");
+      if !is_battery {
+        return false;
+      }
+      // Peripheral batteries (mice, keyboards, headsets) report scope "Device".
+      let is_peripheral = read_text(&dir.join("scope")).is_some_and(|s| s.trim() == "Device");
+      !is_peripheral
+    })
 }
 
 /// Each DRM card's model under `sys`, `card0` but not its connectors such

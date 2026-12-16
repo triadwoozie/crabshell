@@ -1118,6 +1118,10 @@ Text::new(move || {
           database, else its vendor and ids. Unlike
           <a href="#stats"><code>cx.gpu_stats</code></a
           >, it starts no program and never wakes a sleeping card.
+          <code>is_laptop</code> reports whether the machine is a laptop from
+          DMI <code>chassis_type</code>, falling back to a system battery under
+          <code>/sys/class/power_supply</code> when the chassis type is missing
+          or unknown.
         </p>
         <pre><code class="rs">let face = move || info.with(|info| info.face.clone().unwrap_or_default());
 Image::new(face).width(64).height(64).fit(Fit::Cover)</code></pre>

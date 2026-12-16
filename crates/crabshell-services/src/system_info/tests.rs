@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 
 use crabshell_reactive::Runtime;
 
-use super::{SystemInfo, desktop, face, gpus, os_release, packages, read};
+use super::{SystemInfo, desktop, face, gpus, is_laptop, os_release, packages, read};
 use crate::testing::{Harness, TempDir, capture_logs, offline};
 use crate::{Config, ServicesExt};
 
@@ -249,6 +249,56 @@ fn each_gpu_is_named_by_its_driver_or_pci_ids_else_its_vendor_and_ids() {
   );
   assert_eq!(read(root, &proc, &sys).gpus.len(), 5);
   assert!(gpus(root, &proc, &root.join("missing")).is_empty());
+}
+
+#[test]
+fn laptop_detection_checks_dmi_chassis_then_system_batteries() {
+  let dir = TempDir::new();
+  let sys = dir.path().join("sys");
+
+  // Missing sysfs defaults to false.
+  assert!(!is_laptop(&sys));
+
+  // Known desktop chassis types return false, even if a power supply exists.
+  write(&sys, "class/dmi/id/chassis_type", "3\n");
+  write(&sys, "class/power_supply/BAT0/type", "Battery\n");
+  assert!(!is_laptop(&sys));
+  assert!(!read(dir.path(), &dir.path().join("proc"), &sys).is_laptop);
+
+  // Known laptop/portable chassis types return true.
+  for code in [8, 9, 10, 14, 31, 32] {
+    write(&sys, "class/dmi/id/chassis_type", &format!("{code}\n"));
+    assert!(is_laptop(&sys), "chassis_type {code} should be a laptop");
+  }
+  assert!(read(dir.path(), &dir.path().join("proc"), &sys).is_laptop);
+
+  // Unknown (2) or Other (1) chassis falls back to /sys/class/power_supply.
+  let fallback = TempDir::new();
+  let fsys = fallback.path().join("sys");
+  write(&fsys, "class/dmi/id/chassis_type", "2\n");
+  // A peripheral battery (scope=Device) does not make a desktop a laptop.
+  write(
+    &fsys,
+    "class/power_supply/hidpp_battery_0/type",
+    "Battery\n",
+  );
+  write(
+    &fsys,
+    "class/power_supply/hidpp_battery_0/scope",
+    "Device\n",
+  );
+  // Line power alone is not a battery.
+  write(&fsys, "class/power_supply/AC/type", "Mains\n");
+  assert!(!is_laptop(&fsys));
+
+  // A system battery (no scope or scope=System) marks it as a laptop.
+  write(&fsys, "class/power_supply/BAT0/type", "Battery\n");
+  assert!(is_laptop(&fsys));
+
+  // Same when chassis_type is absent (e.g. ARM/Device Tree laptops) and scope is System.
+  std::fs::remove_file(fsys.join("class/dmi/id/chassis_type")).unwrap();
+  write(&fsys, "class/power_supply/BAT0/scope", "System\n");
+  assert!(is_laptop(&fsys));
 }
 
 #[test]
