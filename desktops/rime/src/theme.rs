@@ -177,7 +177,8 @@ impl Theme {
   pub fn provide(cx: &Cx) -> Theme {
     let variant = cx.file_view(state_dir().join("variant")).text();
     let dark = cx.memo(move || variant.with(|v| v.as_deref().map(str::trim) != Some("rime-frost")));
-    let solid = cx.memo(|| false);
+    let power = cx.file_view(state_dir().join("power")).text();
+    let solid = cx.memo(move || power.with(|v| v.as_deref().map(str::trim) == Some("saver")));
     let pal = cx.memo(move || Palette::new(dark.get(), solid.get()));
     let theme = Theme { pal, solid };
     cx.provide(theme);

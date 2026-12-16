@@ -2,7 +2,7 @@
 
 ![Rime preview](../../docs/site/img/desktop-rime.jpg)
 
-Frosted-glass floating islands desktop shell for Hyprland, built on Crabshell.
+Frosted-glass floating islands desktop shell for Hyprland and Sway, built on Crabshell.
 
 Rime places compact floating islands along the top of every monitor (workspaces, active window, clock, media, tray, audio, battery) and opens translucent dropdown panels for the dashboard, control center, launcher (apps, inline calculator, CSS color preview, clipboard history), notification center, slanted wallpaper picker (`WallPicker`), Alt+Tab live window switcher, OSD, polkit/Bluetooth agents, and PAM lock screen.
 
@@ -16,8 +16,8 @@ Follow the [preview, lock checks and switching steps](https://w0x7y.dev/crabshel
 
 - **Wallpapers:** The picker shows the preset's `assets/wallpapers/` collection and any images in `~/Pictures/Wallpapers`. Files ending in `-frost` appear in the light palette and switch automatically with their dark counterparts. Without a saved selection or a personal wallpaper for the active palette, Rime picks a bundled image.
 - **Weather:** Starts as `UNSET` (zero network calls until configured). Set a city from the dashboard or via `crabshell ipc weather set <city>`.
-- **Theme switch:** Toggling the theme in the control center switches `~/.local/state/rime/variant` between `rime` (dark) and `rime-frost` (light) live, or runs `~/.config/hypr/scripts/theme.sh toggle` if present.
-- **Screenshots:** Runs `~/.config/hypr/scripts/screenshot.sh` if present, otherwise falls back to `grim` (and `slurp` for regions) saved to `~/Pictures/Screenshots` and copied with `wl-copy`.
+- **Theme switch:** Toggling the theme in the control center switches `~/.local/state/rime/variant` between `rime` (dark) and `rime-frost` (light) live, or runs `~/.config/{hypr,sway}/scripts/theme.sh toggle` if present. Watching `~/.local/state/rime/power` turns the glass solid and disables motion in `saver` mode.
+- **Screenshots:** Runs `~/.config/{hypr,sway}/scripts/screenshot.sh` if present, otherwise falls back to `grim` (and `slurp` for regions) saved to `~/Pictures/Screenshots` and copied with `wl-copy`.
 - **Lock screen:** Uses PAM service `crabshell` (`sudo crabshell setup lock`).
 - **Greeter wallpaper:** Shares the active wallpaper via `cx.share_wallpaper` (`sudo crabshell setup greeter`).
 
@@ -61,3 +61,4 @@ All six base desktops share the same `shell` IPC targets (see [desktops/README.m
 - `crabshell ipc lock lock`
 - `crabshell ipc weather get|set <city>|clear`
 - `crabshell ipc shell wallpaper [restore|match|<path>]`
+- `crabshell ipc osd volume` / `osd brightness [percent]`

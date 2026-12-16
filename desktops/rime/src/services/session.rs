@@ -2,15 +2,22 @@ use std::fs;
 
 use crabshell::prelude::*;
 
+use crate::services::{Compositor, compositor};
 use crate::theme::{home, state_dir};
 use crate::ui::Ui;
 
 pub fn scripts() -> std::path::PathBuf {
-  home().join(".config/hypr/scripts")
+  match compositor() {
+    Compositor::Sway => home().join(".config/sway/scripts"),
+    Compositor::Hyprland => home().join(".config/hypr/scripts"),
+  }
 }
 
 pub fn logout(cx: &Cx) {
-  cx.hyprland().exit();
+  match compositor() {
+    Compositor::Sway => cx.sway().dispatch("exit"),
+    Compositor::Hyprland => cx.hyprland().exit(),
+  }
 }
 
 /// Locks immediately and suspends via logind; panels/lock.rs also listens to

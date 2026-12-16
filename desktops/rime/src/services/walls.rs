@@ -1,7 +1,7 @@
 //! Native wallpaper service: draws the desktop wallpaper on Layer::Background
-//! per output, manages the ~/.config/hypr/wallpaper symlink, dark/light variant
-//! twin matching, shares the wallpaper with the greeter, and keeps 1080p JPEG
-//! previews for 1080p outputs.
+//! per output, manages the ~/.config/{sway,hypr}/wallpaper symlink, dark/light
+//! variant twin matching, shares the wallpaper with the greeter, and keeps
+//! 1080p JPEG previews for 1080p outputs.
 
 use std::collections::HashSet;
 use std::fs::{self, Permissions};
@@ -11,6 +11,7 @@ use std::time::UNIX_EPOCH;
 
 use crabshell::prelude::*;
 
+use crate::services::{Compositor, compositor};
 use crate::theme::{Theme, home, state_dir};
 
 const CACHE_SCRIPT: &str = r#"
@@ -59,7 +60,10 @@ fn wall_dirs() -> [PathBuf; 2] {
 }
 
 fn wall_link() -> PathBuf {
-  home().join(".config/hypr/wallpaper")
+  match compositor() {
+    Compositor::Sway => home().join(".config/sway/wallpaper"),
+    Compositor::Hyprland => home().join(".config/hypr/wallpaper"),
+  }
 }
 
 fn cache_root() -> PathBuf {
@@ -210,7 +214,9 @@ fn cache_key(path: &Path) -> Option<String> {
 }
 
 fn prune_cache(dir: &Path, keep: &HashSet<String>) {
-  let Ok(entries) = fs::read_dir(dir) else { return };
+  let Ok(entries) = fs::read_dir(dir) else {
+    return;
+  };
   for entry in entries.filter_map(Result::ok) {
     let name = entry.file_name();
     let Some(s) = name.to_str() else { continue };

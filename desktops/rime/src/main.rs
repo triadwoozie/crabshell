@@ -1,5 +1,5 @@
-//! Rime: frosted-glass floating islands desktop shell for Hyprland.
-//! Started by Hyprland via `crabshell run`.
+//! Rime: frosted-glass floating islands desktop shell for Hyprland and Sway.
+//! Started by the compositor via `crabshell run`.
 
 #![allow(
   clippy::type_complexity,

@@ -398,7 +398,9 @@ fn net_bt_drawer_slot(
   });
 
   let height = cx.animate(
-    move || if open.get() { inner_rect.get().height } else { 0.0 },
+    move || {
+      if open.get() { inner_rect.get().height } else { 0.0 }
+    },
     move || {
       if !open.get_untracked() {
         t.exit()
@@ -412,7 +414,9 @@ fn net_bt_drawer_slot(
   );
   let fade = cx.animate(
     move || if open.get() { 1.0 } else { 0.0 },
-    move || if open.get_untracked() { t.ease(220) } else { t.exit() },
+    move || {
+      if open.get_untracked() { t.ease(220) } else { t.exit() }
+    },
   );
 
   cx.effect(move || {
@@ -676,7 +680,9 @@ fn sliders(cx: &Cx, drawer: Signal<Drawer>, max_drawer_h: Memo<f32>) -> Column {
   // Animated Audio mixer slot nested directly under Volume, above Brightness.
   let audio_rect = cx.signal(Rect::new(0.0, 0.0, 0.0, 0.0));
   let audio_h = cx.animate(
-    move || if audio_open.get() { audio_rect.get().height } else { 0.0 },
+    move || {
+      if audio_open.get() { audio_rect.get().height } else { 0.0 }
+    },
     move || {
       if audio_open.get_untracked() {
         t.panel()
@@ -711,12 +717,15 @@ fn sliders(cx: &Cx, drawer: Signal<Drawer>, max_drawer_h: Memo<f32>) -> Column {
             .translate(0.0, (1.0 - f) * -8.0)
         })
         .children_keyed(
-          move || if audio_mounted.get() { vec![()] } else { vec![] },
+          move || {
+            if audio_mounted.get() { vec![()] } else { vec![] }
+          },
           |()| 0_u8,
           move |cx, _| drawers::audio_drawer(cx, INNER - 36.0, max_drawer_h),
         ),
     );
 
+  let light = s.brightness;
   Column::new()
     .gap(14)
     .style(move || {
@@ -741,6 +750,26 @@ fn sliders(cx: &Cx, drawer: Signal<Drawer>, max_drawer_h: Memo<f32>) -> Column {
             .child(mixer_btn),
         )
         .child(audio_slot),
+    )
+    .child_when(
+      move || light.available.get(),
+      move |cx| {
+        let brightness = ValueSlider {
+          value: Rc::new(move || light.percent.get() as f32),
+          dim: Rc::new(|| false),
+          moved: Rc::new(move |cx, v| light.set_percent(cx, v)),
+        };
+        Row::new()
+          .gap(6)
+          .align(Align::Center)
+          .child(Column::new().style(Style::new().grow(1.0)).child(slider_row(
+            cx,
+            move || light.glyph(),
+            brightness,
+            None,
+          )))
+          .child(Row::new().style(Style::new().width(24.0).shrink(0.0)))
+      },
     )
 }
 
@@ -877,7 +906,9 @@ fn power_button(
       .child(boxed(
         18.0,
         label(
-          move || if armed() { "again?".into() } else { name.to_owned() },
+          move || {
+            if armed() { "again?".into() } else { name.to_owned() }
+          },
           move || {
             let color = if armed() {
               p().red

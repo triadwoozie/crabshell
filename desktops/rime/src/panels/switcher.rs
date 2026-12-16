@@ -10,8 +10,10 @@
 //! Escape cancels.
 
 use crabshell::prelude::*;
+use crabshell::serde_json::Value;
 
 use crate::components::glyph;
+use crate::services::{Compositor, Services};
 use crate::theme::{self, Theme};
 use crate::ui::{Panel, Ui};
 
@@ -23,6 +25,19 @@ const CARD_H: f32 = THUMB_H + CARD_PAD * 2.0;
 const GAP: u32 = 12;
 const COLS: usize = 4;
 const MAX_VISIBLE_ROWS: usize = 2;
+
+/// Step direction from a Sway `binding` event (`nop rime-tab next|prev`).
+fn parse_sway_binding_step(data: &str) -> Option<isize> {
+  let json: Value = crabshell::serde_json::from_str(data).ok()?;
+  if json.get("change")?.as_str()? != "run" {
+    return None;
+  }
+  match json.get("binding")?.get("command")?.as_str()?.trim() {
+    "nop rime-tab next" => Some(1),
+    "nop rime-tab prev" => Some(-1),
+    _ => None,
+  }
+}
 
 /// Keeps Crabshell's window switcher in step with rime's one open panel:
 /// opening it closes the others, and opening another closes it.
@@ -45,6 +60,13 @@ pub fn provide(cx: &Cx) {
       ws.cancel();
     }
   });
+  if Services::get(cx).compositor == Compositor::Sway {
+    cx.sway().on_event(&[SwayEventKind::Binding], move |event| {
+      if let Some(dir) = parse_sway_binding_step(&event.data) {
+        ws.step(dir);
+      }
+    });
+  }
 }
 
 pub fn switcher(cx: &Cx, output: &Output) {
@@ -319,5 +341,15 @@ mod tests {
     assert_eq!(next_vertical(5, 9, 4, true), Some(8));
     assert_eq!(next_vertical(8, 9, 4, true), Some(0));
     assert_eq!(next_vertical(8, 9, 4, false), Some(4));
+  }
+
+  #[test]
+  fn parses_sway_rime_tab_bindings() {
+    let next = r#"{"change":"run","binding":{"command":"nop rime-tab next"}}"#;
+    let prev = r#"{"change":"run","binding":{"command":"nop rime-tab prev"}}"#;
+    let other = r#"{"change":"run","binding":{"command":"focus left"}}"#;
+    assert_eq!(parse_sway_binding_step(next), Some(1));
+    assert_eq!(parse_sway_binding_step(prev), Some(-1));
+    assert_eq!(parse_sway_binding_step(other), None);
   }
 }

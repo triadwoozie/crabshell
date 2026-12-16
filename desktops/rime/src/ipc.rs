@@ -3,7 +3,8 @@
 //!   shell switcher [next|prev|toggle]                      shell close
 //!   shell wallpaper [restore|match|<path>]
 //!   weather [set <place...>|clear|get]
-//!   osd volume    lock lock
+//!   osd volume                                             osd brightness [percent]
+//!   lock lock
 
 use std::path::PathBuf;
 

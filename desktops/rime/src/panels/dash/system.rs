@@ -6,10 +6,11 @@ use crabshell::prelude::*;
 
 use super::card::{PAD_X, dash_card};
 use crate::components::{Shell, boxed, glyph, label, text_style};
+use crate::services::Services;
 use crate::theme::{self, Palette, Theme};
 
 pub fn card(cx: &Cx, shell: Shell, order: u32, width: f32) -> Column {
-  let t = Theme::get(cx);
+  let (t, bat) = (Theme::get(cx), Services::get(cx).battery);
   let stats = cx.system_stats(Duration::from_secs(2));
   let cpu = cx.memo(move || stats.with(|s| s.cpu));
   let mem = cx.memo(move || {
@@ -31,7 +32,10 @@ pub fn card(cx: &Cx, shell: Shell, order: u32, width: f32) -> Column {
       cpu_sensor.or(s.temperatures.first()).map_or(0.0, |t| t.celsius)
     })
   });
-  let cell = (width - 2.0 * PAD_X as f32 - 8.0 * 2.0) / 3.0;
+  let cell = move || {
+    let n = if bat.available.get() { 4.0 } else { 3.0 };
+    (width - 2.0 * PAD_X as f32 - 8.0 * (n - 1.0)) / n
+  };
   let rings = Row::new()
     .gap(8)
     .child(ring(
@@ -54,6 +58,21 @@ pub fn card(cx: &Cx, shell: Shell, order: u32, width: f32) -> Column {
       || 0xF035B,
       "mem",
     ))
+    .child_when(
+      move || bat.available.get(),
+      move |cx| {
+        ring(
+          cx,
+          shell,
+          cell,
+          move || bat.percent.get() as f32 / 100.0,
+          move |p| if bat.low.get() { p.red } else { p.green },
+          move || format!("{}%", bat.percent.get()),
+          move || bat.glyph(),
+          "bat",
+        )
+      },
+    )
     .child(ring(
       cx,
       shell,
@@ -82,9 +101,9 @@ pub fn card(cx: &Cx, shell: Shell, order: u32, width: f32) -> Column {
 fn ring(
   cx: &Cx,
   shell: Shell,
-  width: f32,
+  width: impl Fn() -> f32 + 'static,
   value: impl Fn() -> f32 + 'static,
-  color: fn(&Palette) -> Color,
+  color: impl Fn(&Palette) -> Color + 'static,
   text: impl Fn() -> String + 'static,
   code: impl Fn() -> u32 + 'static,
   name: &'static str,
@@ -96,7 +115,9 @@ fn ring(
   let live = shell.shown;
   let sweep = cx.animate_from(
     0.0,
-    move || if live.get() { value().clamp(0.0, 1.0) } else { 0.0 },
+    move || {
+      if live.get() { value().clamp(0.0, 1.0) } else { 0.0 }
+    },
     move || t.spring(Spring::new(125.0, 0.68)),
   );
   let dial = Canvas::new(move |pen| {
@@ -117,7 +138,7 @@ fn ring(
   .style(Style::new().width(62.0).height(62.0));
   Column::new()
     .align(Align::Center)
-    .style(Style::new().width(width))
+    .style(move || Style::new().width(width()))
     .child(
       Stack::new()
         .child(dial)

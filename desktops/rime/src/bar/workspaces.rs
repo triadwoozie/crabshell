@@ -5,29 +5,52 @@
 use crabshell::prelude::*;
 
 use crate::components::{Grow, Island, glyph, hit_area};
-use crate::services::Services;
+use crate::services::{Compositor, Services};
 use crate::theme::{self, Theme};
 use crate::ui::{Panel, Ui};
 
-/// A numbered workspace's number; `None` for named and special ones.
+/// A numbered Hyprland workspace's number; `None` for named and special ones.
 fn ws_num(w: &HyprlandWorkspace) -> Option<u32> {
   w.number().map(|n| n as u32)
 }
 
+/// Leading positive workspace number from a Sway workspace name (`"1"`, `"3:web"`).
+fn parse_sway_ws_num(name: &str) -> Option<u32> {
+  let digits: String = name.chars().take_while(|c| c.is_ascii_digit()).collect();
+  if digits.is_empty() {
+    return None;
+  }
+  digits.parse::<u32>().ok().filter(|&n| n > 0)
+}
+
 pub fn island(cx: &Cx, output: &Output) -> (Memo<Option<Rect>>, Memo<f32>) {
-  let (t, ui) = (Theme::get(cx), Ui::get(cx));
-  let workspaces = cx.hyprland().workspaces();
-  let occupied_nums = cx.memo(move || {
-    workspaces.with(|all| {
-      all
-        .iter()
-        .filter(|w| w.windows > 0)
-        .filter_map(ws_num)
-        .collect::<Vec<_>>()
-    })
-  });
-  let focused =
-    cx.memo(move || workspaces.with(|all| all.iter().find(|w| w.focused).and_then(ws_num)));
+  let (t, ui, compositor) = (Theme::get(cx), Ui::get(cx), Services::get(cx).compositor);
+  let (occupied_nums, focused) = match compositor {
+    Compositor::Sway => {
+      let sway = cx.sway();
+      let workspaces = sway.workspaces();
+      let occupied = sway.occupied_workspaces();
+      let occupied_nums =
+        cx.memo(move || occupied.with(|names| names.iter().filter_map(|n| parse_sway_ws_num(n)).collect::<Vec<_>>()));
+      let focused =
+        cx.memo(move || workspaces.with(|all| all.iter().find(|w| w.focused).and_then(|w| parse_sway_ws_num(&w.name))));
+      (occupied_nums, focused)
+    }
+    Compositor::Hyprland => {
+      let workspaces = cx.hyprland().workspaces();
+      let occupied_nums = cx.memo(move || {
+        workspaces.with(|all| {
+          all
+            .iter()
+            .filter(|w| w.windows > 0)
+            .filter_map(ws_num)
+            .collect::<Vec<_>>()
+        })
+      });
+      let focused = cx.memo(move || workspaces.with(|all| all.iter().find(|w| w.focused).and_then(ws_num)));
+      (occupied_nums, focused)
+    }
+  };
   let count = cx.memo(move || {
     occupied_nums
       .with(|n| n.iter().copied().max().unwrap_or(0))
@@ -51,6 +74,7 @@ pub fn island(cx: &Cx, output: &Output) -> (Memo<Option<Rect>>, Memo<f32>) {
             slot(
               cx,
               t,
+              compositor,
               num,
               move || focused.get() == Some(num),
               move || occupied_nums.with(|n| n.contains(&num)),
@@ -63,14 +87,8 @@ pub fn island(cx: &Cx, output: &Output) -> (Memo<Option<Rect>>, Memo<f32>) {
 fn notif_bell(cx: &Cx, ui: Ui) -> Stack {
   let (t, notifs) = (Theme::get(cx), Services::get(cx).notifs);
   let hovered = cx.signal(false);
-  let turn = cx.animate(
-    move || if hovered.get() { -14.0 } else { 0.0 },
-    move || t.bouncy(),
-  );
-  let grow = cx.animate(
-    move || if hovered.get() { 1.15 } else { 1.0 },
-    move || t.bouncy(),
-  );
+  let turn = cx.animate(move || if hovered.get() { -14.0 } else { 0.0 }, move || t.bouncy());
+  let grow = cx.animate(move || if hovered.get() { 1.15 } else { 1.0 }, move || t.bouncy());
   let has_unread = cx.memo(move || notifs.has_unread());
   let has_critical = cx.memo(move || notifs.has_unread_critical());
   let icon = move || {
@@ -114,6 +132,7 @@ fn notif_bell(cx: &Cx, ui: Ui) -> Stack {
 fn slot(
   cx: &Cx,
   t: Theme,
+  compositor: Compositor,
   num: u32,
   active: impl Fn() -> bool + 'static,
   occupied: impl Fn() -> bool + 'static,
@@ -124,10 +143,7 @@ fn slot(
   // a gentle spring (5 % overshoot); Bouncy felt like too much
   let width = cx.animate(move || if a() { 24.0 } else { 7.5 }, move || t.panel());
   let a = active.clone();
-  let scale = cx.animate(
-    move || if hovered.get() && !a() { 1.35 } else { 1.0 },
-    move || t.snap(),
-  );
+  let scale = cx.animate(move || if hovered.get() && !a() { 1.35 } else { 1.0 }, move || t.snap());
   let a = active.clone();
   Button::new(Row::new().style(move || {
     let p = t.pal.get();
@@ -153,5 +169,23 @@ fn slot(
   }))
   .style(move || Style::new().width(width.get() + 6.0).height(22.0))
   .hovered(hovered)
-  .on_click(move |cx| cx.hyprland().focus_workspace(&num.to_string()))
+  .on_click(move |cx| match compositor {
+    Compositor::Sway => cx.sway().dispatch(&format!("workspace number {num}")),
+    Compositor::Hyprland => cx.hyprland().focus_workspace(&num.to_string()),
+  })
+}
+
+#[cfg(test)]
+mod tests {
+  use super::parse_sway_ws_num;
+
+  #[test]
+  fn parses_leading_sway_workspace_numbers() {
+    assert_eq!(parse_sway_ws_num("1"), Some(1));
+    assert_eq!(parse_sway_ws_num("3:web"), Some(3));
+    assert_eq!(parse_sway_ws_num("10:term"), Some(10));
+    assert_eq!(parse_sway_ws_num("web"), None);
+    assert_eq!(parse_sway_ws_num("0"), None);
+    assert_eq!(parse_sway_ws_num(""), None);
+  }
 }

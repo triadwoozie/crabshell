@@ -43,7 +43,7 @@ pub fn island(cx: &Cx, output: &Output) -> Memo<Option<Rect>> {
           .transition(t.canim())
       })
       .on_click(move |cx| kbd.next(cx));
-      let (net, bt) = (s.net, s.bt);
+      let (net, bt, bat) = (s.net, s.bt, s.battery);
       let dim = move |on: bool| if on { p().fg } else { p().comment };
       Row::new()
         .child(drawer)
@@ -75,6 +75,29 @@ pub fn island(cx: &Cx, output: &Output) -> Memo<Option<Rect>> {
               move || format!("{}%", audio.percent.get()),
               move || text_style(t, theme::FONT_SIZE, dim(!audio.muted.get())),
             )),
+        )
+        .child_when(
+          move || bat.available.get(),
+          move |cx| {
+            let bat_color = move || {
+              let p = p();
+              if bat.low.get() {
+                p.red
+              } else if bat.charging.get() {
+                p.green
+              } else {
+                p.fg
+              }
+            };
+            Row::new()
+              .gap(5)
+              .align(Align::Center)
+              .child(glyph(cx, move || bat.glyph(), theme::GLYPH_SIZE, bat_color))
+              .child(label(
+                move || format!("{}%", bat.percent.get()),
+                move || text_style(t, theme::FONT_SIZE, bat_color()),
+              ))
+          },
         )
     })
     .0

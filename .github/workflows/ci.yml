@@ -77,6 +77,10 @@ jobs:
         run: |
           for dir in desktops/*/; do
             echo "Checking $dir"
+            cargo update \
+              --manifest-path "${dir}Cargo.toml" \
+              --config "patch.crates-io.crabshell.path=\"$PWD/crates/crabshell\"" \
+              -p crabshell
             cargo check \
               --manifest-path "${dir}Cargo.toml" \
               --target-dir target/desktops-check \
