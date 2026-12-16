@@ -5,4 +5,4 @@ edition = "2024"
 publish = false
 
 [dependencies]
-crabshell = "1.0.0"
+crabshell = "1.1.0"
