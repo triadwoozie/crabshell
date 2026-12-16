@@ -4,6 +4,12 @@ Breaking changes and notable fixes between Crabshell releases.
 
 From 1.0.0 onward, Crabshell follows SemVer: `1.x` minor and patch releases stay backwards-compatible, and Cargo keeps your config's `Cargo.toml` on the `1.x` line until you choose to bump to a new major version. Check the entries below before crossing a major release (or upgrading from `0.x`).
 
+## 1.1.0
+
+- Added `SystemInfo::is_laptop` in `crabshell-services` (re-exported via `crabshell::prelude::SystemInfo`), reading `/sys/class/dmi/id/chassis_type` and falling back to system batteries in `/sys/class/power_supply` when the chassis type is missing or unknown.
+- Updated `desktops/rime` to detect Sway and Hyprland at runtime (workspaces, keyboard layout, Alt+Tab `nop rime-tab` bindings, session logout/scripts, wallpaper symlink, and `~/.local/state/rime/power` saver mode), add a brightness OSD (`osd brightness [percent]` and live `cx.brightness()` updates) plus Control Center brightness slider when a backlight exists, and show a battery ring and status bar indicator automatically on laptops.
+- Replaced Rime's Arch mark with a live notification bell and marked notifications seen when the notification center opens.
+
 ## 1.0.2
 
 - Keep `opt-level = 3` on hot CPU rasterization, image-decoding, and glyph crates (`tiny-skia`, `png`, `fdeflate`, `flate2`, `zune-jpeg`, `swash`, `resvg`, `crabshell-render`, `vello_encoding`, and peers) while building the rest of the dependency graph at `opt-level = "s"`, restoring full 240 Hz animation and image decode speed while keeping resident `.text` savings.

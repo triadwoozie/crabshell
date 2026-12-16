@@ -19,7 +19,7 @@ exclude = [
 ]
 
 [workspace.package]
-version = "1.0.2"
+version = "1.1.0"
 edition = "2024"
 rust-version = "1.99"
 license = "MIT OR Apache-2.0"
@@ -88,11 +88,11 @@ wayland-server = "0.31.14"
 zbus = { version = "6.2.1", default-features = false, features = ["default-rt", "proxy"] }
 
 # The workspace's own crates.
-crabshell-reactive = { version = "=1.0.2", path = "crates/crabshell-reactive" }
-crabshell-render = { version = "=1.0.2", path = "crates/crabshell-render" }
-crabshell-services = { version = "=1.0.2", path = "crates/crabshell-services" }
-crabshell-ui = { version = "=1.0.2", path = "crates/crabshell-ui" }
-crabshell-wayland = { version = "=1.0.2", path = "crates/crabshell-wayland" }
+crabshell-reactive = { version = "=1.1.0", path = "crates/crabshell-reactive" }
+crabshell-render = { version = "=1.1.0", path = "crates/crabshell-render" }
+crabshell-services = { version = "=1.1.0", path = "crates/crabshell-services" }
+crabshell-ui = { version = "=1.1.0", path = "crates/crabshell-ui" }
+crabshell-wayland = { version = "=1.1.0", path = "crates/crabshell-wayland" }
 
 # Dependencies build optimized so tests and dev shells render at full speed,
 # while workspace crates stay unoptimized for fast incremental rebuilds.
