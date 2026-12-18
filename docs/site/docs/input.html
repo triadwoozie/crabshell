@@ -424,19 +424,33 @@ cx.ipc("launcher", "toggle", move |_args| {
           use its full path in the bind. See
           <a href="install.html#autostart">autostart</a>.
         </p>
-        <p>Sway, in <code>~/.config/sway/config</code></p>
-        <pre><code>bindsym $mod+d exec crabshell ipc launcher toggle</code></pre>
-        <p>Hyprland with Lua, in <code>~/.config/hypr/hyprland.lua</code></p>
-        <pre><code>hl.bind("SUPER + D", hl.dsp.exec_cmd("crabshell ipc launcher toggle"))</code></pre>
-        <p>
-          Hyprland with hyprlang, in <code>~/.config/hypr/hyprland.conf</code>
-        </p>
-        <pre><code>bind = SUPER, D, exec, crabshell ipc launcher toggle</code></pre>
-        <p>
-          niri, inside the <code>binds</code> block in
-          <code>~/.config/niri/config.kdl</code>
-        </p>
-        <pre><code>Mod+D { spawn "crabshell" "ipc" "launcher" "toggle"; }</code></pre>
+        <div class="compositor-options">
+          <div data-compositor="sway">
+            <strong>Sway</strong>
+            <p>Sway, in <code>~/.config/sway/config</code></p>
+            <pre><code>bindsym $mod+d exec crabshell ipc launcher toggle</code></pre>
+          </div>
+          <div data-compositor="niri">
+            <strong>Niri</strong>
+            <p>
+              niri, inside the <code>binds</code> block in
+              <code>~/.config/niri/config.kdl</code>
+            </p>
+            <pre><code>Mod+D { spawn "crabshell" "ipc" "launcher" "toggle"; }</code></pre>
+          </div>
+          <div data-compositor="hyprland">
+            <strong>Hyprland</strong>
+            <p>
+              Hyprland with Lua, in <code>~/.config/hypr/hyprland.lua</code>
+            </p>
+            <pre><code>hl.bind("SUPER + D", hl.dsp.exec_cmd("crabshell ipc launcher toggle"))</code></pre>
+            <p>
+              Hyprland with hyprlang, in
+              <code>~/.config/hypr/hyprland.conf</code>
+            </p>
+            <pre><code>bind = SUPER, D, exec, crabshell ipc launcher toggle</code></pre>
+          </div>
+        </div>
         <p>
           For Alt+Tab and Alt+Shift+Tab, copy the bindings in the
           <a href="compositors.html#window-switcher">window switcher guide</a>.

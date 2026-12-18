@@ -6,7 +6,7 @@
     <title>Your first bar | Crabshell docs</title>
     <meta
       name="description"
-      content="Build the template bar step by step: a window per monitor, a style, a clock, Sway&#x27;s workspaces, the volume and the tray."
+      content="Build the template bar step by step: a window per monitor, a style, a clock, workspaces, the volume and the tray."
     />
     <script>
       try {
@@ -30,11 +30,14 @@
       <article>
         <h1>Your first bar</h1>
         <p class="lede">
-          Build a bar for Sway one change at a time. Start with a label, then
-          add a clock, workspaces, volume and a tray.
+          Build a bar for Sway, niri or Hyprland one change at a time. Start
+          with a label, then add a clock, workspaces, volume and a tray.
         </p>
         <p>
-          Follow <a href="install.html#install">the Sway install steps</a>
+          Follow
+          <a href="install.html#install"
+            >the install steps for your compositor</a
+          >
           to create the config. Open
           <code>~/.config/crabshell/src/main.rs</code>, or the file under
           <code>$XDG_CONFIG_HOME/crabshell</code> if you set an absolute config
@@ -147,22 +150,21 @@ fn bar(_cx: &amp;Cx, output: &amp;Output) -&gt; PanelWindow {
         <h2 id="workspaces">Workspaces</h2>
         <p>Add these workspace styles just below <code>BAR</code>.</p>
         <pre><code class="rs">const WS: Style = Style::new().padding(2, 8).radius(4.0);
-const WS_FOCUSED: Style = WS.background(Color::rgb(0x45, 0x47, 0x5a));</code></pre>
+const WS_FOCUSED: Style = WS.background(Color::rgb(0x45, 0x47, 0x5a));
+const WS_URGENT: Style = WS.background(Color::rgb(0xf3, 0x8b, 0xa8));</code></pre>
         <p>
-          Inside <code>bar</code>, add these two lines after
-          <code>let clock</code>.
-        </p>
-        <pre><code class="rs">let workspaces = cx.sway().workspaces();
-let output_name = output.name();</code></pre>
-        <p>
-          <code>workspaces()</code> is a signal holding a
-          <code>Vec&lt;Workspace&gt;</code>. A list that changes needs
-          <code>children_keyed</code>, which takes three closures. Replace the
+          Inside <code>bar</code>, put the workspace lookup after
+          <code>let clock</code>. Replace
           <code>Text::new(output.name())</code> inside the first
-          <code>.child(...)</code> with this row.
+          <code>.child(...)</code> with the row below it.
         </p>
-        <pre><code class="rs">Row::new().gap(4).children_keyed(
-  // The items. This runs again when the workspaces change.
+        <div class="compositor-options">
+          <div data-compositor="sway">
+            <strong>Sway</strong>
+            <p>Filter by output name. A click focuses the workspace by name.</p>
+            <pre><code class="rs">let workspaces = cx.sway().workspaces();
+let output_name = output.name();</code></pre>
+            <pre><code class="rs">Row::new().gap(4).children_keyed(
   move || {
     workspaces
       .get()
@@ -170,26 +172,88 @@ let output_name = output.name();</code></pre>
       .filter(|w| w.output == output_name)
       .collect::&lt;Vec&lt;_&gt;&gt;()
   },
-  // A key that names each item.
   |w| w.id,
-  // The widget for one item.
   |_cx, ws| {
     Button::new(Text::new(move || ws.get().name))
-      .style(move || if ws.get().focused { WS_FOCUSED } else { WS })
+      .style(move || match ws.get() {
+        w if w.focused =&gt; WS_FOCUSED,
+        w if w.urgent =&gt; WS_URGENT,
+        _ =&gt; WS,
+      })
       .on_click(move |cx| cx.sway().focus_workspace(&amp;ws.get().name))
   },
 )</code></pre>
+          </div>
+          <div data-compositor="niri">
+            <strong>Niri</strong>
+            <p>
+              Filter by output and key by ID. The index can change when
+              workspaces move.
+            </p>
+            <pre><code class="rs">let workspaces = cx.niri().workspaces();
+let output_name = output.name();</code></pre>
+            <pre><code class="rs">Row::new().gap(4).children_keyed(
+  move || {
+    workspaces.with(|all| {
+      all
+        .iter()
+        .filter(|w| w.output.as_deref() == Some(output_name.as_str()))
+        .cloned()
+        .collect::&lt;Vec&lt;_&gt;&gt;()
+    })
+  },
+  |w| w.id,
+  |_cx, ws| {
+    Button::new(Text::new(move || {
+      let w = ws.get();
+      w.name.unwrap_or_else(|| w.idx.to_string())
+    }))
+    .style(move || match ws.get() {
+      w if w.is_focused || w.is_active =&gt; WS_FOCUSED,
+      w if w.is_urgent =&gt; WS_URGENT,
+      _ =&gt; WS,
+    })
+    .on_click(move |cx| cx.niri().focus_workspace(ws.get().id))
+  },
+)</code></pre>
+          </div>
+          <div data-compositor="hyprland">
+            <strong>Hyprland</strong>
+            <p>
+              Ask for this monitor’s workspaces. Skip special workspaces and use
+              the <code>name:</code> prefix for named targets.
+            </p>
+            <pre><code class="rs">let workspaces = cx.hyprland().workspaces_on(&amp;output.name());</code></pre>
+            <pre><code class="rs">Row::new().gap(4).children_keyed(
+  move || {
+    let shown = |w: &amp;&amp;HyprlandWorkspace| !w.is_special();
+    workspaces.with(|all| all.iter().filter(shown).cloned().collect::&lt;Vec&lt;_&gt;&gt;())
+  },
+  |w| w.name.clone(),
+  |_cx, ws| {
+    Button::new(Text::new(move || ws.get().name))
+      .style(move || match ws.get() {
+        w if w.focused =&gt; WS_FOCUSED,
+        w if w.urgent =&gt; WS_URGENT,
+        _ =&gt; WS,
+      })
+      .on_click(move |cx| {
+        let ws = ws.get();
+        let target = match ws.number() {
+          Some(number) =&gt; number.to_string(),
+          None =&gt; format!("name:{}", ws.name),
+        };
+        cx.hyprland().focus_workspace(&amp;target);
+      })
+  },
+)</code></pre>
+          </div>
+        </div>
         <p>
-          The third closure runs once per key, and its button is kept while that
-          key stays in the list. <code>ws</code> is a
-          <code>Memo&lt;Workspace&gt;</code> that changes with that workspace,
-          so focusing another one repaints two buttons and builds none.
-        </p>
-        <p>
-          Closures say <code>move</code> because they outlive the function.
-          Signals and memos are <code>Copy</code>, so one can move into several
-          closures. <code>output_name</code> is a <code>String</code>, so it is
-          made before the closure that takes it.
+          <code>children_keyed</code> reads a changing list, chooses a stable
+          key and builds a button once per key. The button reads the latest
+          workspace through <code>ws</code>. The closures own their inputs
+          because they outlive <code>bar</code>.
         </p>
         <p>
           Save and check that the left side shows workspaces for this monitor.
@@ -231,15 +295,14 @@ let output_name = output.name();</code></pre>
         <p>
           The bar is complete. To add a
           <a href="compositors.html#window-switcher">window switcher</a>,
-          replace <code>src/main.rs</code> with the full Sway config below. It
-          matches
-          <a
-            href="https://github.com/w0x7y/crabshell/blob/main/crates/crabshell-cli/template/sway.rs"
-            >the Sway template</a
-          >. For the manifest, see
-          <a href="cli.html#cargo-toml">the template's Cargo.toml</a>.
+          replace <code>src/main.rs</code> with the complete template for your
+          compositor. Keep the
+          <a href="cli.html#cargo-toml">generated manifest</a>.
         </p>
-        <pre data-file="src/main.rs"><code class="rs">use crabshell::prelude::*;
+        <div class="compositor-options">
+          <div data-compositor="sway">
+            <strong>Sway</strong>
+            <pre><code class="rs">use crabshell::prelude::*;
 
 const BAR: Style = Style::new()
   .background(Color::rgb(0x1e, 0x1e, 0x2e))
@@ -333,16 +396,287 @@ fn bar(cx: &amp;Cx, output: &amp;Output) -&gt; PanelWindow {
         })),
     )
 }</code></pre>
+          </div>
+          <div data-compositor="niri">
+            <strong>Niri</strong>
+            <pre><code class="rs">use crabshell::prelude::*;
+
+const BAR: Style = Style::new()
+  .background(Color::rgb(0x1e, 0x1e, 0x2e))
+  .color(Color::rgb(0xcd, 0xd6, 0xf4))
+  .font(Font::new("Inter", 13.0));
+const WS: Style = Style::new().padding(2, 8).radius(4.0);
+const WS_FOCUSED: Style = WS.background(Color::rgb(0x45, 0x47, 0x5a));
+const WS_URGENT: Style = WS.background(Color::rgb(0xf3, 0x8b, 0xa8));
+const TILE: Style = WS.width(160.0);
+const TILE_PICKED: Style = WS_FOCUSED.width(160.0);
+
+fn main() {
+  // A key that works anywhere is bound in the compositor's config to
+  // `crabshell ipc &lt;target&gt; &lt;function&gt;`, which calls a `cx.ipc` handler.
+  // The window switcher wants these in ~/.config/niri/config.kdl, where
+  // they win over niri's own Alt+Tab:
+  //   binds {
+  //     Alt+Tab { spawn "crabshell" "ipc" "switcher" "next"; }
+  //     Alt+Shift+Tab { spawn "crabshell" "ipc" "switcher" "prev"; }
+  //   }
+  crabshell::run(|cx| {
+    cx.per_output(bar);
+    switcher(cx);
+  });
+}
+
+/// Alt+Tab: the windows in focus order; letting go of Alt focuses the pick.
+fn switcher(cx: &amp;Cx) {
+  let switcher = cx.window_switcher();
+  cx.popover(switcher.open(), Reveal::pop(), move |_cx, output| {
+    PanelWindow::new(output)
+      .fit_content(true)
+      .style(BAR)
+      .on_key(move |_cx, key| switcher.key(key))
+      .child(Row::new().gap(4).padding(8, 8).children_keyed(
+        move || switcher.windows().get(),
+        |w| w.id,
+        move |_cx, w| {
+          let id = w.get_untracked().id;
+          Button::new(Text::new(move || w.get().title).ellipsis(true))
+            .style(move || {
+              if switcher.picked().get() == Some(id) {
+                TILE_PICKED
+              } else {
+                TILE
+              }
+            })
+            .on_click(move |_| {
+              switcher.picked().set(Some(id));
+              switcher.accept();
+            })
+        },
+      ))
+  });
+}
+
+fn bar(cx: &amp;Cx, output: &amp;Output) -&gt; PanelWindow {
+  let clock = cx.clock(Precision::Minute);
+  let workspaces = cx.niri().workspaces();
+  let sink = cx.audio().default_sink();
+  let output_name = output.name();
+
+  PanelWindow::new(output)
+    .anchors(Edge::Top | Edge::Left | Edge::Right)
+    .height(30)
+    .exclusive_zone(30)
+    .style(BAR)
+    .child(
+      Row::new()
+        .gap(8)
+        .padding(4, 8)
+        .child(Row::new().gap(4).children_keyed(
+          move || {
+            workspaces.with(|all| {
+              all
+                .iter()
+                .filter(|w| w.output.as_deref() == Some(output_name.as_str()))
+                .cloned()
+                .collect::&lt;Vec&lt;_&gt;&gt;()
+            })
+          },
+          |w| w.id,
+          |_cx, ws| {
+            Button::new(Text::new(move || {
+              let w = ws.get();
+              w.name.unwrap_or_else(|| w.idx.to_string())
+            }))
+            .style(move || match ws.get() {
+              w if w.is_focused || w.is_active =&gt; WS_FOCUSED,
+              w if w.is_urgent =&gt; WS_URGENT,
+              _ =&gt; WS,
+            })
+            .on_click(move |cx| cx.niri().focus_workspace(ws.get().id))
+          },
+        ))
+        .child(Spacer::new())
+        .child(Tray::new().icon_size(18))
+        .child(
+          Button::new(Text::new(move || match sink.get() {
+            Some(s) if s.muted =&gt; "muted".to_string(),
+            Some(s) =&gt; format!("vol {}%", s.volume_percent),
+            None =&gt; "no audio".to_string(),
+          }))
+          .on_click(|cx| cx.audio().toggle_mute())
+          .on_scroll(|cx, steps| cx.audio().change_volume(steps * 5)),
+        )
+        .child(Text::new(move || {
+          clock.get().strftime("%a %d %b  %H:%M").to_string()
+        })),
+    )
+}</code></pre>
+          </div>
+          <div data-compositor="hyprland">
+            <strong>Hyprland</strong>
+            <pre><code class="rs">use crabshell::prelude::*;
+
+const BAR: Style = Style::new()
+  .background(Color::rgb(0x1e, 0x1e, 0x2e))
+  .color(Color::rgb(0xcd, 0xd6, 0xf4))
+  .font(Font::new("Inter", 13.0));
+const WS: Style = Style::new().padding(2, 8).radius(4.0);
+const WS_FOCUSED: Style = WS.background(Color::rgb(0x45, 0x47, 0x5a));
+const WS_URGENT: Style = WS.background(Color::rgb(0xf3, 0x8b, 0xa8));
+const TILE: Style = WS.width(160.0);
+const TILE_PICKED: Style = WS_FOCUSED.width(160.0);
+
+fn main() {
+  // A key that works anywhere is bound in the compositor's config to
+  // `crabshell ipc &lt;target&gt; &lt;function&gt;`, which calls a `cx.ipc` handler,
+  // or to `global, &lt;app id&gt;:&lt;name&gt;` for a `cx.global_shortcut`.
+  // The window switcher wants these in ~/.config/hypr/hyprland.lua:
+  //   hl.bind("ALT + Tab", hl.dsp.exec_cmd("crabshell ipc switcher next"))
+  //   hl.bind("ALT + SHIFT + Tab", hl.dsp.exec_cmd("crabshell ipc switcher prev"))
+  // or, before Hyprland 0.57, in ~/.config/hypr/hyprland.conf:
+  //   bind = ALT, Tab, exec, crabshell ipc switcher next
+  //   bind = ALT SHIFT, Tab, exec, crabshell ipc switcher prev
+  // Hyprland animates every layer window opening and closing, on top of
+  // the switcher's own animation, unless a layer rule turns that off for
+  // the shell's windows, whose namespace is "crabshell" unless a window
+  // sets another, in ~/.config/hypr/hyprland.lua:
+  //   hl.layer_rule({ name = "crabshell", match = { namespace = "^crabshell" }, no_anim = true })
+  // Blur needs no rule: `blur` on a window asks Hyprland for it.
+  crabshell::run(|cx| {
+    cx.per_output(bar);
+    switcher(cx);
+  });
+}
+
+/// Alt+Tab: the windows in focus order; letting go of Alt focuses the pick.
+fn switcher(cx: &amp;Cx) {
+  let switcher = cx.window_switcher();
+  cx.popover(switcher.open(), Reveal::pop(), move |_cx, output| {
+    PanelWindow::new(output)
+      .fit_content(true)
+      .style(BAR)
+      .on_key(move |_cx, key| switcher.key(key))
+      .child(Row::new().gap(4).padding(8, 8).children_keyed(
+        move || switcher.windows().get(),
+        |w| w.id,
+        move |_cx, w| {
+          let id = w.get_untracked().id;
+          Button::new(Text::new(move || w.get().title).ellipsis(true))
+            .style(move || {
+              if switcher.picked().get() == Some(id) {
+                TILE_PICKED
+              } else {
+                TILE
+              }
+            })
+            .on_click(move |_| {
+              switcher.picked().set(Some(id));
+              switcher.accept();
+            })
+        },
+      ))
+  });
+}
+
+fn bar(cx: &amp;Cx, output: &amp;Output) -&gt; PanelWindow {
+  let clock = cx.clock(Precision::Minute);
+  let workspaces = cx.hyprland().workspaces_on(&amp;output.name());
+  let sink = cx.audio().default_sink();
+
+  PanelWindow::new(output)
+    .anchors(Edge::Top | Edge::Left | Edge::Right)
+    .height(30)
+    .exclusive_zone(30)
+    .style(BAR)
+    .child(
+      Row::new()
+        .gap(8)
+        .padding(4, 8)
+        .child(Row::new().gap(4).children_keyed(
+          move || {
+            let shown = |w: &amp;&amp;HyprlandWorkspace| !w.is_special();
+            workspaces.with(|all| all.iter().filter(shown).cloned().collect::&lt;Vec&lt;_&gt;&gt;())
+          },
+          |w| w.name.clone(),
+          |_cx, ws| {
+            Button::new(Text::new(move || ws.get().name))
+              .style(move || match ws.get() {
+                w if w.focused =&gt; WS_FOCUSED,
+                w if w.urgent =&gt; WS_URGENT,
+                _ =&gt; WS,
+              })
+              .on_click(move |cx| {
+                let ws = ws.get();
+                let target = match ws.number() {
+                  Some(number) =&gt; number.to_string(),
+                  None =&gt; format!("name:{}", ws.name),
+                };
+                cx.hyprland().focus_workspace(&amp;target);
+              })
+          },
+        ))
+        .child(Spacer::new())
+        .child(Tray::new().icon_size(18))
+        .child(
+          Button::new(Text::new(move || match sink.get() {
+            Some(s) if s.muted =&gt; "muted".to_string(),
+            Some(s) =&gt; format!("vol {}%", s.volume_percent),
+            None =&gt; "no audio".to_string(),
+          }))
+          .on_click(|cx| cx.audio().toggle_mute())
+          .on_scroll(|cx, steps| cx.audio().change_volume(steps * 5)),
+        )
+        .child(Text::new(move || {
+          clock.get().strftime("%a %d %b  %H:%M").to_string()
+        })),
+    )
+}</code></pre>
+          </div>
+        </div>
         <p>
-          Then add the following bindings to <code>~/.config/sway/config</code>.
-          If Sway cannot find <code>crabshell</code> on its <code>PATH</code>,
-          use the executable's full path. Replace any conflicting binds.
+          Replace any conflicting bindings. Use the full path if your compositor
+          cannot find <code>crabshell</code>.
         </p>
-        <pre><code>bindsym Mod1+Tab exec crabshell ipc switcher next
+        <div class="compositor-options">
+          <div data-compositor="sway">
+            <strong>Sway</strong>
+            <p>
+              In Sway, add these lines to <code>~/.config/sway/config</code>.
+            </p>
+            <pre><code>bindsym Mod1+Tab exec crabshell ipc switcher next
 bindsym Mod1+Shift+Tab exec crabshell ipc switcher prev</code></pre>
+          </div>
+          <div data-compositor="niri">
+            <strong>Niri</strong>
+            <p>
+              In niri, put these bindings inside the top-level
+              <code>binds</code> block in
+              <code>~/.config/niri/config.kdl</code>. On niri 25.11 and later,
+              the top-level binds take precedence over
+              <code>recent-windows</code> binds.
+            </p>
+            <pre><code>Alt+Tab { spawn "crabshell" "ipc" "switcher" "next"; }
+Alt+Shift+Tab { spawn "crabshell" "ipc" "switcher" "prev"; }</code></pre>
+          </div>
+          <div data-compositor="hyprland">
+            <strong>Hyprland</strong>
+            <p>
+              For Hyprland before 0.57, add these lines to
+              <code>~/.config/hypr/hyprland.conf</code>.
+            </p>
+            <pre><code>bind = ALT, Tab, exec, crabshell ipc switcher next
+bind = ALT SHIFT, Tab, exec, crabshell ipc switcher prev</code></pre>
+            <p>
+              For Hyprland 0.57 and later, add these lines to
+              <code>~/.config/hypr/hyprland.lua</code>.
+            </p>
+            <pre><code>hl.bind("ALT + Tab", hl.dsp.exec_cmd("crabshell ipc switcher next"))
+hl.bind("ALT + SHIFT + Tab", hl.dsp.exec_cmd("crabshell ipc switcher prev"))</code></pre>
+          </div>
+        </div>
         <p>
-          Reload your Sway config. Press Alt+Tab to show recent windows, keep
-          Alt held to cycle and release it to focus the selected window.
+          Reload the compositor config. Hold Alt, press Tab to cycle and release
+          Alt to focus the selected window.
         </p>
         <h2 id="split">Split it up</h2>
         <p>

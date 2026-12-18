@@ -4,6 +4,11 @@ Breaking changes and notable fixes between Crabshell releases.
 
 From 1.0.0 onward, Crabshell follows SemVer: `1.x` minor and patch releases stay backwards-compatible, and Cargo keeps your config's `Cargo.toml` on the `1.x` line until you choose to bump to a new major version. Check the entries below before crossing a major release (or upgrading from `0.x`).
 
+## Unreleased
+
+- Added `cx.niri().tile_rects()` for workspace-relative tile bounds keyed by niri window ID.
+- Fixed missing window pictures when the compositor offers only packed `Bgr888` capture buffers.
+
 ## 1.1.0
 
 - Added `SystemInfo::is_laptop` in `crabshell-services` (re-exported via `crabshell::prelude::SystemInfo`), reading `/sys/class/dmi/id/chassis_type` and falling back to system batteries in `/sys/class/power_supply` when the chassis type is missing or unknown.

@@ -34,6 +34,7 @@ const words = (html) =>
     ),
   ].join(" ");
 
+let broken = 0;
 const index = [];
 const ids = new Map();
 const links = [];
@@ -48,6 +49,27 @@ for (const page of pages) {
   }
 
   const body = html.slice(html.indexOf("<main"), html.indexOf("</main>"));
+  // The picker and readers without JavaScript rely on the same three blocks.
+  for (const group of body.split('<div class="compositor-options">').slice(1)) {
+    const keys = [...group.matchAll(/data-compositor="([^"]+)"/g)].map(
+      (m) => m[1],
+    );
+    if (keys.join() !== "sway,niri,hyprland") {
+      console.error(`${page}: incomplete compositor choices (${keys.join()})`);
+      broken++;
+    }
+  }
+  if (page === "docs/examples.html") {
+    const examples = readdirSync(join(root, "../../crates/crabshell/examples"));
+    for (const file of examples.filter((file) => file.endsWith(".rs"))) {
+      const id = file.slice(0, -3);
+      const section = body.split(`<h2 id="${id}">`)[1]?.split("<h2 ")[0];
+      if (!section?.includes('class="compositor-options"')) {
+        console.error(`${page}: ${id} needs compositor instructions`);
+        broken++;
+      }
+    }
+  }
   const title = plain(body.match(/<h1[^>]*>([\s\S]*?)<\/h1>/)?.[1] ?? page);
   const heads = [
     ...body.matchAll(/<h([23]) id="([^"]+)"[^>]*>([\s\S]*?)<\/h\1>/g),
@@ -66,7 +88,6 @@ for (const page of pages) {
   index.push({ p: page, t: title, s: sections });
 }
 
-let broken = 0;
 for (const [page, href] of links) {
   if (/^(https?:|mailto:)/.test(href)) continue;
   const [path, id] = href.split("#");

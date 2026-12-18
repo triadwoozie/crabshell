@@ -18,12 +18,14 @@ Port an existing Quickshell / Qt QML config into an idiomatic Crabshell Rust cra
 ### 1. Capture the "before" state and inventory the QML config
 
 1. Ask the user for the path to their Quickshell/Qt config directory, their target compositor (Sway, Hyprland, niri, labwc, or other), and a **before screenshot** of their current Qt/QML shell (bar, plus any popups/launchers they want matched). If their shell is currently running and they approve capturing it directly, save it (for example with `grim` to a scratch path) so you can compare against it at the end.
-2. Read the entry file (usually `shell.qml`) and every imported `.qml` / `.js` / theme file.
-3. Produce a short inventory before writing Rust:
+2. Inspect the compositor config, includes, startup commands and layer rules. Record which program draws the wallpaper and handles shortcuts. Keep a way to restore the current shell. On stock niri, follow [the Overview checks](references/patterns.md#niri-overview).
+3. Read the entry file (usually `shell.qml`) and every imported `.qml` / `.js` / theme file.
+4. Produce a short inventory before writing Rust:
    - **Windows and layers:** bars, docks, popovers/drawers, launchers, OSDs, notification popups, lock screen, greeter, floating dialogs.
    - **Services and data sources:** compositor workspaces/windows, audio/PipeWire, tray, notifications, MPRIS, network, Bluetooth, battery/power, brightness, weather, system stats, clipboard, files/folders, `Process` commands, Unix sockets, HTTP calls.
    - **Theme and motion:** colors, fonts, spacing, radii, shadows, blur, animations, and any custom shaders (GLSL -> WGSL).
    - **IPC and keybinds:** every `IpcHandler` target/function and global shortcut.
+   - **Compositor dependencies:** record the namespace, layer, output, exclusive zone and input behavior per surface. Identify who draws the wallpaper and who supplies blur. List features that require the exact compositor build to test.
    - **Gaps and questions:** list anything missing in Crabshell or ambiguous in the QML config. Ask the user to confirm how to handle every ambiguity or blocker before coding.
 
 **Done when:** Every `.qml` file is accounted for, the user has answered any open questions, and you have (or asked for) a before screenshot.
@@ -41,17 +43,25 @@ Decide these upfront with the user when non-obvious:
 
 ### 3. Scaffold and port incrementally
 
-1. Choose a fresh absolute XDG config directory for the port. Keep the directory the same for `init` and every `check`. This example uses the Sway template. Choose `hyprland`, `niri` or `minimal` for a different compositor.
+1. Choose a fresh absolute XDG config directory for the port. Keep the directory the same for `init` and every `check`. Choose one template and use the matching [workspace example](https://w0x7y.dev/crabshell/docs/first-bar.html#workspaces). In the HTML, read the `data-compositor` block for that template. Shared snippets apply to all three.
+
+   | Compositor | Template   | Workspace key and focus target                 |
+   | ---------- | ---------- | ---------------------------------------------- |
+   | Sway       | `sway`     | Key by ID and focus by name                    |
+   | niri       | `niri`     | Key and focus by ID, display the index or name |
+   | Hyprland   | `hyprland` | Key by name and focus by number or `name:…`    |
+
+   Use `minimal` on other layer-shell compositors. Set `template` to the chosen value before running these commands.
 
    ```sh
    port_config="$HOME/crabshell-port"
-   XDG_CONFIG_HOME="$port_config" crabshell init --template sway
+   XDG_CONFIG_HOME="$port_config" crabshell init --template "${template:?choose a template first}"
    XDG_CONFIG_HOME="$port_config" crabshell check
    ```
 
    Edit the crate at `"$port_config/crabshell"`. `init` requires a new destination. Add `--path` followed by a Crabshell checkout path to build against that checkout.
 
-2. Port in this order, running `XDG_CONFIG_HOME="$port_config" crabshell check` after each unit:
+2. If the compositor depends on a shell surface, prove that surface works in isolation first. Write down how to restore the working shell if the new surface fails. For other components use this order, running `XDG_CONFIG_HOME="$port_config" crabshell check` after each unit:
    1. Theme tokens and shared styles (`src/theme.rs`).
    2. Primary bar (`cx.per_output(...)` + `PanelWindow`).
    3. Popovers, drawers, and launcher (`cx.popover`, `cx.popover_group`, `cx.ipc_toggle`, `cx.lazy_window`).
@@ -75,9 +85,10 @@ Decide these upfront with the user when non-obvious:
 
    Pass one `--ipc` per panel you want to capture. The command saves `after-bar.png` and then `after-bar-1.png` for the first call. Preview runs in a private headless Sway or labwc session without live audio or the system bus. Preview only trusted configs. They run with your user permissions and can write to your home directory.
 
-2. Inspect the saved PNGs against the before screenshot and fix visual mismatches (alignment, padding, font size, colors, spacing, clipping).
-3. Run `crabshell measure "$port_config/crabshell"` to check first-frame latency, resident memory and idle wakeups. Fix unexpected wakeups from timers or polls.
-4. Leave the active config alone by default. Activate the port only if the user requests it and the checks pass. Follow the [config switching procedure](https://w0x7y.dev/crabshell/docs/cli.html#use) with `crabshell use "$port_config/crabshell"` in the normal session environment. This backs up and replaces the active files and can reload a running shell. Get permission before testing in the live session or capturing a live screenshot. List any unverified features in the report.
+2. Treat a headless preview as a layout check. With permission, test compositor-specific behavior separately on the target build, including the recovery path. Report untested behavior explicitly.
+3. Inspect the saved PNGs against the before screenshot and fix visual mismatches (alignment, padding, font size, colors, spacing, clipping).
+4. Run `crabshell measure "$port_config/crabshell"` to check first-frame latency, resident memory and idle wakeups. Fix unexpected wakeups from timers or polls.
+5. Leave the active config alone by default. Activate the port only if the user requests it and the checks pass. Follow the [config switching procedure](https://w0x7y.dev/crabshell/docs/cli.html#use) with `crabshell use "$port_config/crabshell"` in the normal session environment. This backs up and replaces the active files and can reload a running shell. Get permission before testing in the live session or capturing a live screenshot. List any unverified features in the report.
 
 **Done when:** After screenshots match the user's layout/styling as closely as possible (or gaps are noted) and `crabshell measure` shows no stray idle wakeups.
 

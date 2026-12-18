@@ -316,11 +316,11 @@
         <div class="wrap">
           <h2>Run your first bar</h2>
           <p class="intro">
-            These commands start the default Sway bar. Check the
-            <a href="docs/install.html#requirements">requirements</a> and
-            <a href="docs/install.html#install">choose another template</a>
-            for Hyprland, niri or another layer-shell compositor. Stop any other
-            bar before you start Crabshell.
+            Check the <a href="docs/install.html#requirements">requirements</a>.
+            Choose your compositor below or use the
+            <a href="docs/install.html#install">minimal template</a> for another
+            layer-shell compositor. Stop any other bar before you start
+            Crabshell.
           </p>
           <ol class="steps">
             <li>
@@ -328,7 +328,20 @@
               <p>Install the CLI.</p>
             </li>
             <li>
-              <pre><code class="sh">$ crabshell init</code></pre>
+              <div class="compositor-options">
+                <div data-compositor="sway">
+                  <strong>Sway</strong>
+                  <pre><code class="sh">$ crabshell init --template sway</code></pre>
+                </div>
+                <div data-compositor="niri">
+                  <strong>Niri</strong>
+                  <pre><code class="sh">$ crabshell init --template niri</code></pre>
+                </div>
+                <div data-compositor="hyprland">
+                  <strong>Hyprland</strong>
+                  <pre><code class="sh">$ crabshell init --template hyprland</code></pre>
+                </div>
+              </div>
               <p>Create a starter config.</p>
             </li>
             <li>

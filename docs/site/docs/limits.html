@@ -123,9 +123,12 @@
             output.
           </li>
           <li>
-            On wlroots compositors, a window's live view is paired with its
-            toplevel by app id and title, so two windows with the same both can
-            swap. Hyprland 0.57 gives exact capture ids.
+            Window pictures require
+            <a href="compositors.html#screencopy">capture protocols</a>. The
+            tested niri 26.04 build lacked them. On wlroots compositors, a
+            window's live view is paired with its toplevel by app id and title,
+            so two windows with the same both can swap. Hyprland 0.57 gives
+            exact capture ids.
           </li>
           <li>
             <code>cx.toplevels()</code> gives a window's
@@ -134,8 +137,10 @@
             compositors they are <code>None</code>, and on a Hyprland without
             <code>hyprland_toplevel_mapping_manager_v1</code> too. On Sway and
             niri they come from pairing by app id and title, so two windows with
-            the same both can swap. Neither compositor tells a resize, so it
-            shows only at the next window event.
+            the same both can swap. For niri layout changes use
+            <a href="compositors.html#niri"><code>tile_rects()</code></a> with
+            niri window IDs. Tile positions are relative to the workspace view.
+            Sway rectangles can lag a resize until the next window event.
           </li>
           <li>
             An output capture holds the shell's own windows. A

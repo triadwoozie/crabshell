@@ -64,8 +64,8 @@ Verify exact method signatures against `https://w0x7y.dev/crabshell/docs/` (or `
 | `SystemClock`                            | `cx.clock(Precision::Minute \| Second)`                                           | Minute precision wakes once a minute only. Format with `jiff::Zoned::strftime`.                                   |
 | `I3` (Sway)                              | `cx.sway()`                                                                       | Workspaces, outputs, commands, raw events.                                                                        |
 | `Hyprland`                               | `cx.hyprland()`                                                                   | Workspaces, monitors, toplevels, dispatchers (Lua on 0.57+ and hyprlang), events, keyboard layouts.               |
-| niri IPC                                 | `cx.niri()`                                                                       | Workspaces, windows, keyboard layouts, actions, events.                                                           |
-| `ToplevelManager` / `ext-workspace`      | `cx.toplevels()`, `cx.window_manager()`, `cx.window_switcher()`, `ScreencopyView` | Live window previews via `ScreencopyView` / `Capture`.                                                            |
+| niri IPC                                 | `cx.niri()`                                                                       | Workspaces, windows, `tile_rects()` (after 1.1.0), keyboard layouts, Overview, actions, events.                   |
+| `ToplevelManager` / `ext-workspace`      | `cx.toplevels()`, `cx.window_manager()`, `cx.window_switcher()`, `ScreencopyView` | One frame by default. Use `.live(true)` for updates or `cx.capture` and `refresh()` for manual refresh.           |
 | `Pipewire` / `PwObjectTracker` / `wpctl` | `cx.audio()`, `cx.pipewire()`                                                     | `cx.audio()` covers volume, mute, sinks/streams, peaks, and FFT spectrum. `cx.pipewire()` exposes the full graph. |
 | `SystemTray`                             | `cx.tray()` or `Tray::new()`                                                      | StatusNotifierWatcher + StatusNotifierItem over D-Bus.                                                            |
 | `NotificationServer`                     | `cx.notifications()`                                                              | Full freedesktop notification server.                                                                             |
@@ -91,7 +91,7 @@ Verify exact method signatures against `https://w0x7y.dev/crabshell/docs/` (or `
 ## Known limits to flag as blockers when hit
 
 - **Custom GLSL shaders:** Crabshell uses WGSL (`ShaderEffect`) on the GPU backend only, and shaders cannot read compositor layers behind the window unless fed a screencopy capture.
-- **Compositor window animations:** Crabshell draws only its own windows; workspace slides or window-moving overviews belong to the compositor.
+- **Compositor window animations:** The compositor moves real windows. A shell can animate captured pictures in its own [Overview overlay](patterns.md#niri-overview).
 - **Click-outside to dismiss:** Works via `hyprland-focus-grab-v1` on Hyprland only; on Sway/niri/labwc use Escape, toggle buttons, IPC, or a full-output scrim `Button`.
 - **Floating window positioning:** xdg-shell does not let a client pick or read its screen coordinates.
 - **SVG filters & large assets:** Icons refuse SVGs with filters or >1 MiB, and PNGs >4 MiB or >1024 px a side. Images refuse >32 MiB or >16384 px a side.

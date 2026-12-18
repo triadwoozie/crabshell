@@ -12,7 +12,7 @@ QML bars commonly pin left, center, and right groups with `anchors.left`, `ancho
 
 ## 2. `Repeater` and `ListView` -> `children_keyed` and `ListView`
 
-Never rebuild a whole container in a reactive closure. Use `.children_keyed`:
+Use `.children_keyed` to keep each workspace button while its key stays in the list. This example uses Sway. For niri and Hyprland, use the [corresponding row and lookup](https://w0x7y.dev/crabshell/docs/first-bar.html#workspaces).
 
 ```rust
 Row::new().gap(4).children_keyed(
@@ -87,3 +87,13 @@ Remind the user to update their compositor keybinds from `qs ipc call <target> <
 ## 8. Shared state across outputs
 
 Create shared signals (`let open = cx.signal(false);`) and services (`let audio = cx.audio();`) in the root closure before `cx.per_output(...)`, then move those `Copy` handles into each output's closure. Keep per-output state (hover, local menus, output-filtered workspaces) inside `per_output`.
+
+<a id="niri-overview"></a>
+
+**Stock niri Overview**
+
+1. Let niri draw and animate its own Overview. To show a companion panel, read `cx.niri().overview_open()` in `cx.lazy_window`. Use a separate niri session for testing. Headless Sway preview cannot exercise niri IPC.
+2. Try [the standalone diagnostic](niri-overview.rs) in a new niri template linked to a Crabshell checkout with `tile_rects()` (after 1.1.0). Open Overview with the normal binding. Check the bracketed workspace on each output, switch workspaces, then close and reopen. The panel lists up to two windows. Check duplicate titles and fractional scales.
+3. Key workspace buttons by `NiriWorkspace.id` and filter by output. Use `NiriWindow.workspace_id` for membership and `NiriWindow.id` for focus and tile bounds. The bounds include borders. Negative coordinates are valid. Missing positions have no map entry. Avoid matching titles or passing IPC IDs to Wayland capture.
+4. Stock niri 26.04 lacked the [window capture protocols](https://w0x7y.dev/crabshell/docs/compositors.html#screencopy) in a nested test. Keep its native window pictures. Never use screenshot actions for automatic previews, as they overwrite the clipboard. Where capture is supported, `ScreencopyView` takes one frame by default. Use `.live(true)` only for changing pictures or share `cx.capture` and call `refresh()` on demand.
+5. Match panel namespaces to layer rules and compare transparency, blur, wallpaper crop and scale on the same output. Keep animation coordinates fractional and check quick reversals. Verify output removal, idle wakeups after closing and memory across repeated opens.

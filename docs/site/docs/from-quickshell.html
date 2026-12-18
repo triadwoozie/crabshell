@@ -38,15 +38,29 @@
         <ol>
           <li>
             Capture your current bar and panels so you can compare them later.
+            Record your layer rules and shortcuts, including anything you show
+            during <a href="#niri-overview">niri Overview</a>. Keep a working
+            config to restore.
           </li>
           <li>
             <a href="install.html#requirements"
               >Install the build requirements</a
             >
-            and start a small config in a separate config directory. Use the
-            template for your compositor in place of <code>sway</code> if
-            needed.
-            <pre><code class="sh">$ XDG_CONFIG_HOME="$HOME/crabshell-port" crabshell init --template sway</code></pre>
+            and start a small config in a separate config directory.
+            <div class="compositor-options">
+              <div data-compositor="sway">
+                <strong>Sway</strong>
+                <pre><code class="sh">$ XDG_CONFIG_HOME="$HOME/crabshell-port" crabshell init --template sway</code></pre>
+              </div>
+              <div data-compositor="niri">
+                <strong>Niri</strong>
+                <pre><code class="sh">$ XDG_CONFIG_HOME="$HOME/crabshell-port" crabshell init --template niri</code></pre>
+              </div>
+              <div data-compositor="hyprland">
+                <strong>Hyprland</strong>
+                <pre><code class="sh">$ XDG_CONFIG_HOME="$HOME/crabshell-port" crabshell init --template hyprland</code></pre>
+              </div>
+            </div>
           </li>
           <li>
             Edit <code>~/crabshell-port/crabshell/src/main.rs</code> and port
@@ -103,9 +117,78 @@
         <pre><code>Port my Quickshell config in ~/.config/quickshell to a Crabshell Rust crate in ~/crabshell-port/crabshell for [Sway/Hyprland/niri].
 Use XDG_CONFIG_HOME=~/crabshell-port when creating and checking it.
 Leave my active config and live session alone unless I ask you to switch.
+Check the compositor rules and keybindings. Flag any layers the compositor relies on, missing features and rollback steps before coding.
 Follow https://raw.githubusercontent.com/w0x7y/crabshell/main/skills/port-quickshell-to-crabshell/SKILL.md and its references/mapping.md and references/patterns.md.
 Ask me instead of guessing whenever anything is unclear or unsupported.
 Run `crabshell check` with that config root. Pass ~/crabshell-port/crabshell to both `crabshell preview` and `crabshell measure`. Compare before and after screenshots and list missing features or blockers.</code></pre>
+        <p id="niri-overview">
+          <strong>Stock niri Overview.</strong> Let niri draw and animate the
+          windows. To test a companion panel, use a checkout that includes
+          <code>tile_rects()</code> and create a fresh template.
+        </p>
+        <pre><code class="sh">$ XDG_CONFIG_HOME="$HOME/niri-test" crabshell init --template niri --path /path/to/crabshell</code></pre>
+        <p>
+          Use the
+          <a
+            href="https://github.com/w0x7y/crabshell/blob/main/skills/port-quickshell-to-crabshell/references/niri-overview.rs"
+            >standalone Overview diagnostic</a
+          >
+          as <code>~/niri-test/crabshell/src/main.rs</code>. Check it first,
+          then run it inside a separate niri session. Open Overview with your
+          usual binding.
+        </p>
+        <pre><code class="sh">$ XDG_CONFIG_HOME="$HOME/niri-test" crabshell check
+$ XDG_CONFIG_HOME="$HOME/niri-test" crabshell run</code></pre>
+        <figure class="shot">
+          <img
+            src="../img/niri-overview.png"
+            width="552"
+            height="190"
+            alt="Two windows titled Sample Window with distinct niri IDs 2 and 3, both 300 by 226 logical pixels."
+          />
+          <figcaption>
+            Stock niri 26.04 at 1.5×. Two windows share a title and keep
+            distinct IDs.
+          </figcaption>
+        </figure>
+        <p>Check these in order.</p>
+        <ol>
+          <li>
+            <strong>Panel.</strong> The diagnostic reads
+            <a href="compositors.html#niri"
+              ><code>cx.niri().overview_open()</code></a
+            >
+            and creates a panel per output while open. If nothing appears, check
+            the niri IPC connection and whether the compositor shows overlay
+            layers in Overview.
+          </li>
+          <li>
+            <strong>Workspace strip.</strong> Click a workspace and watch the
+            brackets move. Filter workspaces by output and key them by ID. Get
+            membership from <code>NiriWindow.workspace_id</code>.
+          </li>
+          <li>
+            <strong>Window tiles.</strong> The panel shows up to two windows on
+            the active workspace. Try two windows with the same title. Each
+            button uses its own niri ID for focus and
+            <a href="compositors.html#niri">tile bounds</a>. A window without a
+            known position still gets a button.
+          </li>
+        </ol>
+        <p>
+          In a nested test, stock niri 26.04 advertised output screencopy but
+          lacked the
+          <a href="compositors.html#screencopy"
+            >protocols Crabshell needs for window pictures</a
+          >. Its screenshot action overwrote the clipboard even with an explicit
+          file path. Keep the native Overview for thumbnails.
+        </p>
+        <p>
+          For a glass panel, match <code>PanelWindow::namespace</code> to the
+          compositor's layer rule. Check transparency, blur and xray settings
+          over the same wallpaper. Verify which program owns the background on
+          each output and how it crops the image before tuning colors.
+        </p>
         <h2 id="differences">What changes</h2>
         <ul>
           <li>
@@ -414,16 +497,92 @@ cx.popover(open, Reveal::slide(Edge::Top), |cx, output| {
           <code>children_keyed</code> so each button keeps its state while its
           key stays in the list:
         </p>
-        <pre><code class="rs">let workspaces = cx.hyprland().workspaces_on(&amp;output.name());
+        <p>
+          Use the <a href="first-bar.html#workspaces">workspace styles</a> from
+          the bar guide.
+        </p>
+        <div class="compositor-options">
+          <div data-compositor="sway">
+            <strong>Sway</strong>
+            <pre><code class="rs">let workspaces = cx.sway().workspaces();
+let output_name = output.name();
 Row::new().gap(4).children_keyed(
-  move || workspaces.get(),
-  |ws: &amp;HyprlandWorkspace| ws.name.clone(),
+  move || {
+    workspaces
+      .get()
+      .into_iter()
+      .filter(|w| w.output == output_name)
+      .collect::&lt;Vec&lt;_&gt;&gt;()
+  },
+  |w| w.id,
   |_cx, ws| {
     Button::new(Text::new(move || ws.get().name))
-      .style(move || if ws.get().focused { WS_FOCUSED } else { WS })
-      .on_click(move |cx| cx.hyprland().focus_workspace(&amp;ws.get_untracked().name))
+      .style(move || match ws.get() {
+        w if w.focused =&gt; WS_FOCUSED,
+        w if w.urgent =&gt; WS_URGENT,
+        _ =&gt; WS,
+      })
+      .on_click(move |cx| cx.sway().focus_workspace(&amp;ws.get().name))
   },
 )</code></pre>
+          </div>
+          <div data-compositor="niri">
+            <strong>Niri</strong>
+            <pre><code class="rs">let workspaces = cx.niri().workspaces();
+let output_name = output.name();
+Row::new().gap(4).children_keyed(
+  move || {
+    workspaces.with(|all| {
+      all
+        .iter()
+        .filter(|w| w.output.as_deref() == Some(output_name.as_str()))
+        .cloned()
+        .collect::&lt;Vec&lt;_&gt;&gt;()
+    })
+  },
+  |w| w.id,
+  |_cx, ws| {
+    Button::new(Text::new(move || {
+      let w = ws.get();
+      w.name.unwrap_or_else(|| w.idx.to_string())
+    }))
+    .style(move || match ws.get() {
+      w if w.is_focused || w.is_active =&gt; WS_FOCUSED,
+      w if w.is_urgent =&gt; WS_URGENT,
+      _ =&gt; WS,
+    })
+    .on_click(move |cx| cx.niri().focus_workspace(ws.get().id))
+  },
+)</code></pre>
+          </div>
+          <div data-compositor="hyprland">
+            <strong>Hyprland</strong>
+            <pre><code class="rs">let workspaces = cx.hyprland().workspaces_on(&amp;output.name());
+Row::new().gap(4).children_keyed(
+  move || {
+    let shown = |w: &amp;&amp;HyprlandWorkspace| !w.is_special();
+    workspaces.with(|all| all.iter().filter(shown).cloned().collect::&lt;Vec&lt;_&gt;&gt;())
+  },
+  |w| w.name.clone(),
+  |_cx, ws| {
+    Button::new(Text::new(move || ws.get().name))
+      .style(move || match ws.get() {
+        w if w.focused =&gt; WS_FOCUSED,
+        w if w.urgent =&gt; WS_URGENT,
+        _ =&gt; WS,
+      })
+      .on_click(move |cx| {
+        let ws = ws.get();
+        let target = match ws.number() {
+          Some(number) =&gt; number.to_string(),
+          None =&gt; format!("name:{}", ws.name),
+        };
+        cx.hyprland().focus_workspace(&amp;target);
+      })
+  },
+)</code></pre>
+          </div>
+        </div>
         <h2 id="verify">Check, preview and measure</h2>
         <p>
           From the manual port above, run <code>check</code> with the same

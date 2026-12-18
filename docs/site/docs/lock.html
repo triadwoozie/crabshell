@@ -395,9 +395,26 @@ cx.session_lock(
             <p>
               Install Sway and <code>swaymsg</code>. Install the greeter binary
               at <code>/usr/local/bin/greeter</code> or adjust the path below.
-              The <a href="examples.html#greeter">example greeter</a>
-              starts a new Sway session for the user after login.
+              The <a href="examples.html#greeter">example greeter</a> starts a
+              new Sway session for the user after login. To change the user
+              session, edit <code>SESSION</code> before building. Keep the
+              dedicated greeter compositor separate. Verify the command against
+              your installed session entry.
             </p>
+            <div class="compositor-options">
+              <div data-compositor="sway">
+                <strong>Sway</strong>
+                <pre><code class="rs">const SESSION: &amp;[&amp;str] = &amp;["sway"];</code></pre>
+              </div>
+              <div data-compositor="niri">
+                <strong>Niri</strong>
+                <pre><code class="rs">const SESSION: &amp;[&amp;str] = &amp;["niri-session"];</code></pre>
+              </div>
+              <div data-compositor="hyprland">
+                <strong>Hyprland</strong>
+                <pre><code class="rs">const SESSION: &amp;[&amp;str] = &amp;["start-hyprland"];</code></pre>
+              </div>
+            </div>
           </li>
           <li>
             <p>
