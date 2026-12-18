@@ -139,10 +139,30 @@ Row::new()
           <code>None</code>, and says so once in the log.
         </p>
         <p>
-          <strong>No workspaces.</strong> <code>cx.sway()</code> needs
-          <code>SWAYSOCK</code>, which only Sway sets. See
-          <a href="compositors.html#which">which one to use</a>.
+          <strong>No workspaces.</strong> Run the shell inside the intended
+          compositor session. Check the environment inherited by the shell.
         </p>
+        <div class="compositor-options">
+          <div data-compositor="sway">
+            <strong>Sway</strong>
+            <p>Use <code>cx.sway()</code> with <code>SWAYSOCK</code>.</p>
+          </div>
+          <div data-compositor="niri">
+            <strong>Niri</strong>
+            <p>
+              Use <code>cx.niri()</code> with <code>NIRI_SOCKET</code>. For
+              nested tests, unset the parent Hyprland instance signature in the
+              child shell.
+            </p>
+          </div>
+          <div data-compositor="hyprland">
+            <strong>Hyprland</strong>
+            <p>
+              Use <code>cx.hyprland()</code> with
+              <code>HYPRLAND_INSTANCE_SIGNATURE</code>.
+            </p>
+          </div>
+        </div>
         <p>
           <strong>"no audio".</strong> No PulseAudio or pipewire-pulse answered.
           The service retries for a minute after startup, so if the audio server

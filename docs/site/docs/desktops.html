@@ -32,7 +32,9 @@
         <p class="lede">
           Six complete Hyprland desktop shells under <code>desktops/</code> in
           the repository. Preview one in a private compositor, activate it on
-          Hyprland or use it as a starting point for your own shell.
+          Hyprland or use it as a starting point for your own shell. Rime also
+          detects Sway. For niri, start from its template and port the pieces
+          you need.
         </p>
 
         <h2 id="use-one">Preview or activate a desktop</h2>
@@ -50,9 +52,10 @@
           features. This command saves <code>crabshell-preview.png</code>.
         </p>
         <pre><code class="sh">$ crabshell preview crabshell/desktops/rime</code></pre>
-        <h3 id="activate-desktop">Activate on Hyprland</h3>
+        <h3 id="activate-desktop">Activate a compatible desktop</h3>
         <p>
-          Run this from your Hyprland session. Rime's wallpaper picker and
+          All six presets target Hyprland. On Sway use Rime. On niri stay with
+          preview until you have adapted the preset. Rime's wallpaper picker and
           Caelestia Ink's animated drawers use the optional
           <a href="drawing.html#gpu">GPU renderer</a> when a Vulkan adapter is
           available. See the desktop's entry below for fonts and window rules.
@@ -90,8 +93,8 @@
           </li>
           <li>
             Check that the bar appears, then add the
-            <a href="#keybinds">shared Hyprland keybinds</a> to open the
-            launcher or other panels.
+            <a href="#keybinds">matching keybinds</a> to open the launcher or
+            other panels.
           </li>
         </ol>
         <div class="note">
@@ -184,6 +187,33 @@
         </table>
 
         <h2 id="rime">rime</h2>
+        <div class="compositor-options">
+          <div data-compositor="sway">
+            <strong>Sway</strong>
+            <p>
+              Rime detects Sway. Check
+              <a href="#keybinds">the Sway bindings</a> and
+              <a href="#activate-desktop">lock recovery</a> before switching.
+            </p>
+          </div>
+          <div data-compositor="niri">
+            <strong>Niri</strong>
+            <p>
+              Preview the layout, then adapt the
+              <a href="first-bar.html#workspaces">workspace row</a> in a
+              separate niri config.
+            </p>
+            <pre><code class="sh">$ crabshell preview crabshell/desktops/rime</code></pre>
+          </div>
+          <div data-compositor="hyprland">
+            <strong>Hyprland</strong>
+            <p>
+              Preview first, then follow the
+              <a href="#activate-desktop">activation and recovery steps</a>.
+            </p>
+            <pre><code class="sh">$ crabshell preview crabshell/desktops/rime</code></pre>
+          </div>
+        </div>
         <figure class="shot">
           <img
             src="../img/desktop-rime.jpg"
@@ -208,6 +238,33 @@
         </p>
 
         <h2 id="caelestia-ink">caelestia-ink</h2>
+        <div class="compositor-options">
+          <div data-compositor="sway">
+            <strong>Sway</strong>
+            <p>
+              Preview the layout first. Start with <a href="#rime">Rime</a> for
+              native Sway workspaces.
+            </p>
+            <pre><code class="sh">$ crabshell preview crabshell/desktops/caelestia-ink</code></pre>
+          </div>
+          <div data-compositor="niri">
+            <strong>Niri</strong>
+            <p>
+              Preview the layout, then adapt the
+              <a href="first-bar.html#workspaces">workspace row</a> in a
+              separate niri config.
+            </p>
+            <pre><code class="sh">$ crabshell preview crabshell/desktops/caelestia-ink</code></pre>
+          </div>
+          <div data-compositor="hyprland">
+            <strong>Hyprland</strong>
+            <p>
+              Preview first, then follow the
+              <a href="#activate-desktop">activation and recovery steps</a>.
+            </p>
+            <pre><code class="sh">$ crabshell preview crabshell/desktops/caelestia-ink</code></pre>
+          </div>
+        </div>
         <figure class="shot">
           <img
             src="../img/desktop-caelestia-ink.jpg"
@@ -228,6 +285,33 @@
         </p>
 
         <h2 id="glyph-dots">glyph-dots</h2>
+        <div class="compositor-options">
+          <div data-compositor="sway">
+            <strong>Sway</strong>
+            <p>
+              Preview the layout first. Start with <a href="#rime">Rime</a> for
+              native Sway workspaces.
+            </p>
+            <pre><code class="sh">$ crabshell preview crabshell/desktops/glyph-dots</code></pre>
+          </div>
+          <div data-compositor="niri">
+            <strong>Niri</strong>
+            <p>
+              Preview the layout, then adapt the
+              <a href="first-bar.html#workspaces">workspace row</a> in a
+              separate niri config.
+            </p>
+            <pre><code class="sh">$ crabshell preview crabshell/desktops/glyph-dots</code></pre>
+          </div>
+          <div data-compositor="hyprland">
+            <strong>Hyprland</strong>
+            <p>
+              Preview first, then follow the
+              <a href="#activate-desktop">activation and recovery steps</a>.
+            </p>
+            <pre><code class="sh">$ crabshell preview crabshell/desktops/glyph-dots</code></pre>
+          </div>
+        </div>
         <figure class="shot">
           <img
             src="../img/desktop-glyph-dots.jpg"
@@ -249,6 +333,33 @@
         </p>
 
         <h2 id="notch-island">notch-island</h2>
+        <div class="compositor-options">
+          <div data-compositor="sway">
+            <strong>Sway</strong>
+            <p>
+              Preview the layout first. Start with <a href="#rime">Rime</a> for
+              native Sway workspaces.
+            </p>
+            <pre><code class="sh">$ crabshell preview crabshell/desktops/notch-island</code></pre>
+          </div>
+          <div data-compositor="niri">
+            <strong>Niri</strong>
+            <p>
+              Preview the layout, then adapt the
+              <a href="first-bar.html#workspaces">workspace row</a> in a
+              separate niri config.
+            </p>
+            <pre><code class="sh">$ crabshell preview crabshell/desktops/notch-island</code></pre>
+          </div>
+          <div data-compositor="hyprland">
+            <strong>Hyprland</strong>
+            <p>
+              Preview first, then follow the
+              <a href="#activate-desktop">activation and recovery steps</a>.
+            </p>
+            <pre><code class="sh">$ crabshell preview crabshell/desktops/notch-island</code></pre>
+          </div>
+        </div>
         <figure class="shot">
           <img
             src="../img/desktop-notch-island.jpg"
@@ -272,6 +383,33 @@
         </p>
 
         <h2 id="retroism-95">retroism-95</h2>
+        <div class="compositor-options">
+          <div data-compositor="sway">
+            <strong>Sway</strong>
+            <p>
+              Preview the layout first. Start with <a href="#rime">Rime</a> for
+              native Sway workspaces.
+            </p>
+            <pre><code class="sh">$ crabshell preview crabshell/desktops/retroism-95</code></pre>
+          </div>
+          <div data-compositor="niri">
+            <strong>Niri</strong>
+            <p>
+              Preview the layout, then adapt the
+              <a href="first-bar.html#workspaces">workspace row</a> in a
+              separate niri config.
+            </p>
+            <pre><code class="sh">$ crabshell preview crabshell/desktops/retroism-95</code></pre>
+          </div>
+          <div data-compositor="hyprland">
+            <strong>Hyprland</strong>
+            <p>
+              Preview first, then follow the
+              <a href="#activate-desktop">activation and recovery steps</a>.
+            </p>
+            <pre><code class="sh">$ crabshell preview crabshell/desktops/retroism-95</code></pre>
+          </div>
+        </div>
         <figure class="shot">
           <img
             src="../img/desktop-retroism-95.jpg"
@@ -295,6 +433,33 @@
         </p>
 
         <h2 id="zenities-pixel">zenities-pixel</h2>
+        <div class="compositor-options">
+          <div data-compositor="sway">
+            <strong>Sway</strong>
+            <p>
+              Preview the layout first. Start with <a href="#rime">Rime</a> for
+              native Sway workspaces.
+            </p>
+            <pre><code class="sh">$ crabshell preview crabshell/desktops/zenities-pixel</code></pre>
+          </div>
+          <div data-compositor="niri">
+            <strong>Niri</strong>
+            <p>
+              Preview the layout, then adapt the
+              <a href="first-bar.html#workspaces">workspace row</a> in a
+              separate niri config.
+            </p>
+            <pre><code class="sh">$ crabshell preview crabshell/desktops/zenities-pixel</code></pre>
+          </div>
+          <div data-compositor="hyprland">
+            <strong>Hyprland</strong>
+            <p>
+              Preview first, then follow the
+              <a href="#activate-desktop">activation and recovery steps</a>.
+            </p>
+            <pre><code class="sh">$ crabshell preview crabshell/desktops/zenities-pixel</code></pre>
+          </div>
+        </div>
         <figure class="shot">
           <img
             src="../img/desktop-zenities-pixel.jpg"
@@ -316,13 +481,40 @@
           >.
         </p>
 
-        <h2 id="keybinds">Shared Hyprland keybinds</h2>
-        <p>
-          Every base desktop answers the same <code>shell</code> IPC commands,
-          so one set of binds in <code>~/.config/hypr/hyprland.lua</code>
-          (Hyprland 0.57+) works across all six:
-        </p>
-        <pre><code class="lua">local crab = "crabshell ipc "
+        <h2 id="keybinds">Desktop keybinds</h2>
+        <div class="compositor-options">
+          <div data-compositor="sway">
+            <strong>Sway</strong>
+            <p>
+              Rime listens for Sway binding events. Replace conflicting bindings
+              in <code>~/.config/sway/config</code>.
+            </p>
+            <pre><code>bindsym $mod+space exec crabshell ipc shell launcher apps
+bindsym Mod1+Tab nop rime-tab next
+bindsym Mod1+Shift+Tab nop rime-tab prev</code></pre>
+          </div>
+          <div data-compositor="niri">
+            <strong>Niri</strong>
+            <p>
+              The presets have no native niri workspace integration. After
+              porting a preset, keep its <code>shell</code> handlers and add
+              these inside <code>binds</code>. The stock niri template has a
+              separate
+              <a href="compositors.html#window-switcher">switcher target</a>.
+            </p>
+            <pre><code>Mod+Space { spawn "crabshell" "ipc" "shell" "launcher" "apps"; }
+Alt+Tab { spawn "crabshell" "ipc" "shell" "switcher" "next"; }
+Alt+Shift+Tab { spawn "crabshell" "ipc" "shell" "switcher" "prev"; }</code></pre>
+          </div>
+          <div data-compositor="hyprland">
+            <strong>Hyprland</strong>
+            <p>
+              Every base desktop answers the same <code>shell</code> IPC
+              commands, so one set of binds in
+              <code>~/.config/hypr/hyprland.lua</code>
+              (Hyprland 0.57+) works across all six:
+            </p>
+            <pre><code class="lua">local crab = "crabshell ipc "
 
 hl.bind("SUPER + Space",     hl.dsp.exec_cmd(crab .. "shell launcher apps"))
 hl.bind("SUPER + V",         hl.dsp.exec_cmd(crab .. "shell launcher clip"))
@@ -333,13 +525,16 @@ hl.bind("SUPER + SHIFT + W", hl.dsp.exec_cmd(crab .. "shell toggle picker"))
 hl.bind("SUPER + Escape",    hl.dsp.exec_cmd(crab .. "lock lock"))
 hl.bind("ALT + Tab",         hl.dsp.exec_cmd(crab .. "shell switcher next"))
 hl.bind("ALT + SHIFT + Tab", hl.dsp.exec_cmd(crab .. "shell switcher prev"))</code></pre>
-        <p>
-          On Hyprland 0.56 and older, bind the same commands in
-          <code>~/.config/hypr/hyprland.conf</code> with
-          <code
-            >bind = SUPER, Space, exec, crabshell ipc shell launcher apps</code
-          >.
-        </p>
+            <p>
+              On Hyprland 0.56 and older, bind the same commands in
+              <code>~/.config/hypr/hyprland.conf</code> with
+              <code
+                >bind = SUPER, Space, exec, crabshell ipc shell launcher
+                apps</code
+              >.
+            </p>
+          </div>
+        </div>
       </article>
     </main>
   </body>

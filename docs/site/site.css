@@ -503,6 +503,33 @@ article strong {
 }
 
 /* Code blocks. */
+.compositor-picker {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  margin: 1rem 0;
+  border-bottom: 1px solid var(--line);
+}
+.compositor-picker button {
+  font: inherit;
+  font-size: 0.875rem;
+  color: var(--ink-2);
+  background: transparent;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  padding: 0.6rem 0.7rem;
+  cursor: pointer;
+}
+.compositor-picker button:hover {
+  color: var(--ink);
+  background: var(--rust-wash);
+}
+.compositor-picker button[aria-pressed="true"] {
+  color: var(--rust);
+  font-weight: 600;
+  border-color: currentColor;
+}
+
 pre {
   position: relative;
   padding: 14px 16px;

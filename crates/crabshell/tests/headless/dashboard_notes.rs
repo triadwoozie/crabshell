@@ -452,7 +452,10 @@ fn a_1080p_wallpaper_crossfade_holds_both_pictures_only_while_it_runs() {
       "a_1080p_wallpaper_crossfade_holds_both_pictures_only_while_it_runs",
     )
     // crabshell-cli's `supervise::TUNABLE`.
-    .env("GLIBC_TUNABLES", "glibc.malloc.mmap_threshold=131072")
+    .env(
+      "GLIBC_TUNABLES",
+      "glibc.malloc.mmap_threshold=131072:glibc.malloc.arena_max=2",
+    )
     .status()
     .expect("the test runs again");
     assert!(status.success(), "the crossfade check failed: {status}");
@@ -539,7 +542,10 @@ fn a_restarted_shell_counts_its_first_frame_from_its_first_start() {
     false,
     &[
       ("CRABSHELL_STARTED", &nanos),
-      ("GLIBC_TUNABLES", "glibc.malloc.mmap_threshold=131072"),
+      (
+        "GLIBC_TUNABLES",
+        "glibc.malloc.mmap_threshold=131072:glibc.malloc.arena_max=2",
+      ),
     ],
   );
   let ms = counter.first_frame_ms();
@@ -567,9 +573,9 @@ fn a_shell_run_alone_starts_again_with_the_mmap_threshold_and_frees_a_replaced_w
   dashboard.wait_for(FIRST_FRAME);
   let environ = std::fs::read(format!("/proc/{}/environ", dashboard.child.id()))
     .expect("the shell's environment");
-  let tuned = environ
-    .split(|&byte| byte == 0)
-    .any(|entry| entry == b"GLIBC_TUNABLES=glibc.malloc.mmap_threshold=131072");
+  let tuned = environ.split(|&byte| byte == 0).any(|entry| {
+    entry == b"GLIBC_TUNABLES=glibc.malloc.mmap_threshold=131072:glibc.malloc.arena_max=2"
+  });
   assert!(
     tuned,
     "the shell started again with the supervisor's tunable"

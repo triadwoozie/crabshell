@@ -52,11 +52,12 @@ const MAX_PIXELS: u64 = 24_000_000;
 /// The shm formats a capture is read in, most wanted first: those with
 /// alpha keep a window's see-through parts, and R, G, B, A in memory,
 /// as headless Sway offers, needs no swapping.
-const READABLE: [wl_shm::Format; 4] = [
+const READABLE: [wl_shm::Format; 5] = [
   wl_shm::Format::Abgr8888,
   wl_shm::Format::Argb8888,
   wl_shm::Format::Xbgr8888,
   wl_shm::Format::Xrgb8888,
+  wl_shm::Format::Bgr888,
 ];
 
 /// The views shown, the sessions they share, and the protocols they
@@ -280,8 +281,15 @@ impl Session {
 
 /// A `width` by `height` buffer of `format` in a new pool.
 fn allocate(shm: &Shm, width: u32, height: u32, format: wl_shm::Format) -> Option<CaptureBuffer> {
-  let stride = width * 4;
-  let mut pool = match SlotPool::new(stride as usize * height as usize, shm) {
+  // Reserve space for RGBA even when the compositor writes packed RGB.
+  let len = width as usize * height as usize * 4;
+  let bytes = if format == wl_shm::Format::Bgr888 {
+    3
+  } else {
+    4
+  };
+  let stride = width * bytes;
+  let mut pool = match SlotPool::new(len, shm) {
     Ok(pool) => pool,
     Err(error) => {
       tracing::warn!(%error, "couldn't create a capture's shared-memory pool");
@@ -289,8 +297,12 @@ fn allocate(shm: &Shm, width: u32, height: u32, format: wl_shm::Format) -> Optio
     }
   };
   let sides = [width, height, stride].map(|side| side as i32);
-  match pool.create_buffer(sides[0], sides[1], sides[2], format) {
-    Ok((buffer, _)) => Some(CaptureBuffer {
+  let buffer = pool
+    .new_slot(len)
+    .map_err(Into::into)
+    .and_then(|slot| pool.create_buffer_in(&slot, sides[0], sides[1], sides[2], format));
+  match buffer {
+    Ok(buffer) => Some(CaptureBuffer {
       pool,
       buffer,
       width,
@@ -587,9 +599,13 @@ impl Platform {
     if cover == (0, 0) {
       return Vec::new();
     }
-    let Some(pixels) = buffer.buffer.canvas(&mut buffer.pool) else {
+    let Some(pixels) = buffer.buffer.slot().canvas(&mut buffer.pool) else {
       return Vec::new();
     };
+    let pixels = &mut pixels[..width as usize * height as usize * 4];
+    if buffer.format == wl_shm::Format::Bgr888 {
+      expand_bgr888(pixels);
+    }
     let frame = crabshell_render::capture_frame(pixels, width, height, order, opaque, turn, cover);
     let Some(mut frame) = frame else {
       tracing::warn!(width, height, "a captured frame doesn't fit its buffer");
@@ -758,4 +774,19 @@ impl Dispatch<ExtImageCopyCaptureFrameV1, ()> for Platform {
       _ => {}
     }
   }
+}
+
+// Expand RGB from the end to keep unread pixels intact. The next capture rewrites every pixel.
+fn expand_bgr888(pixels: &mut [u8]) {
+  for i in (0..pixels.len() / 4).rev() {
+    pixels.copy_within(3 * i..3 * i + 3, 4 * i);
+    pixels[4 * i + 3] = 255;
+  }
+}
+
+#[test]
+fn packed_bgr888_expands_in_place_without_overwriting_the_next_pixel() {
+  let mut pixels = [1, 2, 3, 4, 5, 6, 7, 8, 9, 0, 0, 0];
+  expand_bgr888(&mut pixels);
+  assert_eq!(pixels, [1, 2, 3, 255, 4, 5, 6, 255, 7, 8, 9, 255]);
 }

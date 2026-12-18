@@ -229,24 +229,35 @@
           The <code>PATH</code> in an interactive shell can differ from the one
           your display manager gives the session.
         </p>
-        <h3 id="autostart-sway">Sway</h3>
-        <p>Add to <code>~/.config/sway/config</code>.</p>
-        <pre><code>exec ~/.cargo/bin/crabshell run</code></pre>
-        <h3 id="autostart-hyprland">Hyprland</h3>
-        <p>
-          For a Lua config, add to <code>~/.config/hypr/hyprland.lua</code>.
-        </p>
-        <pre><code class="lua">hl.on("hyprland.start", function()
+        <div class="compositor-options">
+          <div data-compositor="sway">
+            <strong>Sway</strong>
+            <h3 id="autostart-sway">Sway</h3>
+            <p>Add to <code>~/.config/sway/config</code>.</p>
+            <pre><code>exec ~/.cargo/bin/crabshell run</code></pre>
+          </div>
+          <div data-compositor="niri">
+            <strong>Niri</strong>
+            <h3 id="autostart-niri">niri 25.08 or later</h3>
+            <p>Add to <code>~/.config/niri/config.kdl</code>.</p>
+            <pre><code>spawn-sh-at-startup "~/.cargo/bin/crabshell run"</code></pre>
+          </div>
+          <div data-compositor="hyprland">
+            <strong>Hyprland</strong>
+            <h3 id="autostart-hyprland">Hyprland</h3>
+            <p>
+              For a Lua config, add to <code>~/.config/hypr/hyprland.lua</code>.
+            </p>
+            <pre><code class="lua">hl.on("hyprland.start", function()
   hl.exec_cmd("~/.cargo/bin/crabshell run")
 end)</code></pre>
-        <p>
-          For Hyprland before 0.57 with Hyprlang, add to
-          <code>~/.config/hypr/hyprland.conf</code>.
-        </p>
-        <pre><code>exec-once = ~/.cargo/bin/crabshell run</code></pre>
-        <h3 id="autostart-niri">niri 25.08 or later</h3>
-        <p>Add to <code>~/.config/niri/config.kdl</code>.</p>
-        <pre><code>spawn-sh-at-startup "~/.cargo/bin/crabshell run"</code></pre>
+            <p>
+              For Hyprland before 0.57 with Hyprlang, add to
+              <code>~/.config/hypr/hyprland.conf</code>.
+            </p>
+            <pre><code>exec-once = ~/.cargo/bin/crabshell run</code></pre>
+          </div>
+        </div>
         <p>At the next login, check that one bar appears on each monitor.</p>
         <h3 id="systemd">Systemd user service</h3>
         <p>

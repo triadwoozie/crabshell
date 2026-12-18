@@ -37,7 +37,9 @@
           <a href="desktops.html">Base desktops</a>.
         </p>
         <p>
-          Before running an example, install the
+          Choose your compositor under any example. The selection follows you
+          through the guides when browser storage is available. Shared code
+          stays the same. Before running an example, install the
           <a href="install.html#requirements">build prerequisites</a> and check
           the requirements in the table. Run it in a compatible nested
           compositor for isolation, or stop your current bar before running
@@ -150,6 +152,20 @@ $ cargo run --release -p crabshell --example counter</code></pre>
           </tbody>
         </table>
         <h2 id="counter">counter</h2>
+        <div class="compositor-options">
+          <div data-compositor="sway">
+            <strong>Sway</strong>
+            <p>Run the counter on each Sway output. No Sway IPC is needed.</p>
+          </div>
+          <div data-compositor="niri">
+            <strong>Niri</strong>
+            <p>The counter uses layer-shell. No niri IPC is needed.</p>
+          </div>
+          <div data-compositor="hyprland">
+            <strong>Hyprland</strong>
+            <p>The counter uses layer-shell. No Hyprland socket is needed.</p>
+          </div>
+        </div>
         <figure class="shot">
           <img
             src="../img/counter-clicked.png"
@@ -174,6 +190,30 @@ $ cargo run --release -p crabshell --example counter</code></pre>
           >.
         </p>
         <h2 id="bar">bar</h2>
+        <div class="compositor-options">
+          <div data-compositor="sway">
+            <strong>Sway</strong>
+            <p>
+              Run <code>bar</code> inside Sway with <code>SWAYSOCK</code> set.
+            </p>
+          </div>
+          <div data-compositor="niri">
+            <strong>Niri</strong>
+            <p>
+              Start with <code>crabshell init --template niri</code>. The bar
+              example reads Sway workspaces. Use the
+              <a href="first-bar.html#workspaces">niri row</a> instead.
+            </p>
+          </div>
+          <div data-compositor="hyprland">
+            <strong>Hyprland</strong>
+            <p>
+              Use the <a href="#hyprland">hyprland example</a> or
+              <code>crabshell init --template hyprland</code> for a tray and
+              volume.
+            </p>
+          </div>
+        </div>
         <p>
           Sway's workspaces at the left, and the tray, the volume and the clock
           at the right. Scroll over the volume to change it and click it to
@@ -194,6 +234,31 @@ $ cargo run --release -p crabshell --example counter</code></pre>
           >.
         </p>
         <h2 id="hyprland">hyprland</h2>
+        <div class="compositor-options">
+          <div data-compositor="sway">
+            <strong>Sway</strong>
+            <p>
+              Use <a href="#bar">bar</a> for Sway workspaces. Read the focused
+              title from <code>cx.toplevels().list()</code> using
+              <code>activated</code>.
+            </p>
+          </div>
+          <div data-compositor="niri">
+            <strong>Niri</strong>
+            <p>
+              Use <a href="#system">system</a> for niri workspaces. Look up the
+              focused window by <code>is_focused</code> in
+              <code>cx.niri().windows()</code>.
+            </p>
+          </div>
+          <div data-compositor="hyprland">
+            <strong>Hyprland</strong>
+            <p>
+              Run <code>hyprland</code> inside the session. It reads the
+              workspace and title from Hyprland IPC.
+            </p>
+          </div>
+        </div>
         <figure class="shot">
           <img
             src="../img/hyprland.png"
@@ -217,6 +282,31 @@ $ cargo run --release -p crabshell --example counter</code></pre>
           >.
         </p>
         <h2 id="launcher">launcher</h2>
+        <div class="compositor-options">
+          <div data-compositor="sway">
+            <strong>Sway</strong>
+            <p>
+              Use nested Sway. For your own launcher, bind
+              <code>bindsym</code> to the
+              <a href="input.html#keybinds">IPC toggle</a>.
+            </p>
+          </div>
+          <div data-compositor="niri">
+            <strong>Niri</strong>
+            <p>
+              Use nested niri. In your own config, replace the default Mod+D in
+              <code>binds</code> with the
+              <a href="input.html#keybinds">launcher toggle</a>.
+            </p>
+          </div>
+          <div data-compositor="hyprland">
+            <strong>Hyprland</strong>
+            <p>
+              Use a disposable session. For your own launcher, use the
+              <a href="input.html#keybinds">Lua or Hyprlang binding</a>.
+            </p>
+          </div>
+        </div>
         <p>
           Run this demo in a nested compositor. It keeps keyboard focus even
           after launching an app. For your own shell, use the
@@ -260,6 +350,29 @@ $ cargo run --release -p crabshell --example counter</code></pre>
           >.
         </p>
         <h2 id="effects">effects</h2>
+        <div class="compositor-options">
+          <div data-compositor="sway">
+            <strong>Sway</strong>
+            <p>
+              The gradient and transitions work without blur. Check
+              background-effect support before expecting blur on Sway.
+            </p>
+          </div>
+          <div data-compositor="niri">
+            <strong>Niri</strong>
+            <p>
+              Match the layer namespace to your niri layer rule when comparing
+              blur.
+            </p>
+          </div>
+          <div data-compositor="hyprland">
+            <strong>Hyprland</strong>
+            <p>
+              Check your layer rules if a compositor animation plays over the
+              indicator.
+            </p>
+          </div>
+        </div>
         <figure class="shot">
           <img
             src="../img/effects.png"
@@ -286,6 +399,29 @@ $ cargo run --release -p crabshell --example counter</code></pre>
           >.
         </p>
         <h2 id="desktop">desktop</h2>
+        <div class="compositor-options">
+          <div data-compositor="sway">
+            <strong>Sway</strong>
+            <p>
+              Use a private session bus if a notification daemon already runs
+              under Sway.
+            </p>
+          </div>
+          <div data-compositor="niri">
+            <strong>Niri</strong>
+            <p>
+              Check that a daemon started by your niri config does not own the
+              notification service.
+            </p>
+          </div>
+          <div data-compositor="hyprland">
+            <strong>Hyprland</strong>
+            <p>
+              Check your startup commands for a second notification server
+              before enabling toasts.
+            </p>
+          </div>
+        </div>
         <figure class="shot">
           <img
             src="../img/desktop.png"
@@ -312,6 +448,25 @@ $ cargo run --release -p crabshell --example counter</code></pre>
           >.
         </p>
         <h2 id="motion">motion</h2>
+        <div class="compositor-options">
+          <div data-compositor="sway">
+            <strong>Sway</strong>
+            <p>
+              Trigger the OSD from a terminal in Sway using the commands below.
+            </p>
+          </div>
+          <div data-compositor="niri">
+            <strong>Niri</strong>
+            <p>
+              Use the same IPC commands inside niri. The animation runs in the
+              shell.
+            </p>
+          </div>
+          <div data-compositor="hyprland">
+            <strong>Hyprland</strong>
+            <p>Check layer animations if the OSD appears to slide twice.</p>
+          </div>
+        </div>
         <figure class="shot">
           <img
             src="../img/motion.png"
@@ -342,6 +497,29 @@ $ crabshell ipc osd pin</code></pre>
           >.
         </p>
         <h2 id="control">control</h2>
+        <div class="compositor-options">
+          <div data-compositor="sway">
+            <strong>Sway</strong>
+            <p>
+              The panel stays open. For a toggle in Sway, bind a key to an IPC
+              handler.
+            </p>
+          </div>
+          <div data-compositor="niri">
+            <strong>Niri</strong>
+            <p>
+              The panel stays open. To make it dismissible, add an IPC toggle in
+              your niri binds block.
+            </p>
+          </div>
+          <div data-compositor="hyprland">
+            <strong>Hyprland</strong>
+            <p>
+              For a dismissible panel, see the
+              <a href="windows.html#popovers">popover focus grab</a>.
+            </p>
+          </div>
+        </div>
         <figure class="shot">
           <img
             src="../img/control.png"
@@ -367,6 +545,29 @@ $ crabshell ipc osd pin</code></pre>
           >.
         </p>
         <h2 id="dashboard">dashboard</h2>
+        <div class="compositor-options">
+          <div data-compositor="sway">
+            <strong>Sway</strong>
+            <p>
+              Check whether swaybg already owns the background before enabling
+              the wallpaper.
+            </p>
+          </div>
+          <div data-compositor="niri">
+            <strong>Niri</strong>
+            <p>
+              Check the background layer on each niri output before testing the
+              wallpaper switch.
+            </p>
+          </div>
+          <div data-compositor="hyprland">
+            <strong>Hyprland</strong>
+            <p>
+              Check for an existing wallpaper service such as hyprpaper before
+              testing the wallpaper switch.
+            </p>
+          </div>
+        </div>
         <figure class="shot">
           <img
             src="../img/dashboard.png"
@@ -397,6 +598,29 @@ $ crabshell ipc wallpaper set ~/Pictures/lake.jpg</code></pre>
           >.
         </p>
         <h2 id="notes">notes</h2>
+        <div class="compositor-options">
+          <div data-compositor="sway">
+            <strong>Sway</strong>
+            <p>
+              Test keyboard focus in the note field under Sway. Use a private
+              bus for notifications.
+            </p>
+          </div>
+          <div data-compositor="niri">
+            <strong>Niri</strong>
+            <p>
+              Test switching workspaces while editing the note. Use a private
+              bus for notifications.
+            </p>
+          </div>
+          <div data-compositor="hyprland">
+            <strong>Hyprland</strong>
+            <p>
+              Check that focus returns to the previous window when you leave the
+              note field. Use a private bus for notifications.
+            </p>
+          </div>
+        </div>
         <figure class="shot">
           <img
             src="../img/notes.png"
@@ -426,6 +650,29 @@ $ notify-send "Build finished" "&lt;b&gt;crabshell&lt;/b&gt; passed. See &lt;a h
           >.
         </p>
         <h2 id="system">system</h2>
+        <div class="compositor-options">
+          <div data-compositor="sway">
+            <strong>Sway</strong>
+            <p>
+              The workspace row uses Sway IPC when <code>NIRI_SOCKET</code> is
+              unset.
+            </p>
+          </div>
+          <div data-compositor="niri">
+            <strong>Niri</strong>
+            <p>
+              The workspace row reads <code>NIRI_SOCKET</code> and switches by
+              niri workspace ID.
+            </p>
+          </div>
+          <div data-compositor="hyprland">
+            <strong>Hyprland</strong>
+            <p>
+              For workspace names replace the Sway fallback with the
+              <a href="first-bar.html#workspaces">Hyprland row</a>.
+            </p>
+          </div>
+        </div>
         <figure class="shot">
           <img
             src="../img/system.png"
@@ -457,6 +704,33 @@ $ notify-send "Build finished" "&lt;b&gt;crabshell&lt;/b&gt; passed. See &lt;a h
           >.
         </p>
         <h2 id="overview">overview</h2>
+        <div class="compositor-options">
+          <div data-compositor="sway">
+            <strong>Sway</strong>
+            <p>
+              Check
+              <a href="compositors.html#screencopy">window capture protocols</a>
+              if titles appear without previews.
+            </p>
+          </div>
+          <div data-compositor="niri">
+            <strong>Niri</strong>
+            <p>
+              This is a separate IPC panel. For a panel alongside niri Overview,
+              test the
+              <a href="from-quickshell.html#niri-overview">niri diagnostic</a>
+              first.
+            </p>
+          </div>
+          <div data-compositor="hyprland">
+            <strong>Hyprland</strong>
+            <p>
+              For duplicate titles, see
+              <a href="compositors.html#screencopy">exact capture IDs</a> on
+              Hyprland 0.57.
+            </p>
+          </div>
+        </div>
         <figure class="shot">
           <img
             src="../img/overview.png"
@@ -493,6 +767,29 @@ $ notify-send "Build finished" "&lt;b&gt;crabshell&lt;/b&gt; passed. See &lt;a h
           >.
         </p>
         <h2 id="theme">theme</h2>
+        <div class="compositor-options">
+          <div data-compositor="sway">
+            <strong>Sway</strong>
+            <p>
+              The theme file updates without reloading Sway. Run the commands
+              below in the same session.
+            </p>
+          </div>
+          <div data-compositor="niri">
+            <strong>Niri</strong>
+            <p>
+              The theme file updates without reloading Niri. Run the commands
+              below in the same session.
+            </p>
+          </div>
+          <div data-compositor="hyprland">
+            <strong>Hyprland</strong>
+            <p>
+              The theme file updates without reloading Hyprland. Run the
+              commands below in the same session.
+            </p>
+          </div>
+        </div>
         <figure class="shot">
           <img
             src="../img/theme.png"
@@ -525,6 +822,26 @@ $ printf '{"name":"crimson","background":"#2b0f18","accent":"#f38ba8","font":"De
           >.
         </p>
         <h2 id="lock">lock</h2>
+        <div class="compositor-options">
+          <div data-compositor="sway">
+            <strong>Sway</strong>
+            <p>Use a disposable nested Sway session and verify PAM first.</p>
+          </div>
+          <div data-compositor="niri">
+            <strong>Niri</strong>
+            <p>
+              Use a disposable nested niri session and verify
+              <code>ext-session-lock-v1</code> and PAM first.
+            </p>
+          </div>
+          <div data-compositor="hyprland">
+            <strong>Hyprland</strong>
+            <p>
+              Test only in a disposable session. Verify the lock protocol and
+              PAM before replacing an existing locker.
+            </p>
+          </div>
+        </div>
         <figure class="shot">
           <img
             src="../img/lock.png"
@@ -555,6 +872,31 @@ $ printf '{"name":"crimson","background":"#2b0f18","accent":"#f38ba8","font":"De
           >.
         </p>
         <h2 id="greeter">greeter</h2>
+        <div class="compositor-options">
+          <div data-compositor="sway">
+            <strong>Sway</strong>
+            <p>
+              The example starts Sway after authentication. Test with a
+              dedicated greetd session.
+            </p>
+          </div>
+          <div data-compositor="niri">
+            <strong>Niri</strong>
+            <p>
+              The example starts Sway. Set <code>SESSION</code> to your
+              installed niri session command and test in a dedicated greetd
+              environment.
+            </p>
+          </div>
+          <div data-compositor="hyprland">
+            <strong>Hyprland</strong>
+            <p>
+              The example starts Sway. Set <code>SESSION</code> to your
+              installed Hyprland session command and test in a dedicated greetd
+              environment.
+            </p>
+          </div>
+        </div>
         <p>
           A login screen for greetd. One field on every monitor asks for a user
           name, then for whatever greetd asks. Once the user is authenticated it

@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Added `cx.niri().tile_rects()` for workspace-relative tile bounds keyed by niri window ID.
+- Fixed missing window pictures when the compositor offers only packed `Bgr888` capture buffers.
+
 ## 1.1.0
 
 - Added `SystemInfo::is_laptop` for configs that adapt to laptops.

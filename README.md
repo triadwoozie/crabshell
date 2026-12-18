@@ -14,12 +14,18 @@ ai agents write the code, tests and most of the docs. other agents review each s
 
 needs rust 1.99+, linux 5.3+, a layer-shell compositor, `pkg-config` and dev libraries for fontconfig, libpulse, libxkbcommon and libpam. see [install and run](https://w0x7y.dev/crabshell/docs/install.html#install) for setup and alternate packages.
 
-> [!IMPORTANT]
-> the commands below use the sway template. for hyprland or niri, change the `init` line to `crabshell init --template hyprland` or `crabshell init --template niri`. use `crabshell init --template minimal` for another layer-shell compositor. stop your current bar before running the new one.
+install the cli with `cargo install --locked crabshell-cli`, then choose one starter.
+
+| compositor                    | create the config                    |
+| ----------------------------- | ------------------------------------ |
+| sway                          | `crabshell init --template sway`     |
+| niri                          | `crabshell init --template niri`     |
+| hyprland                      | `crabshell init --template hyprland` |
+| other layer-shell compositors | `crabshell init --template minimal`  |
+
+stop your current bar before running the new one. the [first bar guide](https://w0x7y.dev/crabshell/docs/first-bar.html) and [examples](https://w0x7y.dev/crabshell/docs/examples.html) let you switch compositor instructions.
 
 ```sh
-cargo install --locked crabshell-cli
-crabshell init
 crabshell run
 ```
 
@@ -34,7 +40,7 @@ saving `~/.config/crabshell/src/main.rs` rebuilds and swaps the shell. a one-lin
 
 ### base desktops
 
-six complete hyprland shells live in [desktops/](desktops/):
+six complete hyprland shells live in [desktops/](desktops/). rime also supports sway. on niri, preview a preset and port the parts you want into the niri template.
 
 ~ [rime](desktops/rime/) - frosted-glass top islands, dark and light themes, wallpaper picker, launcher, control center and lock screen (cpu, gpu for the picker)
 
@@ -94,7 +100,7 @@ widget properties take values or closures, with a `Signal` for properties the wi
 ### what it has
 
 ~ bars, docks, launchers, popups, floating windows, hot edges, popovers, rounded screen corners, lock screens and greetd greeters\
-~ sway, hyprland (lua and hyprlang), niri and `ext-workspace-v1` workspaces, toplevels and live window captures\
+~ sway, hyprland (lua and hyprlang), niri and `ext-workspace-v1` workspaces, toplevels and live window captures where the compositor supports them\
 ~ tray, audio and pipewire graph, audio spectrum, notifications, network, bluetooth, battery, mpris, clipboard, polkit, system stats, weather, http and screen reader support\
 ~ gradients, shadows, masks, canvas, image filters, custom wgsl shaders, spring and keyframe animations, wallpaper crossfades and live json themes\
 ~ ~20 MiB cpu renderer by default, plus an opt-in gpu backend (`--features gpu`) per window

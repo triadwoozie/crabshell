@@ -415,7 +415,7 @@ Row::new().children_keyed(
 )</code></pre>
         <p>
           <code>workspaces()</code>, <code>windows()</code>,
-          <code>keyboard_layouts()</code> and
+          <code>tile_rects()</code>, <code>keyboard_layouts()</code> and
           <code>overview_open()</code> follow niri's event stream at
           <code>$NIRI_SOCKET</code>. <code>focus_workspace(id)</code> and
           <code>focus_window(id)</code> take niri's ids,
@@ -425,6 +425,22 @@ Row::new().children_keyed(
         </p>
         <pre><code class="rs">use crabshell::serde_json::json;
 cx.niri().action(json!({ "Spawn": { "command": ["foot"] } }));</code></pre>
+        <p>
+          For an Overview, read <code>tile_rects()</code> using the ID from
+          <code>cx.niri().windows()</code>. Each tile includes its borders.
+          Coordinates are fractional logical pixels relative to the workspace
+          view. A scrolled tile can have a negative x. A missing position gives
+          no entry. This method is newer than 1.1.0. To try it from source, use
+          <code>crabshell init --template niri --path /path/to/crabshell</code>.
+        </p>
+        <pre><code class="rs">let tiles = cx.niri().tile_rects();
+let bounds = move |id: u64| tiles.with(|map| map.get(&amp;id).copied());</code></pre>
+        <p>
+          Layout events update this signal independently of window titles. Keep
+          the niri ID for layout and focus. For pictures, check
+          <a href="from-quickshell.html#niri-overview">capture support</a>
+          separately.
+        </p>
         <h2 id="window-manager">Any compositor with ext-workspace</h2>
         <p>
           <code>cx.window_manager()</code> reads workspaces through
@@ -631,29 +647,43 @@ cx.popover(switcher.open(), Reveal::pop(), move |_cx, output| {
           full path to <code>crabshell</code> if your compositor cannot find it
           on its <code>PATH</code>.
         </p>
-        <p>In Sway, add these lines to <code>~/.config/sway/config</code>.</p>
-        <pre><code>bindsym Mod1+Tab exec crabshell ipc switcher next
+        <div class="compositor-options">
+          <div data-compositor="sway">
+            <strong>Sway</strong>
+            <p>
+              In Sway, add these lines to <code>~/.config/sway/config</code>.
+            </p>
+            <pre><code>bindsym Mod1+Tab exec crabshell ipc switcher next
 bindsym Mod1+Shift+Tab exec crabshell ipc switcher prev</code></pre>
-        <p>
-          For Hyprland before 0.57, add these lines to
-          <code>~/.config/hypr/hyprland.conf</code>.
-        </p>
-        <pre><code>bind = ALT, Tab, exec, crabshell ipc switcher next
-bind = ALT SHIFT, Tab, exec, crabshell ipc switcher prev</code></pre>
-        <p>
-          For Hyprland 0.57 and later, add these lines to
-          <code>~/.config/hypr/hyprland.lua</code>.
-        </p>
-        <pre><code>hl.bind("ALT + Tab", hl.dsp.exec_cmd("crabshell ipc switcher next"))
-hl.bind("ALT + SHIFT + Tab", hl.dsp.exec_cmd("crabshell ipc switcher prev"))</code></pre>
-        <p>
-          In niri, put these bindings inside the top-level
-          <code>binds</code> block in <code>~/.config/niri/config.kdl</code>. On
-          niri 25.11 and later, the top-level binds take precedence over
-          <code>recent-windows</code> binds.
-        </p>
-        <pre><code>Alt+Tab { spawn "crabshell" "ipc" "switcher" "next"; }
+          </div>
+          <div data-compositor="niri">
+            <strong>Niri</strong>
+            <p>
+              In niri, put these bindings inside the top-level
+              <code>binds</code> block in
+              <code>~/.config/niri/config.kdl</code>. On niri 25.11 and later,
+              the top-level binds take precedence over
+              <code>recent-windows</code> binds.
+            </p>
+            <pre><code>Alt+Tab { spawn "crabshell" "ipc" "switcher" "next"; }
 Alt+Shift+Tab { spawn "crabshell" "ipc" "switcher" "prev"; }</code></pre>
+          </div>
+          <div data-compositor="hyprland">
+            <strong>Hyprland</strong>
+            <p>
+              For Hyprland before 0.57, add these lines to
+              <code>~/.config/hypr/hyprland.conf</code>.
+            </p>
+            <pre><code>bind = ALT, Tab, exec, crabshell ipc switcher next
+bind = ALT SHIFT, Tab, exec, crabshell ipc switcher prev</code></pre>
+            <p>
+              For Hyprland 0.57 and later, add these lines to
+              <code>~/.config/hypr/hyprland.lua</code>.
+            </p>
+            <pre><code>hl.bind("ALT + Tab", hl.dsp.exec_cmd("crabshell ipc switcher next"))
+hl.bind("ALT + SHIFT + Tab", hl.dsp.exec_cmd("crabshell ipc switcher prev"))</code></pre>
+          </div>
+        </div>
         <p>
           For a window's icon,
           <a href="system.html#app-icons"><code>cx.app_icon</code></a> looks its

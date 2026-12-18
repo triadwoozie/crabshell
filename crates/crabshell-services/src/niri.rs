@@ -7,6 +7,7 @@
 mod tests;
 
 use std::cell::{RefCell, RefMut};
+use std::collections::BTreeMap;
 use std::io::{ErrorKind, Read, Write};
 use std::net::Shutdown;
 use std::os::fd::AsFd;
@@ -18,8 +19,8 @@ use std::sync::Once;
 
 use calloop::{Interest, RegistrationToken};
 use crabshell_reactive::{Owner, ReadSignal, Signal};
-use crabshell_ui::Cx;
-use serde::de::{DeserializeOwned, Error as _, IgnoredAny};
+use crabshell_ui::{Cx, Rect};
+use serde::de::{Error as _, IgnoredAny};
 use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 
@@ -109,6 +110,7 @@ pub struct Niri {
   owner: Owner,
   workspaces: ReadSignal<Vec<NiriWorkspace>>,
   windows: ReadSignal<Vec<NiriWindow>>,
+  tile_rects: ReadSignal<BTreeMap<u64, Rect>>,
   keyboard_layouts: ReadSignal<Option<NiriKeyboardLayouts>>,
   overview_open: ReadSignal<bool>,
 }
@@ -123,6 +125,13 @@ impl Niri {
   /// Every window, by id. Empty while niri isn't connected.
   pub fn windows(&self) -> ReadSignal<Vec<NiriWindow>> {
     self.windows
+  }
+
+  /// Tile bounds in logical pixels relative to each workspace's view,
+  /// keyed by [window id](NiriWindow::id). Includes borders. A window
+  /// without a reported position has no entry. Scrolling can make x negative.
+  pub fn tile_rects(&self) -> ReadSignal<BTreeMap<u64, Rect>> {
+    self.tile_rects
   }
 
   /// The keyboard layouts, once niri has said them.
@@ -194,16 +203,18 @@ pub(crate) fn niri(cx: &Cx) -> Niri {
       owner: cx.owner(),
       workspaces: cx.signal(Vec::new()).read_only(),
       windows: cx.signal(Vec::new()).read_only(),
+      tile_rects: cx.signal(BTreeMap::new()).read_only(),
       keyboard_layouts: cx.signal(None).read_only(),
       overview_open: cx.signal(false).read_only(),
     };
   };
-  let (workspaces, windows, keyboard_layouts, overview_open) = service.start();
+  let (workspaces, windows, tile_rects, keyboard_layouts, overview_open) = service.start();
   Niri {
     service: Some(service),
     owner: cx.owner(),
     workspaces: workspaces.read_only(),
     windows: windows.read_only(),
+    tile_rects: tile_rects.read_only(),
     keyboard_layouts: keyboard_layouts.read_only(),
     overview_open: overview_open.read_only(),
   }
@@ -212,6 +223,7 @@ pub(crate) fn niri(cx: &Cx) -> Niri {
 type Signals = (
   Signal<Vec<NiriWorkspace>>,
   Signal<Vec<NiriWindow>>,
+  Signal<BTreeMap<u64, Rect>>,
   Signal<Option<NiriKeyboardLayouts>>,
   Signal<bool>,
 );
@@ -225,6 +237,7 @@ pub(crate) struct Service {
 struct State {
   workspaces: Signal<Vec<NiriWorkspace>>,
   windows: Signal<Vec<NiriWindow>>,
+  tile_rects: Signal<BTreeMap<u64, Rect>>,
   keyboard_layouts: Signal<Option<NiriKeyboardLayouts>>,
   overview_open: Signal<bool>,
   /// What niri's events say, shown in the signals after each read.
@@ -248,6 +261,7 @@ struct Raw {
   workspaces: Vec<NiriWorkspace>,
   /// By id.
   windows: Vec<NiriWindow>,
+  tile_rects: BTreeMap<u64, Rect>,
   keyboard_layouts: Option<NiriKeyboardLayouts>,
   overview_open: bool,
 }
@@ -310,6 +324,7 @@ impl Service {
       *self.state.borrow_mut() = Some(State {
         workspaces: root.signal(Vec::new()),
         windows: root.signal(Vec::new()),
+        tile_rects: root.signal(BTreeMap::new()),
         keyboard_layouts: root.signal(None),
         overview_open: root.signal(false),
         raw: Raw::default(),
@@ -332,6 +347,7 @@ impl Service {
     (
       state.workspaces,
       state.windows,
+      state.tile_rects,
       state.keyboard_layouts,
       state.overview_open,
     )
@@ -633,6 +649,9 @@ impl State {
     if parts & WINDOWS != 0 {
       set_changed(self.windows, raw.windows.clone());
     }
+    if parts & TILES != 0 {
+      set_changed(self.tile_rects, raw.tile_rects.clone());
+    }
     if parts & LAYOUTS != 0 {
       set_changed(self.keyboard_layouts, raw.keyboard_layouts.clone());
     }
@@ -647,7 +666,8 @@ const WORKSPACES: u8 = 1;
 const WINDOWS: u8 = 2;
 const LAYOUTS: u8 = 4;
 const OVERVIEW: u8 = 8;
-const ALL: u8 = WORKSPACES | WINDOWS | LAYOUTS | OVERVIEW;
+const TILES: u8 = 16;
+const ALL: u8 = TILES | WORKSPACES | WINDOWS | LAYOUTS | OVERVIEW;
 
 /// The events niri sends a new stream as its whole state, from niri-ipc's
 /// `EventStreamState::replicate`.
@@ -676,7 +696,7 @@ impl Raw {
     };
     match name.as_str() {
       "WorkspacesChanged" => {
-        self.workspaces = list("workspace", body, "workspaces")?;
+        self.workspaces = list("workspace", body, "workspaces", NiriWorkspace::deserialize)?;
         let order = |workspace: &NiriWorkspace| (workspace.output.clone(), workspace.idx);
         self.workspaces.sort_by_key(order);
       }
@@ -710,7 +730,13 @@ impl Raw {
         }
       }
       "WindowsChanged" => {
-        self.windows = list("window", body, "windows")?;
+        let mut tiles = BTreeMap::new();
+        self.windows = list("window", body, "windows", |entry| {
+          let window = NiriWindow::deserialize(entry)?;
+          update_tile(&mut tiles, window.id, &entry["layout"]);
+          Ok(window)
+        })?;
+        self.tile_rects = tiles;
         self.windows.sort_by_key(|window| window.id);
       }
       "WindowOpenedOrChanged" => {
@@ -725,13 +751,29 @@ impl Raw {
           Ok(at) => self.windows[at] = window,
           Err(_) if self.windows.len() >= MAX_LIST => {
             tracing::warn!("niri has more windows than the {MAX_LIST} kept");
+            return Ok(WINDOWS);
           }
           Err(at) => self.windows.insert(at, window),
         }
+        update_tile(&mut self.tile_rects, id, &body["window"]["layout"]);
+      }
+      "WindowLayoutsChanged" => {
+        list("layout change", body, "changes", |change| {
+          let Some([id, layout]) = change.as_array().map(Vec::as_slice) else {
+            return Err(serde_json::Error::custom("expected a window id and layout"));
+          };
+          let id = u64::deserialize(id)?;
+          if self.windows.binary_search_by_key(&id, |w| w.id).is_ok() {
+            update_tile(&mut self.tile_rects, id, layout);
+          }
+          Ok(())
+        })?;
+        return Ok(TILES);
       }
       "WindowClosed" => {
         let id: u64 = get(body, "id")?;
         self.windows.retain(|window| window.id != id);
+        self.tile_rects.remove(&id);
       }
       "WindowFocusChanged" => {
         let id: Option<u64> = get(body, "id")?;
@@ -762,6 +804,7 @@ impl Raw {
     }
     Ok(match name.as_str() {
       name if name.starts_with("Workspace") => WORKSPACES,
+      "WindowsChanged" | "WindowOpenedOrChanged" | "WindowClosed" => WINDOWS | TILES,
       name if name.starts_with("Window") => WINDOWS,
       name if name.starts_with("Keyboard") => LAYOUTS,
       _ => OVERVIEW,
@@ -773,6 +816,27 @@ impl Raw {
       .workspaces
       .iter_mut()
       .find(|workspace| workspace.id == id)
+  }
+}
+
+/// A missing position is normal, including for older niri versions.
+fn update_tile(tiles: &mut BTreeMap<u64, Rect>, id: u64, layout: &Value) {
+  if layout["tile_pos_in_workspace_view"].is_null() {
+    tiles.remove(&id);
+    return;
+  }
+  let pos = get::<(f32, f32)>(layout, "tile_pos_in_workspace_view");
+  let size = get::<(f32, f32)>(layout, "tile_size");
+  match (pos, size) {
+    (Ok((x, y)), Ok((w, h)))
+      if w > 0.0 && h > 0.0 && [x, y, w, h].into_iter().all(f32::is_finite) =>
+    {
+      tiles.insert(id, Rect::new(x, y, w, h));
+    }
+    _ => {
+      tiles.remove(&id);
+      tracing::warn!(id, "niri sent invalid tile bounds");
+    }
   }
 }
 
@@ -792,10 +856,11 @@ fn get<'a, T: Deserialize<'a>>(body: &'a Value, key: &str) -> Result<T, serde_js
 
 /// The entries of the list at `key`, at most [`MAX_LIST`], leaving out
 /// those that don't parse, which is logged.
-fn list<T: DeserializeOwned>(
+fn list<'a, T>(
   what: &str,
-  body: &Value,
+  body: &'a Value,
   key: &str,
+  mut parse: impl FnMut(&'a Value) -> Result<T, serde_json::Error>,
 ) -> Result<Vec<T>, serde_json::Error> {
   let Some(entries) = body.get(key).and_then(Value::as_array) else {
     return Err(serde_json::Error::custom(format!("no {key} list")));
@@ -808,7 +873,7 @@ fn list<T: DeserializeOwned>(
   let list = entries
     .iter()
     .take(MAX_LIST)
-    .filter_map(|entry| T::deserialize(entry).inspect_err(|_| bad += 1).ok())
+    .filter_map(|entry| parse(entry).inspect_err(|_| bad += 1).ok())
     .collect();
   if bad > 0 {
     tracing::warn!(bad, "niri described some {what}s badly; they are left out");

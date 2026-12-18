@@ -277,6 +277,69 @@
     if (event.target.closest("a")) setMenu(false);
   });
 
+  // The HTML keeps every variant readable for agents and without JavaScript.
+  const compositorGroups = [
+    ...document.querySelectorAll(".compositor-options"),
+  ];
+  if (compositorGroups.length) {
+    const key = "crabshell:compositor";
+    const choices = ["sway", "niri", "hyprland"];
+    const select = (name) => {
+      for (const group of compositorGroups) {
+        for (const panel of group.querySelectorAll("[data-compositor]")) {
+          panel.hidden = panel.dataset.compositor !== name;
+        }
+        for (const button of group.querySelectorAll(
+          ".compositor-picker button",
+        )) {
+          button.setAttribute("aria-pressed", String(button.value === name));
+        }
+      }
+    };
+    for (const group of compositorGroups) {
+      const picker = el(
+        '<div class="compositor-picker" role="group" aria-label="Compositor"></div>',
+      );
+      for (const panel of group.querySelectorAll("[data-compositor]")) {
+        const label = panel.querySelector("strong");
+        const button = document.createElement("button");
+        button.type = "button";
+        button.value = panel.dataset.compositor;
+        button.textContent = label.textContent;
+        label.hidden = true;
+        button.addEventListener("click", () => {
+          // Earlier examples may change height above the clicked control.
+          const top = picker.getBoundingClientRect().top;
+          select(button.value);
+          window.scrollBy({
+            top: picker.getBoundingClientRect().top - top,
+            behavior: "instant",
+          });
+          try {
+            localStorage.setItem(key, button.value);
+          } catch {}
+        });
+        picker.append(button);
+      }
+      group.prepend(picker);
+    }
+    let saved;
+    try {
+      saved = localStorage.getItem(key);
+    } catch {}
+    select(choices.includes(saved) ? saved : "sway");
+    const revealAnchor = () => {
+      const target = document.getElementById(location.hash.slice(1));
+      const panel = target?.closest("[data-compositor]");
+      if (panel?.hidden) {
+        select(panel.dataset.compositor);
+        target.scrollIntoView();
+      }
+    };
+    revealAnchor();
+    window.addEventListener("hashchange", revealAnchor);
+  }
+
   // Docs pages: anchors, the table of contents, previous and next.
   const article = document.querySelector("article");
   if (article) {

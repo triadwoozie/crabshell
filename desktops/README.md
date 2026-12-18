@@ -1,6 +1,6 @@
 # Base desktops
 
-Six Hyprland desktop shells you can preview, run or customize. They share the same IPC commands so you can switch presets without changing your Hyprland keybinds.
+All six desktop shells target Hyprland. Rime also detects Sway. For niri, preview a preset and port its components into the niri template. They share the same IPC commands so you can switch presets without changing your Hyprland keybinds.
 
 | Desktop                           | Look and layout                                                                               | Renderer                                          | Notable details                                                                                         |
 | --------------------------------- | --------------------------------------------------------------------------------------------- | ------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
@@ -17,6 +17,6 @@ All six presets try to lock the screen on suspend. Follow the [desktop guide](ht
 
 ## Shared keybinds
 
-All six desktops answer the same `crabshell ipc` commands. See the [shared Hyprland keybinds](https://w0x7y.dev/crabshell/docs/desktops.html#keybinds) for both Lua and Hyprlang.
+All six desktops answer the same `crabshell ipc` commands. See the [compositor keybinds](https://w0x7y.dev/crabshell/docs/desktops.html#keybinds) for Sway, niri ports and both Hyprland config formats.
 
 Check each preset's README for optional Hyprland rules, such as blur for [Rime](rime/README.md#recommended-hyprland-rules) and instant menus and dialogs for [Retroism 95](retroism-95/README.md#recommended-hyprland-rules).

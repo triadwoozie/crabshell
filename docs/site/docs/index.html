@@ -92,8 +92,11 @@ fn bar(cx: &amp;Cx, output: &amp;Output) -&gt; PanelWindow {
           </li>
           <li>
             <strong>The desktop arrives as signals.</strong>
-            <code>cx.clock(...)</code>, <code>cx.sway().workspaces()</code> and
-            <code>cx.audio().default_sink()</code> are signals to read. The
+            <code>cx.clock(...)</code>,
+            <a href="compositors.html#which"
+              >your compositor’s workspace list</a
+            >
+            and <code>cx.audio().default_sink()</code> are signals to read. The
             other <a href="services.html">services</a> work the same way.
           </li>
         </ul>
