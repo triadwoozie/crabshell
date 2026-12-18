@@ -1089,7 +1089,7 @@ fn a_panicking_popover_build_is_logged_with_its_call_site_and_the_shell_runs_on(
   assert!(result.is_ok(), "a panic escaped Shell::dispatch");
   let text = logs.text();
   assert!(
-    text.contains("per_output[HEADLESS-1] (called at crates/crabshell/tests/headless.rs:"),
+    text.contains("per_output[HEADLESS-1] (called at crates/crabshell/tests/headless/bar.rs:"),
     "logged with the config's call site: {text}"
   );
   settle(&mut shell);
@@ -1461,7 +1461,7 @@ fn a_panic_after_a_nested_per_output_doesnt_end_the_shell() {
   );
   let logs = logs.text();
   assert!(
-    logs.contains("per_output[HEADLESS-1] (called at crates/crabshell/tests/headless.rs:"),
+    logs.contains("per_output[HEADLESS-1] (called at crates/crabshell/tests/headless/bar.rs:"),
     "the panic is logged with the path of the per_output call: {logs}"
   );
   assert_eq!(shell.platform().windows().count(), 0);
@@ -1495,7 +1495,7 @@ fn a_panicking_timer_is_logged_with_its_place_and_the_shell_runs_on() {
   assert!(result.is_ok(), "a panic escaped Shell::dispatch");
   let logs = logs.text();
   assert!(
-    logs.contains("timer cx.interval at crates/crabshell/tests/headless.rs:")
+    logs.contains("timer cx.interval at crates/crabshell/tests/headless/bar.rs:")
       && logs.contains("in per_output[HEADLESS-1] (called at ")
       && logs.contains("panicked and stops: the timer fails"),
     "the panic is logged with the call site and the context: {logs}"
@@ -1834,7 +1834,7 @@ fn a_shell_whose_bars_all_panic_at_startup_exits_1() {
   for output in ["HEADLESS-1", "HEADLESS-2"] {
     let line = shell.wait_for(&format!("per_output[{output}] (called at "));
     assert!(
-      line.contains("crates/crabshell/tests/headless.rs:"),
+      line.contains("crates/crabshell/tests/headless/main.rs:"),
       "the panic is logged with its path: {line}"
     );
   }
