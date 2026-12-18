@@ -765,3 +765,57 @@ fn a_layout_index_past_the_names_is_refused() {
   let layouts = niri.keyboard_layouts().get_untracked().expect("layouts");
   assert_eq!((layouts.names.len(), layouts.current_idx), (2, 0), "kept");
 }
+
+#[test]
+fn tile_rects_follow_niri_ids_and_drop_unknown_positions() {
+  use crabshell_ui::Rect;
+
+  let fake = FakeNiri::new();
+  let (mut shell, niri, mut stream) = connect(&fake);
+  let rects = niri.tile_rects();
+  assert!(rects.get_untracked().is_empty());
+  let tile = json!({"tile_pos_in_workspace_view":[-4.25,12.5],"tile_size":[80.5,40.25]});
+  let other = json!({"tile_pos_in_workspace_view":[0,0],"tile_size":[10,20]});
+  let mut first = json!({"id":11,"title":"same","is_focused":true,"layout":tile});
+  let second = json!({"id":12,"title":"same","is_focused":false,"layout":other});
+  let mut emit = |event: serde_json::Value| send(&mut shell, &mut stream, &event.to_string());
+  emit(json!({"WindowsChanged":{"windows":[second,first]}}));
+  let expected = Rect::new(-4.25, 12.5, 80.5, 40.25);
+  assert_eq!(rects.get_untracked()[&11], expected);
+  let windows = niri.windows().get_untracked();
+  emit(json!({"WindowLayoutsChanged":{"changes":[[11,other],[12,tile],[999,tile]]}}));
+  assert_eq!(niri.windows().get_untracked(), windows);
+  assert_eq!(rects.get_untracked().len(), 2);
+  assert_eq!(rects.get_untracked()[&12], expected);
+  first["layout"] = json!({"tile_pos_in_workspace_view":null});
+  emit(json!({"WindowOpenedOrChanged":{"window":first}}));
+  assert!(!rects.get_untracked().contains_key(&11));
+  first["layout"] = tile.clone();
+  emit(json!({"WindowOpenedOrChanged":{"window":first}}));
+  assert_eq!(rects.get_untracked()[&11], expected);
+  emit(json!({"WindowClosed":{"id":11}}));
+  assert!(!rects.get_untracked().contains_key(&11));
+  emit(json!({"WindowLayoutsChanged":{"changes":[[12,{"tile_pos_in_workspace_view":null}]]}}));
+  assert!(rects.get_untracked().is_empty());
+  emit(json!({"WindowLayoutsChanged":{"changes":[[12,tile]]}}));
+  assert_eq!(rects.get_untracked()[&12], expected);
+  emit(json!({"WindowsChanged":{"windows":[]}}));
+  assert!(rects.get_untracked().is_empty());
+}
+
+#[test]
+fn bad_tile_bounds_are_logged_without_losing_other_windows() {
+  let fake = FakeNiri::new();
+  let (mut shell, niri, mut stream) = connect(&fake);
+  let logs = capture_logs(|| {
+    send(
+      &mut shell,
+      &mut stream,
+      r#"{"WindowLayoutsChanged":{"changes":[[11,{"tile_pos_in_workspace_view":[1e100,2],"tile_size":[10,10]}],[12,{"tile_pos_in_workspace_view":[0,0],"tile_size":[20,20]}]]}}"#,
+    )
+  });
+  assert!(logs.contains("invalid tile bounds"), "{logs}");
+  let rects = niri.tile_rects().get_untracked();
+  assert_eq!(rects.len(), 1);
+  assert_eq!(rects[&12].width, 20.0);
+}
