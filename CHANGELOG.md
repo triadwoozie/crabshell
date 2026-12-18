@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.2.0
 
 - Added `cx.niri().tile_rects()` for workspace-relative tile bounds keyed by niri window ID.
 - Fixed missing window pictures when the compositor offers only packed `Bgr888` capture buffers.

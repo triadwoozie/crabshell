@@ -204,7 +204,7 @@ dependencies = [
 
 [[package]]
 name = "crabshell"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "calloop",
  "crabshell-reactive",
@@ -230,7 +230,7 @@ dependencies = [
 
 [[package]]
 name = "crabshell-cli"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "calloop",
  "crabshell-services",
@@ -246,7 +246,7 @@ dependencies = [
 
 [[package]]
 name = "crabshell-reactive"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "slotmap",
  "tracing",
@@ -255,7 +255,7 @@ dependencies = [
 
 [[package]]
 name = "crabshell-render"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "crabshell-reactive",
  "crabshell-ui",
@@ -275,7 +275,7 @@ dependencies = [
 
 [[package]]
 name = "crabshell-services"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "calloop",
  "crabshell-reactive",
@@ -298,7 +298,7 @@ dependencies = [
 
 [[package]]
 name = "crabshell-ui"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "crabshell-reactive",
  "fontconfig",
@@ -313,7 +313,7 @@ dependencies = [
 
 [[package]]
 name = "crabshell-wayland"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "calloop",
  "crabshell-reactive",
