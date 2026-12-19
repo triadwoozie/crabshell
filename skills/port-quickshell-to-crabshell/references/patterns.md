@@ -88,11 +88,11 @@ Remind the user to update their compositor keybinds from `qs ipc call <target> <
 
 Create shared signals (`let open = cx.signal(false);`) and services (`let audio = cx.audio();`) in the root closure before `cx.per_output(...)`, then move those `Copy` handles into each output's closure. Keep per-output state (hover, local menus, output-filtered workspaces) inside `per_output`.
 
-<a id="niri-overview"></a>
-
 **Capture fallback**
 
-Check the target dependency version before using new APIs. With `cx.capture_capabilities()`, check output and window support separately. Keep a sized `ScreencopyView` mounted and call `.fallback(cx, widget)` until presentation. For shared captures inspect `capture.status()`. For files check `ImageStatus::Ready` before hiding a placeholder. Exercise missing protocols, failed decoding, repeated titles and refresh during capture. Never infer a Wayland identifier from an IPC number.
+Check the target dependency version before using new APIs. With Crabshell 1.3 or a checkout containing `cx.capture_capabilities()`, check output and window support separately. Keep a sized `ScreencopyView` mounted and attach `.fallback(cx, widget)` once. The placeholder disappears after the first presentation for that source and stays hidden during refreshes. For shared captures inspect `capture.status()`. For files check `ImageStatus::Ready` before hiding a placeholder. Exercise missing protocols, failed decoding, repeated titles and refresh during capture. Never infer a Wayland identifier from an IPC number.
+
+<a id="niri-overview"></a>
 
 **Stock niri Overview**
 

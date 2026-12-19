@@ -12,6 +12,10 @@ Rules settled while building `crabshell-wayland`, split out from [docs/design.md
 
 ## Rule history
 
+Changes for 1.3
+
+- Check capture protocols from registry globals without opening a session. Missing protocols finish shared requests with `Unsupported` and trigger a draw pass before sleep. A missing source waits for announcement. A stopped session reports `Closed`, and exhausted retries or rejected buffers report `Failed`.
+
 Rules settled while building `crabshell-wayland` (Phase 2, step 3):
 
 - A side of 0 needs anchors on both edges across it, as layer-shell requires. Otherwise the window is refused and logged once with its path, and the other windows keep running. A settings change that breaks the rule keeps the last valid settings.
@@ -70,7 +74,6 @@ Rules settled while building `crabshell-wayland` (Phase 10):
 - A handle counts at its first `done`, and changes at each later one. The watch hears the whole list once per dispatch that changed something. `closed` drops and destroys a handle and clears it as any other's parent, as the protocol doesn't promise to say; `finished` empties the list for good. Outputs are named from the outputs the platform knows, one not announced yet left out until it is.
 - Titles and app ids are cut to 4 KiB at a character; past 1024 toplevels the rest are destroyed and logged once. Activate uses the first seat; fullscreen names no output and needs version 2.
 - Headless Sway honors activate, fullscreen and close, ignores maximize and minimize, and never says a window's parent; labwc does all of them, so its tests cover those.
-- Read capture capabilities from registry globals without opening a session. Missing protocols finish one-shot requests with `Unsupported`. A missing source waits for announcement. A stopped session reports `Closed`, and exhausted retries or rejected buffers report `Failed`.
 - Screencopy binds its protocols when a shown window first holds a view or a capture first waits for a frame, and the ext toplevel list when a view of a window first does. The views of one source and cursor mode in the shown windows share one session, waiting while the source isn't there, with a buffer of the size and format announced; a format `wl_shm` doesn't take too is never used. If only packed `Bgr888` is available, each frame expands in place to opaque RGBA after release. The next request damages the whole buffer.
 - A screencopy frame is cut once, to the least size covering the largest of its views' boxes at the largest output scale, and the same pixels go to every view. A view that joins a session with a frame shows that frame at once if it covers its box, and otherwise the session starts again. A session ends when no view takes it. Sources past 8192 pixels a side or 24 million pixels are logged and show nothing.
 - A session with no live view ends after its frame. While one is live, the next frame is asked for once a window that showed the last one drew it, so frames come no faster than they show and nothing comes while those windows can't draw. A frame the same as before asks again at once, which the compositor answers only when the source changes. A live view that joins a session waiting for its windows to draw asks for the next frame at once, since those windows may be hidden and never draw; the compositor answers once the source changes. A session stops waiting for a window with no view of it. A view whose box outgrows its frame, or a higher scale, starts the session again.

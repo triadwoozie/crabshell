@@ -1167,9 +1167,10 @@ impl Platform {
     }
     self.update_focus_grabs();
     self.update_drags();
-    // A view that joined a session shows its last frame now.
+    // Paint status changes and newly shared frames before sleeping.
     if self.sync_captures() {
-      self.lay_out_and_draw(&mut drawn);
+      self.runtime.flush();
+      self.run_pass(&mut drawn);
     }
     // A status the last draws told runs its effects and paints whatever
     // they dirtied before the loop sleeps.

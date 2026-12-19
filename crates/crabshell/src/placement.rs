@@ -107,20 +107,18 @@ fn niri(list: &mut [Toplevel], windows: &[NiriWindow], previous: &[Toplevel]) {
       continue;
     };
     let name = (t.app_id.as_str(), t.title.as_str());
+    let workspace = old.workspace.as_ref().and_then(|ws| ws.parse().ok());
     let partner = windows.iter().enumerate().position(|(j, w)| {
       !taken[j]
         && key(w) == name
         && match old.niri_window_hint {
           Some(id) => id == w.id,
-          None => {
-            w.workspace_id.is_some()
-              && w.workspace_id == old.workspace.as_ref().and_then(|ws| ws.parse().ok())
-          }
+          None => w.workspace_id.is_some() && w.workspace_id == workspace,
         }
     });
     if let Some(j) = partner {
       taken[j] = true;
-      pairs[i] = partner;
+      pairs[i] = Some(j);
     }
   }
   for (i, j) in pairs.into_iter().enumerate() {
@@ -141,7 +139,8 @@ fn niri(list: &mut [Toplevel], windows: &[NiriWindow], previous: &[Toplevel]) {
       continue;
     };
     taken[j] = true;
-    let unique = name != ("", "")
+    let unique = !t.app_id.is_empty()
+      && !t.title.is_empty()
       && !windows
         .iter()
         .enumerate()

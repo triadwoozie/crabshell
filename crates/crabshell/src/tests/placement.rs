@@ -230,5 +230,8 @@ fn niri_only_hints_at_a_unique_pair() {
   let (again, _) = placement.apply(&pair, &[], &ambiguous);
   assert_eq!(again[0].workspace.as_deref(), Some("3"));
   assert_eq!(again[1].workspace.as_deref(), Some("4"));
+  windows.set(vec![niri(20, None, Some(3))]);
+  let (missing, _) = placement.apply(&[toplevel(1, "", None)], &[], &[]);
+  assert_eq!(missing[0].niri_window_hint, None);
   owner.dispose();
 }

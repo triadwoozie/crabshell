@@ -61,6 +61,7 @@ pub(crate) struct ScreencopyProps {
   pub(crate) capture: Option<Capture>,
   pub(crate) crop: Option<Prop<Option<Rect>>>,
   pub(crate) shown: Option<Signal<bool>>,
+  presented: Option<Signal<bool>>,
   pub(crate) live: Option<Prop<bool>>,
   pub(crate) paint_cursors: Option<Prop<bool>>,
   pub(crate) fit: Option<Prop<Fit>>,
@@ -111,6 +112,7 @@ impl ScreencopyView {
         capture,
         crop: None,
         shown: None,
+        presented: None,
         live: None,
         paint_cursors: None,
         fit: None,
@@ -147,10 +149,11 @@ impl ScreencopyView {
   /// Layers a placeholder over this view until its first picture is presented.
   /// Give the stack and view a size so the placeholder never determines the capture area.
   pub fn fallback(mut self, cx: &crate::Cx, placeholder: impl Widget) -> crate::Stack {
-    let shown = *self.props.shown.get_or_insert_with(|| cx.signal(false));
+    let presented = cx.signal(false);
+    self.props.presented = Some(presented);
     crate::Stack::new().child(self).child(
       crate::Stack::new()
-        .visible(move || !shown.get())
+        .visible(move || !presented.get())
         .child(placeholder),
     )
   }
@@ -302,6 +305,7 @@ pub(crate) struct CaptureNode {
   pub(crate) crop: Option<Rect>,
   pub(crate) frame: Option<CaptureFrame>,
   pub(crate) shown: Option<Signal<bool>>,
+  presented: Option<Signal<bool>>,
   pub(crate) seen: Seen,
 }
 
@@ -344,6 +348,7 @@ impl CaptureNode {
       crop: None,
       frame: None,
       shown: None,
+      presented: None,
       seen: Seen::Unseen,
     }
   }
@@ -373,6 +378,9 @@ impl CaptureNode {
     }
     if frame.is_none() {
       self.forget_pixels();
+      if let Some(presented) = self.presented {
+        write(presented, false);
+      }
     }
     self.frame = frame;
     if self.seen == Seen::Shown
@@ -392,11 +400,12 @@ impl Tree {
     self.captures.push(id);
     if let Some(shown) = props.shown {
       write(shown, false);
-      self.update_capture(id, |capture| {
-        capture.shown = Some(shown);
-        Change::None
-      });
     }
+    self.update_capture(id, |capture| {
+      capture.shown = props.shown;
+      capture.presented = props.presented;
+      Change::None
+    });
     if let Some(capture) = props.capture {
       let frame = (move || capture.frame()).into_prop();
       self.bind(id, frame, "frame", |tree, id, frame| {
@@ -609,6 +618,13 @@ impl Window {
         && (seen == Seen::Shown) != (capture.seen == Seen::Shown)
       {
         writes.push((shown, seen == Seen::Shown));
+      }
+      // Keep the placeholder hidden across replacement frames of this source.
+      if seen == Seen::Shown
+        && capture.seen != seen
+        && let Some(presented) = capture.presented
+      {
+        writes.push((presented, true));
       }
       capture.seen = seen;
     }

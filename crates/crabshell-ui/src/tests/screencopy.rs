@@ -567,7 +567,9 @@ fn capture_outcomes_belong_to_one_request() {
 #[test]
 fn placeholder_leaves_after_presentation() {
   let mut h = Harness::new();
-  let view = ScreencopyView::new(output("DP-1"))
+  let source = h.cx.signal(output("DP-1"));
+  let view = ScreencopyView::new(move || source.get())
+    .live(true)
     .style(BOX)
     .fallback(&h.cx, ScreencopyView::new(output("DP-2")).style(BOX))
     .style(BOX);
@@ -586,4 +588,10 @@ fn placeholder_leaves_after_presentation() {
   h.frame(&window);
   assert_eq!(window.captures().len(), 1);
   assert_eq!(window.captures()[0].id, id);
+  window.show_capture(id, frame(20));
+  h.frame(&window);
+  assert_eq!(window.captures().len(), 1);
+  source.set(output("DP-3"));
+  h.frame(&window);
+  assert_eq!(window.captures().len(), 2);
 }

@@ -11,6 +11,10 @@ API rules settled while building `crabshell`, split out from [docs/design.md](..
 
 ## Rule history
 
+Changes for 1.3
+
+- `Toplevel::niri_window_hint` requires a nonempty app ID and a nonempty title whose combination is unique in both lists. Use native niri IDs for focus and geometry. Workspace matching prefers the previous partner before falling back to list order.
+
 API rules settled while building `crabshell` (Phase 2, step 4):
 
 - The shell's methods on `Cx`, such as `cx.per_output`, come from the `ShellExt` trait, and the services', such as `cx.sway()`, from `ServicesExt`, since only the crate that defines a type can add methods to it. The prelude brings both in.
@@ -223,7 +227,6 @@ API rules settled in 0.9, from porting a Quickshell config:
 
 - Every widget takes `mask_region(region)`, a value or a closure of `Option<Region>`, and keeps itself and everything inside it only within the region, given in its own logical pixels from its top-left corner, and within its box, with antialiased edges. With a style's `mask` too, both apply. It doesn't change where the pointer hits; a window's `mask` is what lets clicks through. A new region repaints the widget's painted area, never the layout. A panic in its closure is logged as `<path>.mask_region` and keeps the last region.
 - `Gradient::center(x, y)` centers a radial or sweep gradient at fractions of its box, 0.5, 0.5 by default, and `Gradient::radius(r)` gives a radial one a radius in logical pixels instead of reaching the farthest corner from its center. Past the radius the end color holds, and a radius of 0 or less leaves only the end color. Both are `const`, and a linear gradient ignores them.
-- `Toplevel::niri_window_hint` is present only for a unique nonempty app/title pair on both sides. It is a heuristic. Prefer native niri IDs for focus and geometry. Existing workspace hints prefer a previous partner before falling back to order.
 - `cx.capture(source)` takes one frame of an output or a window as a `Copy` `Capture` that goes with its context. `ScreencopyView::of(capture)` views share that frame and capture nothing themselves. `capture.ready()` reads `true` once it holds a frame taken since the last `capture.refresh()`, and the views keep the old frame meanwhile. A frame, about 8 MB for a 1080p output, stays until the capture's context goes, so make a capture for a passing effect in a child context. A capture of an output holds the shell's own windows on it, so hide a view that covers it before a refresh.
 - `.crop(rect)` on any screencopy view shows part of its frame, given in the source's logical pixels as an output's windows are placed. `.shown(signal)` on any screencopy view is written `true` once the compositor presented the frame that first drew its picture, and `false` while it has no picture, takes a new one or is hidden; give each view a signal of its own.
 - `TextMetrics::ink` is the box the glyphs' ink covers, from the text's top-left, as Qt's `tightBoundingRect`: size an icon glyph by `ink.width` and move it left by `ink.x`. Blank text gives an empty rect at 0, 0.
