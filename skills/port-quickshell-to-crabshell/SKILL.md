@@ -19,6 +19,7 @@ Port an existing Quickshell / Qt QML config into an idiomatic Crabshell Rust cra
 
 1. Ask the user for the path to their Quickshell/Qt config directory, their target compositor (Sway, Hyprland, niri, labwc, or other), and a **before screenshot** of their current Qt/QML shell (bar, plus any popups/launchers they want matched). If their shell is currently running and they approve capturing it directly, save it (for example with `grim` to a scratch path) so you can compare against it at the end.
 2. Inspect the compositor config, includes, startup commands and layer rules. Record which program draws the wallpaper and handles shortcuts. Keep a way to restore the current shell. On stock niri, follow [the Overview checks](references/patterns.md#niri-overview).
+   Record the last working revision and the first failing revision if a port already exists. Compare only the relevant config, startup and dependency changes. Keep private paths, titles and assets out of public reports. Separate behaviors that reproduce on stock releases from any local compositor extensions.
 3. Read the entry file (usually `shell.qml`) and every imported `.qml` / `.js` / theme file.
 4. Produce a short inventory before writing Rust:
    - **Windows and layers:** bars, docks, popovers/drawers, launchers, OSDs, notification popups, lock screen, greeter, floating dialogs.
@@ -59,6 +60,8 @@ Decide these upfront with the user when non-obvious:
    XDG_CONFIG_HOME="$port_config" crabshell check
    ```
 
+   For output, workspace or focus problems, first run the [workspace diagnostic](references/workspace-probe.rs) in its own scratch config. Follow the [three compositor checks](references/patterns.md#workspace-probe). Keep a copy of the port unchanged while isolating the failure.
+
    Edit the crate at `"$port_config/crabshell"`. `init` requires a new destination. Add `--path` followed by a Crabshell checkout path to build against that checkout.
 
 2. If the compositor depends on a shell surface, prove that surface works in isolation first. Write down how to restore the working shell if the new surface fails. For other components use this order, running `XDG_CONFIG_HOME="$port_config" crabshell check` after each unit:
@@ -70,7 +73,8 @@ Decide these upfront with the user when non-obvious:
    - Use `Signal` (`Copy` handle) and reactive closures; never rebuild whole widget subtrees when a single property changes.
    - Use `children_keyed` for dynamic lists (and `ListView` / `GridView` for long scrollable lists).
    - Wrap panel-only polls (`cx.system_stats`, `cx.interval`, `cx.process`) inside `cx.popover`, `cx.lazy_window`, or `.child_when(...)` so nothing ticks while closed.
-   - Track every feature that needed a workaround or could not be ported.
+   - Start with the [component checklist](https://w0x7y.dev/crabshell/docs/from-quickshell.html#components). Verify one interaction before adding motion. Test open, close during the transition, reopen and finally idle.
+   - Record each workaround and its cost. If a simple interaction needs polling, a screenshot command, parsing compositor output or a copied helper, look for a native binding first. Ask before accepting the tradeoff and describe the smallest missing API.
 
 **Done when:** `crabshell check` passes cleanly and every planned window/module is implemented.
 
@@ -100,4 +104,4 @@ Keep the final reply short and concrete, covering these five items:
 2. **What ported and where it lives:** crate path, module breakdown, and any `crabshell measure` numbers (first frame, idle wakeups, RSS).
 3. **Compositor setup needed:** exact lines the user must add for `crabshell ipc` keybinds, Hyprland `no_anim` layer rule, or `crabshell setup lock` / `crabshell setup greeter`.
 4. **Missing features and blockers:** every QML/Qt feature, widget, service, shader, or compositor behavior that Crabshell could not reproduce or required a workaround for, stated plainly.
-5. **Issue suggestion:** if any missing features or blockers came up, explicitly suggest opening an issue at `https://github.com/w0x7y/crabshell/issues/new` with the original QML snippet and what Crabshell lacked so the maintainers can prioritize it.
+5. **Issue suggestion:** if any missing features or blockers came up, explicitly suggest opening an issue at `https://github.com/w0x7y/crabshell/issues/new` with a minimal sanitized reproducer, stock compositor and Crabshell versions, output sizes and scales, expected and actual behavior, and the last working version if known. Include a screenshot only with permission.
