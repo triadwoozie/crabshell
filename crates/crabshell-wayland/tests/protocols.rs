@@ -122,6 +122,7 @@ fn a_capture_identifier_selects_the_exact_window_even_when_titles_match() {
     ..Globals::default()
   });
   let cx = Cx::new(Runtime::current().new_owner());
+  assert!(event_loop.platform().capture_capabilities().window_capture);
   cx.capture(CaptureSource::ToplevelIdentifier("b".into()));
   cx.capture(CaptureSource::ToplevelIdentifier("missing".into()));
   wait(&mut event_loop, "the named capture", |_| {
@@ -2652,5 +2653,20 @@ fn after_frame_probes_each_output_with_a_staying_surface() {
     "probed one staying surface per output: {:?}",
     fake.log()
   );
+  cx.owner().dispose();
+}
+
+#[test]
+fn missing_capture_protocols_finish_without_a_timeout() {
+  use crabshell_ui::{CaptureSource, CaptureStatus};
+  let (_fake, mut event_loop) = connect(Globals::default());
+  let cx = Cx::new(Runtime::current().new_owner());
+  let caps = event_loop.platform().capture_capabilities();
+  assert!(!caps.window_capture && !caps.output_capture);
+  let cap = cx.capture(CaptureSource::ToplevelIdentifier("missing".into()));
+  wait(&mut event_loop, "unsupported capture", |_| {
+    cap.status().get() == CaptureStatus::Unsupported
+  });
+  assert_eq!(event_loop.platform().capture_sessions(), 0);
   cx.owner().dispose();
 }

@@ -18,7 +18,9 @@
 use std::time::Instant;
 
 use crabshell_render::{PixelFormat, Turn};
-use crabshell_ui::{CaptureFrame, CaptureRequest, CaptureSource, Size};
+use crabshell_ui::{
+  CaptureCapabilities, CaptureFrame, CaptureRequest, CaptureSource, CaptureStatus, Size,
+};
 use smithay_client_toolkit::reexports::client::protocol::wl_output::WlOutput;
 use smithay_client_toolkit::reexports::client::protocol::wl_shm;
 use smithay_client_toolkit::reexports::client::{
@@ -166,8 +168,11 @@ impl Captures {
   }
 
   /// Ends session `index`, and the capture of each view it took.
-  fn end(&mut self, index: usize) {
+  fn end(&mut self, index: usize, outcome: CaptureStatus) {
     let session = self.sessions.remove(index);
+    for &id in &session.asked {
+      crabshell_ui::finish_capture(id, outcome);
+    }
     for view in &mut self.views {
       if view.takes(&session) {
         view.ended = true;
@@ -368,6 +373,23 @@ impl Platform {
     if !std::mem::replace(&mut self.captures.asked, true) {
       self.bind_captures();
     }
+    let caps = self.capture_capabilities();
+    let requested = wanted.len();
+    wanted.retain(|(window, request)| {
+      if window.is_some()
+        || match request.source {
+          CaptureSource::Output(_) => caps.output_capture,
+          _ => caps.window_capture,
+        }
+      {
+        return true;
+      }
+      crabshell_ui::finish_capture(request.id, CaptureStatus::Unsupported);
+      false
+    });
+    if wanted.len() != requested {
+      crabshell_reactive::Runtime::current().flush();
+    }
     let targets: Vec<Option<Target>> = wanted
       .iter()
       .map(|(_, request)| self.target(&request.source))
@@ -530,6 +552,18 @@ impl Platform {
     }
   }
 
+  /// Checks advertised globals without binding the protocols.
+  pub fn capture_capabilities(&self) -> CaptureCapabilities {
+    let has = |name: &str| self.registry.globals_by_interface(name).next().is_some();
+    let mut caps = CaptureCapabilities::default();
+    if has("ext_image_copy_capture_manager_v1") {
+      caps.output_capture = has("ext_output_image_capture_source_manager_v1");
+      caps.window_capture = has("ext_foreign_toplevel_list_v1")
+        && has("ext_foreign_toplevel_image_capture_source_manager_v1");
+    }
+    caps
+  }
+
   fn bind_captures(&mut self) {
     let captures = &mut self.captures;
     captures.manager = self.registry.bind_one(&self.qh, 1..=1, ()).ok();
@@ -673,12 +707,12 @@ impl Dispatch<ExtImageCopyCaptureSessionV1, ()> for Platform {
       } => session.formats.push(format),
       Event::Done => {
         if !session.constrained(&platform.shm, qh) {
-          captures.end(index);
+          captures.end(index, CaptureStatus::Failed);
         }
       }
       Event::Stopped => {
         tracing::debug!("a capture's source stopped");
-        captures.end(index);
+        captures.end(index, CaptureStatus::Closed);
       }
       _ => {}
     }
@@ -714,6 +748,10 @@ impl Dispatch<ExtImageCopyCaptureFrameV1, ()> for Platform {
         }
         session.retried = false;
         let shown = platform.deliver(index);
+        // A successful delivery has already retired each request.
+        for &id in &platform.captures.sessions[index].asked {
+          crabshell_ui::finish_capture(id, CaptureStatus::Failed);
+        }
         let Captures {
           views, sessions, ..
         } = &mut platform.captures;
@@ -768,7 +806,14 @@ impl Dispatch<ExtImageCopyCaptureFrameV1, ()> for Platform {
             session.asked = std::mem::take(&mut captures.sessions[index].asked);
             captures.sessions[index] = session;
           }
-          None => captures.end(index),
+          None => captures.end(
+            index,
+            if matches!(reason, WEnum::Value(FailureReason::Stopped)) {
+              CaptureStatus::Closed
+            } else {
+              CaptureStatus::Failed
+            },
+          ),
         }
       }
       _ => {}

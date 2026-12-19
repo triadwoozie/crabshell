@@ -16,6 +16,32 @@ thread_local! {
   static CAPTURES: RefCell<Vec<Capture>> = const { RefCell::new(Vec::new()) };
 }
 
+/// Protocols advertised at shell startup. A particular request may still fail.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct CaptureCapabilities {
+  /// Output capture through ext-image-copy-capture.
+  pub output_capture: bool,
+  /// Window capture through ext-foreign-toplevel-list and ext-image-copy-capture.
+  pub window_capture: bool,
+}
+
+/// Outcome of the latest one-shot request.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum CaptureStatus {
+  /// Waiting for a source or frame.
+  Pending,
+  /// The frame is available.
+  Ready,
+  /// A required protocol is missing.
+  Unsupported,
+  /// The compositor or buffer conversion failed.
+  Failed,
+  /// The compositor stopped the session.
+  Closed,
+}
+
 /// One captured frame of an output or a window, made by
 /// [`Cx::capture`], for [`ScreencopyView::of`](crate::ScreencopyView::of)
 /// or [`ShaderEffect::capture`](crate::ShaderEffect::capture) to show. It
@@ -36,6 +62,7 @@ pub struct Capture {
   source: Signal<Option<CaptureSource>>,
   frame: Signal<Option<CaptureFrame>>,
   ready: Signal<bool>,
+  status: Signal<CaptureStatus>,
   /// The number the frame waited for is asked under, never reused, so a
   /// frame asked for before a refresh or another source is turned away.
   /// `None` while no frame is waited for.
@@ -43,6 +70,15 @@ pub struct Capture {
 }
 
 impl Cx {
+  /// Capture protocols available at startup, without opening a session.
+  pub fn capture_capabilities(&self) -> CaptureCapabilities {
+    self
+      .service::<CaptureCapabilities>()
+      .as_deref()
+      .copied()
+      .unwrap_or_default()
+  }
+
   /// A capture of `source`: a [`CaptureSource`], or a closure that
   /// returns one. It takes one frame as soon as the source is there,
   /// waiting while it isn't, as for an output not plugged in yet. A new
@@ -72,6 +108,7 @@ impl Cx {
       source: self.signal(None),
       frame: self.signal(None).notify_on_dispose(),
       ready: self.signal(false),
+      status: self.signal(CaptureStatus::Pending),
       asked: self.signal(None),
     };
     match source.into_prop().0 {
@@ -97,6 +134,11 @@ impl Cx {
 }
 
 impl Capture {
+  /// The latest request's outcome. Refresh keeps the old picture while pending.
+  pub fn status(&self) -> ReadSignal<CaptureStatus> {
+    self.status.read_only()
+  }
+
   /// Whether it holds a frame of its source taken since the last
   /// [`refresh`](Self::refresh): `false` from a refresh until the new
   /// frame lands, while its views keep showing the old one.
@@ -112,6 +154,7 @@ impl Capture {
   pub fn refresh(&self) {
     if untrack(|| self.source.try_with(Option::is_some)) == Some(true) {
       self.ready.try_set(false);
+      self.status.try_set(CaptureStatus::Pending);
       self.asked.try_set(Some(next_id()));
     }
   }
@@ -121,6 +164,7 @@ impl Capture {
     if self.source.try_with(|now| now.as_ref() == Some(&source)) != Some(false) {
       return;
     }
+    self.status.try_set(CaptureStatus::Pending);
     self.source.try_set(Some(source));
     if self.frame.try_with(Option::is_some) == Some(true) {
       self.frame.try_set(None);
@@ -149,6 +193,7 @@ impl Capture {
       source: cx.signal(None),
       frame: cx.signal(None).notify_on_dispose(),
       ready: cx.signal(false),
+      status: cx.signal(CaptureStatus::Pending),
       asked: cx.signal(None),
     }
   }
@@ -160,6 +205,11 @@ impl Capture {
     let has_frame = frame.is_some();
     self.frame.try_set(frame);
     if untrack(|| self.ready.try_get()) != Some(has_frame) {
+      self.status.try_set(if has_frame {
+        CaptureStatus::Ready
+      } else {
+        CaptureStatus::Pending
+      });
       self.ready.try_set(has_frame);
     }
   }
@@ -188,6 +238,22 @@ pub fn wanted_captures() -> Vec<(u64, CaptureSource)> {
 /// returns whether one did: a frame asked for before a refresh or a new
 /// source is turned away.
 pub fn deliver_capture(asked: u64, frame: CaptureFrame) -> bool {
+  let Some(capture) = take_request(asked) else {
+    return false;
+  };
+  capture.set_frame(Some(frame));
+  true
+}
+
+/// Ends a failed request without dropping a previously displayed picture.
+#[doc(hidden)]
+pub fn finish_capture(asked: u64, status: CaptureStatus) {
+  if let Some(capture) = take_request(asked) {
+    capture.status.try_set(status);
+  }
+}
+
+fn take_request(asked: u64) -> Option<Capture> {
   let found = CAPTURES.with(|captures| {
     let captures = captures.borrow();
     let mut all = captures.iter();
@@ -195,12 +261,8 @@ pub fn deliver_capture(asked: u64, frame: CaptureFrame) -> bool {
       .find(|capture| untrack(|| capture.asked.try_get()) == Some(Some(asked)))
       .copied()
   });
-  let Some(capture) = found else {
-    return false;
-  };
+  let capture = found?;
   // Written with the table released: a write drops the old frame.
   capture.asked.try_set(None);
-  capture.frame.try_set(Some(frame));
-  capture.ready.try_set(true);
-  true
+  Some(capture)
 }

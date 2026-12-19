@@ -93,15 +93,66 @@ fn sway(list: &mut [Toplevel], windows: &[SwayWindow], previous: &[Toplevel]) {
 
 /// Fills each toplevel's workspace, niri's id for it as text, from niri's
 /// window of the same app id and title, a missing one counting as empty.
-/// niri's IPC gives no rectangle, and nothing it keeps is hidden.
+/// Workspace-relative tiles are separate from global window rectangles.
 fn niri(list: &mut [Toplevel], windows: &[NiriWindow], previous: &[Toplevel]) {
   fn key(window: &NiriWindow) -> (&str, &str) {
     let app_id = window.app_id.as_deref().unwrap_or_default();
     (app_id, window.title.as_deref().unwrap_or_default())
   }
-  pair(list, windows, key, previous, |toplevel, window| {
-    toplevel.workspace = window.workspace_id.map(|id| id.to_string());
-  });
+  // Reserve previous partners before assigning unmatched windows in list order.
+  let mut taken = vec![false; windows.len()];
+  let mut pairs = vec![None; list.len()];
+  for (i, t) in list.iter().enumerate() {
+    let Some(old) = previous.iter().find(|old| old.id == t.id) else {
+      continue;
+    };
+    let name = (t.app_id.as_str(), t.title.as_str());
+    let partner = windows.iter().enumerate().position(|(j, w)| {
+      !taken[j]
+        && key(w) == name
+        && match old.niri_window_hint {
+          Some(id) => id == w.id,
+          None => {
+            w.workspace_id.is_some()
+              && w.workspace_id == old.workspace.as_ref().and_then(|ws| ws.parse().ok())
+          }
+        }
+    });
+    if let Some(j) = partner {
+      taken[j] = true;
+      pairs[i] = partner;
+    }
+  }
+  for (i, j) in pairs.into_iter().enumerate() {
+    let t = &list[i];
+    let name = (t.app_id.as_str(), t.title.as_str());
+    let partner = j.or_else(|| {
+      windows
+        .iter()
+        .enumerate()
+        .position(|(j, w)| !taken[j] && key(w) == name)
+    });
+    let Some(j) = partner else {
+      list[i].workspace = previous
+        .iter()
+        .find(|old| old.id == t.id)
+        .and_then(|old| old.workspace.clone());
+      list[i].niri_window_hint = None;
+      continue;
+    };
+    taken[j] = true;
+    let unique = name != ("", "")
+      && !windows
+        .iter()
+        .enumerate()
+        .any(|(k, w)| k != j && key(w) == name)
+      && !list
+        .iter()
+        .enumerate()
+        .any(|(k, w)| k != i && w.app_id == t.app_id && w.title == t.title);
+    list[i].niri_window_hint = unique.then_some(windows[j].id);
+    list[i].workspace = windows[j].workspace_id.map(|id| id.to_string());
+  }
 }
 
 /// Calls `place` for each toplevel with the compositor's window of the

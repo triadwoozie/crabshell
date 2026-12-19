@@ -90,6 +90,10 @@ Create shared signals (`let open = cx.signal(false);`) and services (`let audio 
 
 <a id="niri-overview"></a>
 
+**Capture fallback**
+
+Check the target dependency version before using new APIs. With `cx.capture_capabilities()`, check output and window support separately. Keep a sized `ScreencopyView` mounted and call `.fallback(cx, widget)` until presentation. For shared captures inspect `capture.status()`. For files check `ImageStatus::Ready` before hiding a placeholder. Exercise missing protocols, failed decoding, repeated titles and refresh during capture. Never infer a Wayland identifier from an IPC number.
+
 **Stock niri Overview**
 
 1. Let niri draw and animate its own Overview. To show a companion panel, read `cx.niri().overview_open()` in `cx.lazy_window`. Use a separate niri session for testing. Headless Sway preview cannot exercise niri IPC.

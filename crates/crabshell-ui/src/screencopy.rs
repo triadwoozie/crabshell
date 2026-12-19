@@ -144,6 +144,17 @@ impl ScreencopyView {
     self
   }
 
+  /// Layers a placeholder over this view until its first picture is presented.
+  /// Give the stack and view a size so the placeholder never determines the capture area.
+  pub fn fallback(mut self, cx: &crate::Cx, placeholder: impl Widget) -> crate::Stack {
+    let shown = *self.props.shown.get_or_insert_with(|| cx.signal(false));
+    crate::Stack::new().child(self).child(
+      crate::Stack::new()
+        .visible(move || !shown.get())
+        .child(placeholder),
+    )
+  }
+
   /// Whether each change to the source shows, rather than only the first
   /// frame. Off by default.
   pub fn live(mut self, live: impl IntoProp<bool>) -> ScreencopyView {
