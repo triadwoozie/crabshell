@@ -121,6 +121,112 @@ Check the compositor rules and keybindings. Flag any layers the compositor relie
 Follow https://raw.githubusercontent.com/w0x7y/crabshell/main/skills/port-quickshell-to-crabshell/SKILL.md and its references/mapping.md and references/patterns.md.
 Ask me instead of guessing whenever anything is unclear or unsupported.
 Run `crabshell check` with that config root. Pass ~/crabshell-port/crabshell to both `crabshell preview` and `crabshell measure`. Compare before and after screenshots and list missing features or blockers.</code></pre>
+        <h2 id="workspace-probe">Test the workspace strip on its own</h2>
+        <p>
+          Start with a fresh config in a separate test session. Copy the
+          <a
+            href="https://github.com/w0x7y/crabshell/blob/main/skills/port-quickshell-to-crabshell/references/workspace-probe.rs"
+            >workspace diagnostic</a
+          >
+          into that config as <code>src/main.rs</code> after the first command.
+          It uses Crabshell 1.2 or later. Keep your original shell and
+          keybindings available while testing.
+        </p>
+        <div class="compositor-options">
+          <div data-compositor="sway">
+            <strong>Sway</strong>
+            <pre><code class="sh">$ XDG_CONFIG_HOME="$HOME/strip-test" crabshell init --template sway
+# Copy the diagnostic into ~/strip-test/crabshell/src/main.rs
+$ XDG_CONFIG_HOME="$HOME/strip-test" crabshell check
+$ PORT_COMPOSITOR=sway XDG_CONFIG_HOME="$HOME/strip-test" crabshell run</code></pre>
+            <p>
+              Rename a workspace that has a window. Switch away and click the
+              renamed button. The strip uses the workspace ID to keep the button
+              and its current name to focus it.
+            </p>
+          </div>
+          <div data-compositor="niri">
+            <strong>niri</strong>
+            <pre><code class="sh">$ XDG_CONFIG_HOME="$HOME/strip-test" crabshell init --template niri
+# Copy the diagnostic into ~/strip-test/crabshell/src/main.rs
+$ XDG_CONFIG_HOME="$HOME/strip-test" crabshell check
+$ PORT_COMPOSITOR=niri XDG_CONFIG_HOME="$HOME/strip-test" crabshell run</code></pre>
+            <p>
+              On stock niri, reorder workspaces and move one to another monitor.
+              Each strip follows the local index order and highlights the active
+              workspace on that monitor. Buttons focus by ID.
+            </p>
+          </div>
+          <div data-compositor="hyprland">
+            <strong>Hyprland</strong>
+            <pre><code class="sh">$ XDG_CONFIG_HOME="$HOME/strip-test" crabshell init --template hyprland
+# Copy the diagnostic into ~/strip-test/crabshell/src/main.rs
+$ XDG_CONFIG_HOME="$HOME/strip-test" crabshell check
+$ PORT_COMPOSITOR=hyprland XDG_CONFIG_HOME="$HOME/strip-test" crabshell run</code></pre>
+            <p>
+              Try a number and a named workspace. The strip skips special
+              workspaces and sends <code>name:…</code> for named ones.
+            </p>
+          </div>
+        </div>
+        <p>
+          At 1.25× an 800×600 output should read 640×480. Change the scale and
+          reconnect the test monitor. Each output should have one bar. If the
+          dimensions appear but the buttons are missing, check the IPC
+          connection and output names in the
+          <a href="compositors.html">compositor guide</a>. If labels go stale
+          after a rename, read <code>ws.get()</code> inside the label and click
+          closures.
+        </p>
+        <h2 id="components">Port one interaction at a time</h2>
+        <p>
+          Save a working revision after each step. Record the target output,
+          layer, namespace, shortcut and close action for each surface. Use
+          these examples to check the interaction before matching the theme.
+        </p>
+        <ul>
+          <li>
+            <a href="#example-workspaces">Workspace switcher</a>. Key buttons by
+            stable identity. Add
+            <a href="motion.html#exit"
+              ><code>.displaced(Transition::new(180))</code></a
+            >
+            to the row and reorder it. Only retained buttons that change
+            position should slide.
+          </li>
+          <li>
+            <a href="examples.html#control">Quick settings</a>. Open the drawer,
+            adjust volume, then close and reopen it during the transition. Check
+            that a second drawer closes the first with
+            <a href="windows.html#popover-groups"
+              ><code>cx.popover_group</code></a
+            >.
+          </li>
+          <li>
+            <a href="examples.html#launcher">App drawer</a>. Filter desktop
+            entries, launch the selected entry and check that closing the drawer
+            releases keyboard focus. Use the desktop entry ID when names repeat.
+          </li>
+          <li>
+            <a href="examples.html#system">System vitals</a>. For a drawer-only
+            graph, create <code>cx.system_stats</code> inside the
+            <a href="windows.html#lazy-windows">lazy window</a>. Check that
+            sampling ends after close. A timer that wakes to check visibility
+            still costs an idle wakeup.
+          </li>
+          <li>
+            <a href="drawing.html#wallpaper">Wallpaper</a>. Choose one
+            background owner per output. Compare crop and scale with effects
+            disabled, then try a color wash. Check compositor blur separately
+            over another window.
+          </li>
+          <li>
+            <a href="examples.html#overview">Overview</a>. First try a text list
+            with two identically titled windows. Focus each by ID. Keep a usable
+            label when a window picture is unavailable. On niri, use the native
+            Overview and the companion panel below.
+          </li>
+        </ul>
         <p id="niri-overview">
           <strong>Stock niri Overview.</strong> Let niri draw and animate the
           windows. To test a companion panel, create a fresh niri config with
@@ -623,7 +729,11 @@ $ crabshell measure "$HOME/crabshell-port/crabshell"</code></pre>
           <a href="https://github.com/w0x7y/crabshell/issues/new"
             >open an issue on GitHub</a
           >
-          with the QML snippet and what blocked you.
+          with the smallest example that reproduces the problem. Include the
+          Crabshell and stock compositor versions, logical output sizes and
+          scales, steps, expected result and actual result. If the port worked
+          earlier, include the last working revision. Remove personal paths,
+          titles and credentials before sharing logs or screenshots.
         </p>
       </article>
     </main>

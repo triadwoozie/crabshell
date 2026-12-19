@@ -73,6 +73,23 @@ jobs:
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo clippy -p crabshell-render -p crabshell-wayland -p crabshell --all-targets --features gpu -- -D warnings
       - run: cargo test --workspace
+      - name: Compile the standalone migration examples
+        run: |
+          set -eu
+          port=$(mktemp -d)
+          trap 'rm -rf "$port"' EXIT
+          mkdir -p "$port/src/bin"
+          cp skills/port-quickshell-to-crabshell/references/*.rs "$port/src/bin/"
+          cp Cargo.lock "$port/"
+          cat > "$port/Cargo.toml" <<EOF
+          [package]
+          name = "migration-examples"
+          version = "0.0.0"
+          edition = "2024"
+          [dependencies]
+          crabshell = { path = "$PWD/crates/crabshell" }
+          EOF
+          cargo check --manifest-path "$port/Cargo.toml" --target-dir target --bins --offline
       - name: Check base desktops against workspace crabshell
         run: |
           for dir in desktops/*/; do

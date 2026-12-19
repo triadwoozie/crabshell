@@ -88,6 +88,22 @@ Remind the user to update their compositor keybinds from `qs ipc call <target> <
 
 Create shared signals (`let open = cx.signal(false);`) and services (`let audio = cx.audio();`) in the root closure before `cx.per_output(...)`, then move those `Copy` handles into each output's closure. Keep per-output state (hover, local menus, output-filtered workspaces) inside `per_output`.
 
+<a id="workspace-probe"></a>
+
+**Check a workspace strip before porting the desktop**
+
+In a separate test session, put [workspace-probe.rs](workspace-probe.rs) in a fresh Crabshell 1.2 or later template as `src/main.rs`. Keep its config root separate from the port. Set `PORT_COMPOSITOR` to the value below when running it. See the [exact commands](https://w0x7y.dev/crabshell/docs/from-quickshell.html#workspace-probe).
+
+| Target     | Exercise                                                                       | Expected result                                                                                                   |
+| ---------- | ------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------- |
+| `sway`     | Rename a workspace, then switch away and click it while it still has a window. | The ID stays the key. The label and focus command use its current name.                                           |
+| `niri`     | On stock niri, reorder workspaces and move one to another output.              | Buttons follow the index order on each output. Focus follows the ID. Each output highlights its active workspace. |
+| `hyprland` | Switch between a numbered and a named workspace and open a special workspace.  | The regular strip omits special workspaces. A named button focuses by `name:…`.                                   |
+
+- **No bar** — Check the test session's Wayland display and layer rules for `crabshell-workspace-probe`. A bar with output dimensions but no buttons means the surface exists. Check the selected compositor's IPC environment and output names.
+- **Wrong size** — Compare the reported logical size with the mode divided by the scale, allowing for rotation and rounding. Read `cx.output_info(output.name())` inside a binding after a scale change. Remove and reattach the test output and check for duplicate bars.
+- **Stale button** — A keyed child is built once per key. Keep `ws.get()` in the label, style and click closures. A snapshot taken while building the child can outlive a rename. Add `.displaced(Transition::new(180))` to animate changes in position once the order is correct.
+
 <a id="niri-overview"></a>
 
 **Stock niri Overview**
