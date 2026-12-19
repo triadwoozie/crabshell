@@ -77,6 +77,19 @@ pub trait ShellExt {
   /// ```
   fn outputs(&self) -> ReadSignal<Vec<OutputInfo>>;
 
+  /// Reads the preferred output or the first connected output, if any.
+  /// Call inside a binding to follow hotplug and changes to the preferred name.
+  /// This is a config preference, independent of compositor focus.
+  fn primary_output(&self, preferred: &str) -> Option<OutputInfo> {
+    self.outputs().with(|all| {
+      all
+        .iter()
+        .find(|o| o.name == preferred)
+        .or_else(|| all.first())
+        .cloned()
+    })
+  }
+
   /// One output of [`outputs`](Self::outputs) by name, a value or a
   /// closure: its size, place and scale in logical pixels, or `None`
   /// while there is no such output. The memo goes with this context.

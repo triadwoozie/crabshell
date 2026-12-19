@@ -284,3 +284,55 @@ fn a_gone_owner_frees_its_timers_and_wakes_nothing() {
   assert!(logs.contains("drop failure"), "{logs}");
   assert_eq!(drops.get(), 2);
 }
+
+#[test]
+fn a_gated_interval_disarms_and_does_not_reset_while_enabled() {
+  let cx = root();
+  let state = cx.signal(0);
+  let count = Counter::default();
+  let timer = cx.interval(MS, hit(&count)).when(move || state.get() > 0);
+  let runtime = Runtime::current();
+  runtime.flush();
+  assert!(!timer.running());
+  assert_eq!(next_timer(), None);
+  state.set(1);
+  runtime.flush();
+  let at = next_timer().unwrap();
+  state.set(2);
+  runtime.flush();
+  assert_eq!(next_timer(), Some(at));
+  fire_timers(at);
+  assert_eq!(count.get(), 1);
+  state.set(0);
+  runtime.flush();
+  assert_eq!(next_timer(), None);
+  state.set(1);
+  runtime.flush();
+  assert!(timer.running());
+  cx.owner().dispose();
+  assert_eq!(next_timer(), None);
+}
+
+#[test]
+fn a_panicking_gate_stops_only_its_timer() {
+  let cx = root().named("PanelWindow[DP-1]/Row");
+  let flag = cx.signal(true);
+  let gated = cx.interval(MS, || {}).when(move || {
+    assert!(flag.get(), "bad gate");
+    true
+  });
+  let count = Counter::default();
+  cx.after(MS, hit(&count));
+  Runtime::current().flush();
+  flag.set(false);
+  let logs = capture_logs(|| Runtime::current().flush());
+  assert!(
+    logs.contains("PanelWindow[DP-1]/Row")
+      && logs.contains("Timer.when")
+      && logs.contains("bad gate"),
+    "{logs}"
+  );
+  assert!(!gated.running());
+  fire_timers(Instant::now() + 100 * MS);
+  assert_eq!(count.get(), 1);
+}

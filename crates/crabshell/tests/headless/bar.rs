@@ -1896,3 +1896,16 @@ fn losing_the_compositor_exits_2() {
     "{status}"
   );
 }
+
+#[test]
+#[ignore = "needs headless Sway"]
+fn a_disabled_interval_has_no_wakeup() {
+  let sway = Sway::start();
+  let mut shell = Shell::new(sway.connect(), |cx| {
+    cx.interval(Duration::from_millis(25), || {}).when(false);
+    cx.per_output(counter::bar);
+  })
+  .expect("the root closure runs");
+  settle(&mut shell);
+  wakes_nothing(&mut shell, "with an interval disabled");
+}

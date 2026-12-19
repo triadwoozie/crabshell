@@ -104,6 +104,44 @@ fn add(cx: &Cx, label: String, period: Duration, repeats: bool, f: Box<dyn FnMut
 }
 
 impl Timer {
+  /// Stops this timer while disabled. Each transition to true starts a full
+  /// period. Re-evaluating the same value leaves the deadline unchanged.
+  /// A one-shot waits for another false-to-true change after it fires.
+  /// Manual stop and restart override the current value until it changes.
+  #[track_caller]
+  pub fn when(self, enabled: impl crate::IntoProp<bool>) -> Self {
+    use crate::prop::PropKind;
+    let owner = TIMERS.with(|t| t.borrow().1.get(&self.id).map(|e| e.owner));
+    let Some(owner) = owner.filter(|o| !o.is_disposed()) else {
+      return self;
+    };
+    self.stop();
+    match enabled.into_prop().0 {
+      PropKind::Value(value) => {
+        if value {
+          self.restart();
+        }
+      }
+      PropKind::Binding(mut read) => {
+        let path = owner.name().unwrap_or_default();
+        let mut last = false;
+        owner
+          .effect(move || {
+            let now = panic::catch_unwind(AssertUnwindSafe(&mut read)).unwrap_or_else(|payload| {
+              self.stop();
+              panic::resume_unwind(payload)
+            });
+            if now != last {
+              last = now;
+              if now { self.restart() } else { self.stop() }
+            }
+          })
+          .named(format!("{path}.Timer.when at {}", Location::caller()));
+      }
+    }
+    self
+  }
+
   /// Stops the timer before it fires again.
   pub fn stop(&self) {
     self.set_deadline(|_| None);

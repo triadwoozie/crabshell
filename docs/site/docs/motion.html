@@ -54,6 +54,45 @@
           </li>
         </ul>
         <h2 id="timers">Timers</h2>
+        <p>
+          When a hidden panel keeps its owner, disable its timer to stop
+          wakeups. A check inside the callback still wakes the shell. Use one
+          condition and combine multiple flags inside it.
+        </p>
+        <div class="compositor-options">
+          <div data-compositor="sway">
+            <strong>Sway</strong>
+            <p>
+              Use the panel's shown signal. Read workspaces through
+              <code>cx.sway()</code> without polling.
+            </p>
+          </div>
+          <div data-compositor="niri">
+            <strong>niri</strong>
+            <p>
+              For a companion panel, combine its shown signal with
+              <code>cx.niri().overview_open()</code>. Native window and
+              workspace events need no timer.
+            </p>
+          </div>
+          <div data-compositor="hyprland">
+            <strong>Hyprland</strong>
+            <p>
+              Use the panel's shown signal. Read workspace changes through
+              <code>cx.hyprland()</code> without polling.
+            </p>
+          </div>
+        </div>
+        <pre><code class="rs">let shown = cx.signal(false);
+let seconds = cx.signal(0_u64);
+cx.interval(Duration::from_secs(1), move || seconds.update(|n| *n += 1))
+  .when(move || shown.get());
+// Attach .shown(shown) to the panel that owns the counter.</code></pre>
+        <p>
+          Each change to true starts a full period. A one-shot waits for another
+          false-to-true change to rearm. Manual stop or restart takes effect
+          until the condition changes.
+        </p>
         <pre><code class="rs">let hide = cx.after(Duration::from_millis(1500), move || shown.set(false));
 let poll = cx.interval(Duration::from_secs(1), move || samples.update(|all| all.push(read_cpu())));</code></pre>
         <p>
