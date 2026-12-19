@@ -217,6 +217,7 @@ API rules agents must keep:
 - `crabshell::run` takes the root closure, starts the event loop and never returns.
 - Read `cx.primary_output("DP-1")` inside a binding to prefer that monitor and fall back to the first available one. Use `cx.interval(period, callback).when(move || open.get())` to remove the deadline when closed. Calling `when` again replaces the previous condition.
 - `cx.per_output(f)` calls `f` for every output that exists now or appears later. When an output goes away, its window and everything created inside `f` are dropped.
+- `Wallpaper::filters` accepts an `ImageFilters` value or binding. `Wallpaper::status` writes to an `ImageStatus` signal for that output.
 - `Signal<T>` (read and write) and `ReadSignal<T>` (what services hand out) are `Copy` handles, so closures capture them without cloning. `get()` returns a clone and subscribes the closure it runs in. `with(|v| ...)` reads by reference. `set()` and `update()` write.
 - Every widget property takes a plain value or a closure. `.height(30)` sets it once. `.height(move || ...)` is a binding that re-runs when a signal it read changes.
 - `children_keyed(items, key, view)` builds one child per item and reuses it while its key stays in the list. `view` receives a `Memo<T>` that updates when that item's value changes.

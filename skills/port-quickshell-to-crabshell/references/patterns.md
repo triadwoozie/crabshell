@@ -26,6 +26,8 @@ Row::new().gap(4).children_keyed(
 )
 ```
 
+Try [the responsive drawer](wallpaper-motion.rs) in an isolated config with Crabshell 1.3 or a checkout containing `Wallpaper::filters` and `Wallpaper::status`. For a solid tint use `ImageFilters::tint` inside the group. A translucent wash preserves detail. Set `WALLPAPER` to an absolute path. Toggle the drawer and details via IPC during a transition. Read each item's memo in its binding. Watch the retained row change label and move as its neighbor leaves. Resize the test output and check the crop. Use discrete wallpaper filters and animate panel transforms to avoid decoding on each frame.
+
 For large lists (launchers with hundreds of apps, clipboard history, wallpaper grids), use virtualized `ListView` or `GridView` instead of `ScrollView` + `children_keyed`.
 
 ## 3. `Loader` / `LazyLoader` + `PopupWindow` -> `cx.popover` or `.child_when`

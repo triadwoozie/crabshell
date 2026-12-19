@@ -1266,3 +1266,57 @@ fn after_hidden_runs_grim_without_a_closing_popover_and_stays_idle() {
   assert_eq!(after.wayland_wakeups, before.wayland_wakeups);
   assert_eq!(after.commits, before.commits);
 }
+
+#[test]
+#[ignore = "needs headless Sway"]
+fn wallpaper_filters_follow_a_binding_without_replacing_the_source() {
+  use crabshell::prelude::{ImageFilters, ImageStatus};
+  let sway = Sway::start();
+  sway.msg(&["output", "HEADLESS-1", "mode", "640x480", "scale", "1.25"]);
+  let red = [255, 0, 0];
+  let blue = [0, 0, 255];
+  let bytes: &'static [u8] = Box::leak(split_png(4, 4, 0, red, red).into_boxed_slice());
+  let signals = Rc::new(Cell::new(None));
+  let held = Rc::clone(&signals);
+  let mut shell = Shell::new(sway.connect(), move |cx| {
+    let dim = cx.signal(false);
+    let status = cx.signal(ImageStatus::Empty);
+    held.set(Some((dim, status)));
+    cx.per_output(move |cx, output| {
+      Wallpaper::from_source(Some(IconSource::Bytes(bytes)))
+        .transition(ImageTransition::none())
+        .filters(move || {
+          if dim.get() {
+            ImageFilters::new().blur(3.0).wash(Color::rgb(0, 0, 255))
+          } else {
+            ImageFilters::new()
+          }
+        })
+        .status(status)
+        .window(cx, output)
+    });
+  })
+  .unwrap();
+  let (dim, status) = signals.get().unwrap();
+  for (active, expected) in [(false, red), (true, blue), (false, red)] {
+    dim.set(active);
+    let deadline = Instant::now() + TIMEOUT;
+    loop {
+      shell.dispatch(Some(Duration::from_millis(40))).unwrap();
+      if status.get() == ImageStatus::Ready
+        && near(rgb(&sway.screenshot("HEADLESS-1"), 100, 100), expected)
+      {
+        break;
+      }
+      assert!(
+        Instant::now() < deadline,
+        "missing {expected:?} with {:?}",
+        status.get()
+      );
+    }
+  }
+  settle(&mut shell);
+  let commits = shell.platform().stats().commits;
+  shell.dispatch(Some(Duration::from_millis(150))).unwrap();
+  assert_eq!(shell.platform().stats().commits, commits);
+}

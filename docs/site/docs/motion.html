@@ -495,6 +495,16 @@ Row::new().style(move || {
   .children_keyed(items, key, row)
   .exit(Duration::from_millis(200))
   .displaced(Transition::new(200))</code></pre>
+        <p>
+          In the
+          <a href="drawing.html#wallpaper">wallpaper and drawer example</a>,
+          toggle details while the list is sliding. The same key keeps its child
+          through a reorder. Read the item's memo inside the text or style
+          binding so that a new label or position reaches that child. Use
+          <code>cx.leaving()</code> for the outgoing item and
+          <code>displaced</code> for its neighbors. Keep coordinates fractional
+          until drawing.
+        </p>
         <h2 id="cost">What motion costs</h2>
         <p>
           While an animation runs, the shell draws a frame each time the
