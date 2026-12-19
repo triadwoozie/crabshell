@@ -5,5 +5,5 @@ edition = "2024"
 publish = false
 
 [dependencies]
-crabshell = "1.1.0"
+crabshell = "1.2.0"
 serde = { version = "1", features = ["derive"] }

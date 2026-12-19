@@ -204,9 +204,9 @@ dependencies = [
 
 [[package]]
 name = "crabshell"
-version = "1.1.0"
+version = "1.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3a9b34bcc0b6bad64a029bb46f99d1cc6678a083db508e663ed3187278345b26"
+checksum = "490962a54f5f6a1794e0fa319b8f34c47b0f9e895a3c2f71fd418861dc90df37"
 dependencies = [
  "calloop",
  "crabshell-reactive",
@@ -224,9 +224,9 @@ dependencies = [
 
 [[package]]
 name = "crabshell-reactive"
-version = "1.1.0"
+version = "1.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cf846a3da032e7e60f43c5392f05412e2b604dc80ffc6f85592438e18fa0f8cd"
+checksum = "7a9906a435982aef5bb5481c05c5c6be4a63dbf56f7b0258f97ae8ac5ece7b79"
 dependencies = [
  "slotmap",
  "tracing",
@@ -234,9 +234,9 @@ dependencies = [
 
 [[package]]
 name = "crabshell-render"
-version = "1.1.0"
+version = "1.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9644ae52316eb0324035e34d24dd77e1b30f5649ea4d32c2c6a24b38e360606d"
+checksum = "d579615bbc3c31a8719b2a664bc4977e8daf4010799249642b2b2470e8528369"
 dependencies = [
  "crabshell-ui",
  "frus-cosmic-text",
@@ -254,9 +254,9 @@ dependencies = [
 
 [[package]]
 name = "crabshell-services"
-version = "1.1.0"
+version = "1.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1d1ea9f7808a0ee89306bb2e1e889f90d730f4ead538d69575bc14c391d2bfe2"
+checksum = "662057b17a8ffeb36a9cfe055e52a597ab2f1c5608790d097f95361e10be5fb7"
 dependencies = [
  "calloop",
  "crabshell-reactive",
@@ -275,9 +275,9 @@ dependencies = [
 
 [[package]]
 name = "crabshell-ui"
-version = "1.1.0"
+version = "1.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9ce9bfd873000591fbaf924fbec3506c937b21137e66f4133b04922721d8766f"
+checksum = "593a7ee76fb0f48aceccdb69b289613d83b818afb7bfa70491ea8f9741e3130a"
 dependencies = [
  "crabshell-reactive",
  "fontconfig",
@@ -290,9 +290,9 @@ dependencies = [
 
 [[package]]
 name = "crabshell-wayland"
-version = "1.1.0"
+version = "1.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5ba41cfc83f6d61791d8485aadf1ca71d5aea279a41ace5f80ddc4c0a0ae869a"
+checksum = "b662232787c78ef2ed2cdda85214bd77fa769b6c292bfa24af9625e30bdb7581"
 dependencies = [
  "calloop",
  "crabshell-reactive",
