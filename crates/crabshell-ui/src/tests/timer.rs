@@ -336,3 +336,25 @@ fn a_panicking_gate_stops_only_its_timer() {
   fire_timers(Instant::now() + 100 * MS);
   assert_eq!(count.get(), 1);
 }
+
+#[test]
+fn replacing_a_timer_condition_releases_the_previous_binding() {
+  let cx = root();
+  let open = cx.signal(false);
+  let t = cx.interval(MS, || {});
+  let before = Runtime::current().node_count();
+  t.when(move || open.get());
+  Runtime::current().flush();
+  t.when(false);
+  open.set(true);
+  Runtime::current().flush();
+  assert!(!t.running());
+  assert_eq!(Runtime::current().node_count(), before);
+  t.when(move || open.get()).when(move || !open.get());
+  Runtime::current().flush();
+  assert!(!t.running());
+  open.set(false);
+  Runtime::current().flush();
+  assert!(t.running());
+  cx.owner().dispose();
+}

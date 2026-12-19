@@ -310,6 +310,7 @@ impl Shell {
     cx.provide(event_loop.platform().text_system().clone());
     // `cx.icon_path` finds icons as windows draw them.
     cx.provide(event_loop.platform().icon_lookup());
+    cx.provide(event_loop.platform().capture_capabilities());
     // Every window registers its tree, for a screen reader to read.
     cx.provide(crabshell_ui::Accessibility::default());
     let state = Rc::new(RefCell::new(PerOutput::new()));

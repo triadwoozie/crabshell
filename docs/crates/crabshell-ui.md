@@ -12,6 +12,11 @@ Rules settled while building `crabshell-ui`, split out from [docs/design.md](../
 
 ## Rule history
 
+Changes for 1.3
+
+- `Timer::when` replaces the previous condition and disposes its effect. Each false-to-true edge restarts a full period. Unchanged conditions leave manual overrides alone. A panic stops the timer and logs the owner path.
+- `Capture::status()` follows the latest request. Refresh sets `Pending` and retains old pixels. `ScreencopyView::fallback` leaves after the first presentation for a source. It stays hidden across live updates and refreshes while a frame remains available. The separate `shown` signal tracks each frame.
+
 Rules settled while building `crabshell-ui` (Phase 2, step 1):
 
 - `Color::hex` takes `"#rrggbb"` or `"#rrggbbaa"`. A bad string in a `const` is a compile error.
@@ -73,7 +78,6 @@ Rules settled while building `crabshell-ui` (Phase 13):
 
 Rules settled while building `crabshell-ui` (Phase 14):
 
-- `Timer::when` disarms before evaluating its condition. Each false-to-true edge restarts a full period. Unchanged conditions leave manual overrides alone. The timer owner holds the effect. A panic stops the timer and logs the owner path through the effect boundary.
 - `fire_timers(now)` runs the timers due at the call, earliest first, each with the table released, so a callback may stop, restart or make timers, itself included; one made during the call fires at a later one. An interval's late fire keeps the schedule, and after a stall longer than a period the next fire is one period from then. A period under 1 ms becomes 1 ms. A callback that panics is logged as `timer cx.interval at <file:line> in <path>` and stops, and `restart` runs it again. A timer whose context went is freed at the next `next_timer` or `fire_timers`, its callback dropped inside `catch_unwind`, and never arms the loop. `Owner::name` gives the nearest debug name for that line.
 - A spline that is empty, goes back in x, doesn't end at (1, 1) or holds a number that isn't finite moves linearly. A delay counts from the animation's time 0, and while it waits nothing is written or repainted; a 0 ms transition with a delay jumps when it ends. `running()` changes only on an edge. A panic in a target, a `running` closure or a config's own `lerp` is logged as `animation cx.<fn> at <file:line>`, stops that animation and leaves `running()` false.
 - A cycle's legs each take `ms`, and its delay comes once. Stopped, it finishes its round and rests at 0; started again before then, it never stops. A 0 ms cycle never moves. A spring is solved exactly, in closed form for each damping, so a late tick costs nothing and loses nothing; it rests within its `epsilon` of its target below ten `epsilon`s a second, lands on it, and jumps to a target, from a value, or on a spring that isn't finite. Stopping `frames`, or a retarget, leaves one tick before the clock stops.

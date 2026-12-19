@@ -12,6 +12,10 @@ Rules settled while building `crabshell-wayland`, split out from [docs/design.md
 
 ## Rule history
 
+Changes for 1.3
+
+- Check capture protocols from registry globals without opening a session. Missing protocols finish shared requests with `Unsupported` and trigger a draw pass before sleep. A missing source waits for announcement. A stopped session reports `Closed`, and exhausted retries or rejected buffers report `Failed`.
+
 Rules settled while building `crabshell-wayland` (Phase 2, step 3):
 
 - A side of 0 needs anchors on both edges across it, as layer-shell requires. Otherwise the window is refused and logged once with its path, and the other windows keep running. A settings change that breaks the rule keeps the last valid settings.

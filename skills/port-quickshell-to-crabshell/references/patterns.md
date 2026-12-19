@@ -53,7 +53,7 @@ When a genuinely custom command has no native service:
 
 - Prefer a streaming command with `cx.process(|| [...]).on_line(...)` over polling.
 - For one-shot actions on click (e.g. screenshot), chain `.stopped()` and call `proc.restart()` inside `.on_click(...)`.
-- For unavoidable polling, put `cx.interval(...)` inside a `cx.popover` or `.child_when(...)` context so it stops when hidden. For a long-lived owner on versions with `Timer::when`, attach `.when(move || shown.get())` to the timer and `.shown(shown)` to the panel. A guard inside a callback still wakes the event loop. For a single panel across outputs, read `cx.primary_output(preferred)` inside a visibility binding and test unplugging and reconnecting the preferred monitor.
+- For unavoidable polling, put `cx.interval(...)` inside a `cx.popover` or `.child_when(...)` context so it stops when hidden. For a long-lived owner on Crabshell 1.3 or a checkout with `Timer::when`, attach `.when(move || shown.get())` to the timer and `.shown(shown)` to the panel. Combine flags in one closure because the last `when` replaces earlier conditions. Use a separate signal to control `visible`. A guard inside a callback still wakes the event loop. For a single panel across outputs, read `cx.primary_output(preferred)` inside a visibility binding and test unplugging and reconnecting the preferred monitor.
 
 ## 5. `IpcHandler` -> `cx.ipc` and `cx.ipc_toggle`
 
@@ -87,6 +87,10 @@ Remind the user to update their compositor keybinds from `qs ipc call <target> <
 ## 8. Shared state across outputs
 
 Create shared signals (`let open = cx.signal(false);`) and services (`let audio = cx.audio();`) in the root closure before `cx.per_output(...)`, then move those `Copy` handles into each output's closure. Keep per-output state (hover, local menus, output-filtered workspaces) inside `per_output`.
+
+**Capture fallback**
+
+Check the target dependency version before using new APIs. With Crabshell 1.3 or a checkout containing `cx.capture_capabilities()`, check output and window support separately. Keep a sized `ScreencopyView` mounted and attach `.fallback(cx, widget)` once. The placeholder disappears after the first presentation for that source and stays hidden during refreshes. For shared captures inspect `capture.status()`. For files check `ImageStatus::Ready` before hiding a placeholder. Exercise missing protocols, failed decoding, repeated titles and refresh during capture. Never infer a Wayland identifier from an IPC number.
 
 <a id="niri-overview"></a>
 

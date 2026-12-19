@@ -56,8 +56,11 @@
         <h2 id="timers">Timers</h2>
         <p>
           When a hidden panel keeps its owner, disable its timer to stop
-          wakeups. A check inside the callback still wakes the shell. Use one
-          condition and combine multiple flags inside it.
+          wakeups. A check inside the callback still wakes the shell. With
+          Crabshell 1.3 or a
+          <a href="cli.html#commands">checkout with <code>Timer::when</code></a
+          >, the last call replaces any earlier condition. Combine multiple
+          flags inside one closure.
         </p>
         <div class="compositor-options">
           <div data-compositor="sway">
@@ -83,18 +86,30 @@
             </p>
           </div>
         </div>
-        <pre><code class="rs">let shown = cx.signal(false);
+        <pre><code class="rs">// Inside cx.per_output, with std::time::Duration in scope
+let open = cx.signal(true);
+let shown = cx.signal(false);
 let seconds = cx.signal(0_u64);
 cx.interval(Duration::from_secs(1), move || seconds.update(|n| *n += 1))
   .when(move || shown.get());
-// Attach .shown(shown) to the panel that owns the counter.</code></pre>
+cx.after(Duration::from_secs(5), move || open.set(false));
+PanelWindow::new(output)
+  .anchors(Edge::Top)
+  .width(180)
+  .height(36)
+  .visible(move || open.get())
+  .shown(shown)
+  .child(Text::new(move || format!("Seconds: {}", seconds.get())))</code></pre>
         <p>
           Each change to true starts a full period. A one-shot waits for another
           false-to-true change to rearm. Manual stop or restart takes effect
           until the condition changes.
         </p>
-        <pre><code class="rs">let hide = cx.after(Duration::from_millis(1500), move || shown.set(false));
-let poll = cx.interval(Duration::from_secs(1), move || samples.update(|all| all.push(read_cpu())));</code></pre>
+        <p>
+          Set <code>open</code> to request visibility. The panel writes
+          <code>shown</code> after presentation and clears it when the surface
+          goes away. Give each output its own signal.
+        </p>
         <p>
           <code>cx.after</code> runs a closure once and
           <code>cx.interval</code> runs one every period. Each returns a
@@ -109,6 +124,13 @@ let poll = cx.interval(Duration::from_secs(1), move || samples.update(|all| all.
             </tr>
           </thead>
           <tbody>
+            <tr>
+              <td><code>when(condition)</code></td>
+              <td>
+                Replace the condition with a boolean or binding. A false value
+                stops the timer. A change to true restarts it.
+              </td>
+            </tr>
             <tr>
               <td><code>stop()</code></td>
               <td>Stops it before it fires again.</td>
