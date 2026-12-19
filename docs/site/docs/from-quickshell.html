@@ -123,10 +123,10 @@ Ask me instead of guessing whenever anything is unclear or unsupported.
 Run `crabshell check` with that config root. Pass ~/crabshell-port/crabshell to both `crabshell preview` and `crabshell measure`. Compare before and after screenshots and list missing features or blockers.</code></pre>
         <p id="niri-overview">
           <strong>Stock niri Overview.</strong> Let niri draw and animate the
-          windows. To test a companion panel, use a checkout that includes
-          <code>tile_rects()</code> and create a fresh template.
+          windows. To test a companion panel, create a fresh niri config with
+          Crabshell 1.2.0 or later.
         </p>
-        <pre><code class="sh">$ XDG_CONFIG_HOME="$HOME/niri-test" crabshell init --template niri --path /path/to/crabshell</code></pre>
+        <pre><code class="sh">$ XDG_CONFIG_HOME="$HOME/niri-test" crabshell init --template niri</code></pre>
         <p>
           Use the
           <a

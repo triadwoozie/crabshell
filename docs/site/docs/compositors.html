@@ -430,8 +430,7 @@ cx.niri().action(json!({ "Spawn": { "command": ["foot"] } }));</code></pre>
           <code>cx.niri().windows()</code>. Each tile includes its borders.
           Coordinates are fractional logical pixels relative to the workspace
           view. A scrolled tile can have a negative x. A missing position gives
-          no entry. This method is newer than 1.1.0. To try it from source, use
-          <code>crabshell init --template niri --path /path/to/crabshell</code>.
+          no entry. <code>tile_rects()</code> requires Crabshell 1.2.0 or later.
         </p>
         <pre><code class="rs">let tiles = cx.niri().tile_rects();
 let bounds = move |id: u64| tiles.with(|map| map.get(&amp;id).copied());</code></pre>
