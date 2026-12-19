@@ -38,6 +38,10 @@ I'm new to Rust and review every change through agents, so make your work review
 
 From 1.0.0 onward, Crabshell follows SemVer: keep `1.x` releases backwards-compatible (prefer additive APIs and `#[non_exhaustive]` types). Breaking API, name, or saved-format changes require explicit maintainer sign-off and target the next major release; when approved, update every example, test, template, doc, desktop, and site page in the same commit and list the break under the release's "Breaking changes" in `CHANGELOG.md`.
 
+- Deprecate public APIs before removing them. Keep them working through the current major version and document the replacement and migration steps.
+- Check public API compatibility against the latest stable release in CI and compile existing configs against the proposed changes. Treat failures as release blockers until resolved or approved for a major release.
+- Preserve config formats, saved state and IPC contracts throughout a major version. Test existing data and older clients when changing serialization, defaults, command arguments or replies. Document migration and recovery steps for approved breaking changes.
+
 Configs show what Crabshell is missing. When you write or change a config (an example, a template, a showcase or my own) and it needs a workaround a person writing their own config wouldn't think of or would give up on, stop and ask me before going further. That covers dozens of lines for a simple effect, a timer that dodges an ordering problem, parsing another program's output, assets prepared by hand, or copying the same helper into several configs. Propose the Crabshell option or component that would replace it: the API, what it removes and the rough size. Build it only after I approve; until then, keep the workaround and mark it with a `shortcut:` comment.
 
 Treat this file as good defaults. What I say in the conversation overrides it.
