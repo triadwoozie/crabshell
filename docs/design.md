@@ -215,6 +215,7 @@ fn bar(cx: &Cx, output: &Output) -> PanelWindow {
 API rules agents must keep:
 
 - `crabshell::run` takes the root closure, starts the event loop and never returns.
+- Read `cx.primary_output("DP-1")` inside a binding to prefer that monitor and fall back to the first available one. Use `cx.interval(period, callback).when(move || open.get())` to remove the deadline when closed. Calling `when` again replaces the previous condition.
 - `cx.per_output(f)` calls `f` for every output that exists now or appears later. When an output goes away, its window and everything created inside `f` are dropped.
 - `Wallpaper::filters` accepts an `ImageFilters` value or binding. `Wallpaper::status` writes to an `ImageStatus` signal for that output.
 - `Signal<T>` (read and write) and `ReadSignal<T>` (what services hand out) are `Copy` handles, so closures capture them without cloning. `get()` returns a clone and subscribes the closure it runs in. `with(|v| ...)` reads by reference. `set()` and `update()` write.
@@ -427,7 +428,7 @@ The table lists 24 widget types and 5 window types. Of the widgets, 22 are in `c
 | `Slider`         | A handle on a track that writes back a value in a range, dragged, scrolled or moved by keys.                                                                                                                                   |
 | `Menu`           | A vertical list of buttons built from `MenuEntry` rows, with separators, checkmarks and submenus as nested popups.                                                                                                             |
 | `Tray`           | One icon button per tray item, each opening its `Menu`. Built only from the widgets above.                                                                                                                                     |
-| `ScreencopyView` | An output or a window, captured once or live, sized by its style.                                                                                                                                                              |
+| `ScreencopyView` | An output or a window, once or live. Check `cx.capture_capabilities()` and use `.fallback(cx, widget)` until presentation.                                                                                                     |
 | `SessionLock`    | A lock screen with a surface on every output while `locked`, shown with `cx.session_lock`.                                                                                                                                     |
 | `WallPicker`     | A full-output overlay of slanted picture cards for choosing a wallpaper, with keys, clicks and an open and close bloom.                                                                                                        |
 

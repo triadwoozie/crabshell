@@ -64,6 +64,9 @@ pub struct Toplevel {
   /// Hyprland and Sway, or niri's id for it as text on niri; `None`
   /// elsewhere, and from this platform alone.
   pub workspace: Option<String>,
+  /// A unique app and title match on niri, never a Wayland capture ID.
+  /// This is a hint, not proof of identity. Missing on ambiguous matches.
+  pub niri_window_hint: Option<u64>,
   /// Where it is in the compositor's layout, in logical pixels, without
   /// the compositor's borders and title bar, from the IPC as `workspace`
   /// is. Neither compositor tells a resize, so it can lag one until the
@@ -291,6 +294,7 @@ impl Platform {
           parent: state.parent,
           hyprland_address: handle.address.clone(),
           workspace: None,
+          niri_window_hint: None,
           rect: None,
           hidden: false,
         })

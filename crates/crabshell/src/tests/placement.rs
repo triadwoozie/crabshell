@@ -210,3 +210,28 @@ fn elsewhere_nothing_is_placed_and_the_unfocused_follow_in_list_order() {
   assert_eq!(placed_list, list);
   assert_eq!(recent, [2, 1, 3]);
 }
+
+#[test]
+fn niri_only_hints_at_a_unique_pair() {
+  let owner = Runtime::current().new_owner();
+  let a = niri(20, Some("same"), Some(3));
+  let b = niri(21, Some("same"), Some(4));
+  let windows = owner.signal(vec![a.clone()]);
+  let placement = Placement::Niri(windows.read_only());
+  let pair = [toplevel(1, "same", None), toplevel(2, "same", None)];
+  let (first, _) = placement.apply(&pair[..1], &[], &[]);
+  assert_eq!(first[0].niri_window_hint, Some(20));
+  let (both, _) = placement.apply(&pair, &[], &first);
+  assert!(both.iter().all(|w| w.niri_window_hint.is_none()));
+  windows.set(vec![b, a]);
+  let (ambiguous, _) = placement.apply(&pair[..1], &[], &first);
+  assert_eq!(ambiguous[0].niri_window_hint, None);
+  assert_eq!(ambiguous[0].workspace.as_deref(), Some("3"));
+  let (again, _) = placement.apply(&pair, &[], &ambiguous);
+  assert_eq!(again[0].workspace.as_deref(), Some("3"));
+  assert_eq!(again[1].workspace.as_deref(), Some("4"));
+  windows.set(vec![niri(20, None, Some(3))]);
+  let (missing, _) = placement.apply(&[toplevel(1, "", None)], &[], &[]);
+  assert_eq!(missing[0].niri_window_hint, None);
+  owner.dispose();
+}
