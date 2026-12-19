@@ -76,6 +76,19 @@ impl Wallpaper {
     Wallpaper(self.0.transition(transition))
   }
 
+  /// Replaces the full set of image filters. Individual filter calls
+  /// after this one override their own field. Use a binding to switch
+  /// between two cached looks without changing the wallpaper path.
+  pub fn filters(self, filters: impl IntoProp<crabshell_ui::ImageFilters>) -> Wallpaper {
+    Wallpaper(self.0.filters(filters))
+  }
+
+  /// Reports image loading and decoding, independently of presentation.
+  /// Use a separate signal per output.
+  pub fn status(self, status: crabshell_reactive::Signal<crabshell_ui::ImageStatus>) -> Wallpaper {
+    Wallpaper(self.0.status(status))
+  }
+
   /// Lays `color` over the picture at its alpha, as [`Image::wash`] does.
   pub fn wash(self, color: impl IntoProp<Option<Color>>) -> Wallpaper {
     Wallpaper(self.0.wash(color))

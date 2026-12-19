@@ -691,13 +691,82 @@ cx.per_output(move |cx, output| Wallpaper::new(move || wall.get()).window(cx, ou
           the old picture, so a crossfade fades it out.
         </p>
         <p>
-          A wallpaper takes the <a href="#filters">filters</a> an image does:
-          <code>wash</code>, <code>brightness</code>, <code>contrast</code>,
+          Set individual <a href="#filters">filters</a> with <code>wash</code>,
+          <code>brightness</code>, <code>contrast</code>,
           <code>saturation</code>, <code>blur</code>, <code>pixelate</code>,
-          <code>halftone</code> and <code>dither</code>. A filtered picture is
-          made once at the monitor's size and kept in
-          <code>~/.cache/crabshell/images</code>, so the next start reads it
-          back instead of decoding and filtering the file again.
+          <code>halftone</code>, <code>min_dot</code>, <code>dither</code> and
+          <code>dither_mode</code>. For file-backed images, Crabshell caches
+          filtered pictures of at least 65,536 pixels under
+          <code>$XDG_CACHE_HOME/crabshell/images</code> (usually
+          <code>~/.cache/crabshell/images</code>). Bundled bytes skip this disk
+          cache.
+        </p>
+        <p>
+          Use a single wallpaper owner per output. With Crabshell 1.3 or a
+          <a href="cli.html#commands"
+            >checkout using <code>crabshell init --path</code></a
+          >
+          that includes these APIs, switch between two sets of filters when a
+          drawer opens. This blurs the wallpaper itself. To blur other windows
+          behind a panel, check compositor support and the rules for its
+          namespace.
+        </p>
+        <div class="compositor-options">
+          <div data-compositor="sway">
+            <strong>Sway</strong>
+            <p>
+              Let Crabshell own the background instead of launching a second
+              wallpaper client. Bind the effect to your drawer's open signal.
+            </p>
+          </div>
+          <div data-compositor="niri">
+            <strong>niri</strong>
+            <p>
+              Keep the native Overview. To follow it, set
+              <code>let open = cx.niri().overview_open();</code> before creating
+              the wallpaper.
+            </p>
+          </div>
+          <div data-compositor="hyprland">
+            <strong>Hyprland</strong>
+            <p>
+              Stop any competing wallpaper client on the test output. Use your
+              drawer signal for the effect and check layer rules separately.
+            </p>
+          </div>
+        </div>
+        <pre><code class="rs">// In cx.per_output, with wall and open from the shell
+let status = cx.signal(ImageStatus::Empty);
+Wallpaper::new(move || wall.get())
+  .filters(move || if open.get() {
+    ImageFilters::new().blur(10.0).saturation(0.85)
+      .wash(Color::rgba(18, 16, 24, 120))
+  } else {
+    ImageFilters::new()
+  })
+  .status(status)
+  .window(cx, output)</code></pre>
+        <p>
+          Read <code>status.get()</code> inside a binding to detect a failed
+          decode. Each output needs its own signal. Filters replace earlier
+          settings. Calls after <code>filters</code> override individual fields.
+          To recolor the entire picture, use
+          <code>.filters(ImageFilters::new().tint(color))</code>. For a
+          translucent overlay, use <code>.wash(Some(color))</code> on the
+          wallpaper or <code>.wash(color)</code> on the filter group. For
+          animated changes, move the drawer over the cached picture instead of
+          requesting a different blur radius on every frame.
+        </p>
+        <p>
+          Try the
+          <a
+            href="https://github.com/w0x7y/crabshell/blob/main/skills/port-quickshell-to-crabshell/references/wallpaper-motion.rs"
+            >standalone wallpaper and drawer example</a
+          >
+          in a separate test session. Set <code>WALLPAPER</code> to an absolute
+          image path, run the config and try
+          <code>crabshell ipc drawer toggle</code>, then
+          <code>crabshell ipc details toggle</code>.
         </p>
         <pre><code class="rs">Wallpaper::new(move || wall.get())
   .wash(Color::hex("#1e1e2e").with_alpha(0.35))

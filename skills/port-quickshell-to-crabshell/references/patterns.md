@@ -26,6 +26,8 @@ Row::new().gap(4).children_keyed(
 )
 ```
 
+Try [the responsive drawer](wallpaper-motion.rs) in an isolated config with Crabshell 1.3 or a checkout containing `Wallpaper::filters` and `Wallpaper::status`. For a solid tint use `ImageFilters::tint` inside the group. A translucent wash preserves detail. Set `WALLPAPER` to an absolute path. Toggle the drawer and details via IPC during a transition. Read each item's memo in its binding. Watch the retained row change label and move as its neighbor leaves. Resize the test output and check the crop. Use discrete wallpaper filters and animate panel transforms to avoid decoding on each frame.
+
 For large lists (launchers with hundreds of apps, clipboard history, wallpaper grids), use virtualized `ListView` or `GridView` instead of `ScrollView` + `children_keyed`.
 
 ## 3. `Loader` / `LazyLoader` + `PopupWindow` -> `cx.popover` or `.child_when`
@@ -53,7 +55,7 @@ When a genuinely custom command has no native service:
 
 - Prefer a streaming command with `cx.process(|| [...]).on_line(...)` over polling.
 - For one-shot actions on click (e.g. screenshot), chain `.stopped()` and call `proc.restart()` inside `.on_click(...)`.
-- For unavoidable polling, put `cx.interval(...)` inside a `cx.popover` or `.child_when(...)` context so it stops when hidden.
+- For unavoidable polling, put `cx.interval(...)` inside a `cx.popover` or `.child_when(...)` context so it stops when hidden. For a long-lived owner on Crabshell 1.3 or a checkout with `Timer::when`, attach `.when(move || shown.get())` to the timer and `.shown(shown)` to the panel. Combine flags in one closure because the last `when` replaces earlier conditions. Use a separate signal to control `visible`. A guard inside a callback still wakes the event loop. For a single panel across outputs, read `cx.primary_output(preferred)` inside a visibility binding and test unplugging and reconnecting the preferred monitor.
 
 ## 5. `IpcHandler` -> `cx.ipc` and `cx.ipc_toggle`
 
@@ -101,8 +103,12 @@ In a separate test session, put [workspace-probe.rs](workspace-probe.rs) in a fr
 | `hyprland` | Switch between a numbered and a named workspace and open a special workspace.  | The regular strip omits special workspaces. A named button focuses by `name:…`.                                   |
 
 - **No bar** — Check the test session's Wayland display and layer rules for `crabshell-workspace-probe`. A bar with output dimensions but no buttons means the surface exists. Check the selected compositor's IPC environment and output names.
-- **Wrong size** — Compare the reported logical size with the mode divided by the scale, allowing for rotation and rounding. Read `cx.output_info(output.name())` inside a binding after a scale change. Remove and reattach the test output and check for duplicate bars.
+- **Wrong size** — Compare the reported logical size with the mode divided by the scale, allowing for rotation and rounding. Create `let info = cx.output_info(output.name());` once per output. Read `info.with(...)` inside the label binding so scale changes update the existing memo. Remove and reattach the test output and check for duplicate bars.
 - **Stale button** — A keyed child is built once per key. Keep `ws.get()` in the label, style and click closures. A snapshot taken while building the child can outlive a rename. Add `.displaced(Transition::new(180))` to animate changes in position once the order is correct.
+
+**Capture fallback**
+
+Check the target dependency version before using new APIs. With Crabshell 1.3 or a checkout containing `cx.capture_capabilities()`, check output and window support separately. Keep a sized `ScreencopyView` mounted and attach `.fallback(cx, widget)` once. The placeholder disappears after the first presentation for that source and stays hidden during refreshes. For shared captures inspect `capture.status()`. For files check `ImageStatus::Ready` before hiding a placeholder. Exercise missing protocols, failed decoding, repeated titles and refresh during capture. Never infer a Wayland identifier from an IPC number.
 
 <a id="niri-overview"></a>
 

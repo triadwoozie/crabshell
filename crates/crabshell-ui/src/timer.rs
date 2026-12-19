@@ -30,6 +30,7 @@ pub struct Timer {
 
 struct Entry {
   owner: Owner,
+  gate: Option<Owner>,
   /// Names the timer in log lines, as `cx.after at src/main.rs:12`.
   label: Rc<str>,
   period: Duration,
@@ -84,6 +85,7 @@ fn add(cx: &Cx, label: String, period: Duration, repeats: bool, f: Box<dyn FnMut
   let running = cx.signal(true);
   let entry = Entry {
     owner: cx.owner(),
+    gate: None,
     label: label.into(),
     period,
     repeats,
@@ -104,6 +106,58 @@ fn add(cx: &Cx, label: String, period: Duration, repeats: bool, f: Box<dyn FnMut
 }
 
 impl Timer {
+  /// Replaces any previous condition, including one set through a copy.
+  /// Stops this timer while disabled. Each transition to true starts a full
+  /// period. Re-evaluating the same value leaves the deadline unchanged.
+  /// A one-shot waits for another false-to-true change after it fires.
+  /// Manual stop and restart override the current value until it changes.
+  #[track_caller]
+  pub fn when(self, enabled: impl crate::IntoProp<bool>) -> Self {
+    use crate::prop::PropKind;
+    let condition = enabled.into_prop().0;
+    let Some((owner, old)) = TIMERS.with(|timers| {
+      let mut timers = timers.borrow_mut();
+      let entry = timers.1.get_mut(&self.id)?;
+      if entry.owner.is_disposed() {
+        return None;
+      }
+      let gate = matches!(condition, PropKind::Binding(_)).then(|| entry.owner.child());
+      Some((gate, std::mem::replace(&mut entry.gate, gate)))
+    }) else {
+      return self;
+    };
+    // Disposing the previous binding may drop user values that access timers.
+    if let Some(old) = old {
+      old.dispose();
+    }
+    self.stop();
+    match condition {
+      PropKind::Value(value) => {
+        if value {
+          self.restart();
+        }
+      }
+      PropKind::Binding(mut read) => {
+        let owner = owner.expect("a bound condition has its own owner");
+        let path = owner.name().unwrap_or_default();
+        let mut last = false;
+        owner
+          .effect(move || {
+            let now = panic::catch_unwind(AssertUnwindSafe(&mut read)).unwrap_or_else(|payload| {
+              self.stop();
+              panic::resume_unwind(payload)
+            });
+            if now != last {
+              last = now;
+              if now { self.restart() } else { self.stop() }
+            }
+          })
+          .named(format!("{path}.Timer.when at {}", Location::caller()));
+      }
+    }
+    self
+  }
+
   /// Stops the timer before it fires again.
   pub fn stop(&self) {
     self.set_deadline(|_| None);

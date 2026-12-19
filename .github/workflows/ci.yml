@@ -10,6 +10,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
       - name: Check docs links and search index
         run: |
           node docs/build-search.mjs
@@ -73,6 +75,19 @@ jobs:
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo clippy -p crabshell-render -p crabshell-wayland -p crabshell --all-targets --features gpu -- -D warnings
       - run: cargo test --workspace
+      - name: Find the latest stable release
+        id: stable
+        run: |
+          tag=$(git tag --sort=-v:refname | grep -E '^v[0-9]+[.][0-9]+[.][0-9]+$' | sed -n '1p')
+          test -n "$tag"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+      - name: Check public APIs against the latest stable release
+        uses: obi1kenobi/cargo-semver-checks-action@ca1782ea2c032f531b2c3fc696c447fa4962536d # v2.10
+        with:
+          baseline-rev: ${{ steps.stable.outputs.tag }}
+          release-type: minor
+          exclude: crabshell-cli
+          version: "0.52.0"
       - name: Compile the standalone migration examples
         run: |
           set -eu

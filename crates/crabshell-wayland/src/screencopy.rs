@@ -18,7 +18,9 @@
 use std::time::Instant;
 
 use crabshell_render::{PixelFormat, Turn};
-use crabshell_ui::{CaptureFrame, CaptureRequest, CaptureSource, Size};
+use crabshell_ui::{
+  CaptureCapabilities, CaptureFrame, CaptureRequest, CaptureSource, CaptureStatus, Size,
+};
 use smithay_client_toolkit::reexports::client::protocol::wl_output::WlOutput;
 use smithay_client_toolkit::reexports::client::protocol::wl_shm;
 use smithay_client_toolkit::reexports::client::{
@@ -166,8 +168,11 @@ impl Captures {
   }
 
   /// Ends session `index`, and the capture of each view it took.
-  fn end(&mut self, index: usize) {
+  fn end(&mut self, index: usize, outcome: CaptureStatus) {
     let session = self.sessions.remove(index);
+    for &id in &session.asked {
+      crabshell_ui::finish_capture(id, outcome);
+    }
     for view in &mut self.views {
       if view.takes(&session) {
         view.ended = true;
@@ -327,7 +332,7 @@ impl Platform {
   /// Gives each view in a shown window a session for its source, shared
   /// with the other views of it, or the frame a session it joins already
   /// has, and ends the sessions no view takes any more. The first view
-  /// binds the protocols. Returns whether a window shows a frame for it.
+  /// binds the protocols. Returns whether a frame or status needs a draw pass.
   pub(crate) fn sync_captures(&mut self) -> bool {
     let mut wanted = Vec::new();
     for entry in &self.windows.entries {
@@ -368,6 +373,21 @@ impl Platform {
     if !std::mem::replace(&mut self.captures.asked, true) {
       self.bind_captures();
     }
+    let caps = self.capture_capabilities();
+    let requested = wanted.len();
+    wanted.retain(|(window, request)| {
+      if window.is_some()
+        || match request.source {
+          CaptureSource::Output(_) => caps.output_capture,
+          _ => caps.window_capture,
+        }
+      {
+        return true;
+      }
+      crabshell_ui::finish_capture(request.id, CaptureStatus::Unsupported);
+      false
+    });
+    let rejected = wanted.len() != requested;
     let targets: Vec<Option<Target>> = wanted
       .iter()
       .map(|(_, request)| self.target(&request.source))
@@ -512,7 +532,7 @@ impl Platform {
       }
       captures.sessions.push(session);
     }
-    shown
+    shown || rejected
   }
 
   /// What `source` is now, if it is there.
@@ -528,6 +548,18 @@ impl Platform {
         .map(Target::Toplevel),
       _ => None,
     }
+  }
+
+  /// Checks advertised globals without binding the protocols.
+  pub fn capture_capabilities(&self) -> CaptureCapabilities {
+    let has = |name: &str| self.registry.globals_by_interface(name).next().is_some();
+    let mut caps = CaptureCapabilities::default();
+    if has("ext_image_copy_capture_manager_v1") {
+      caps.output_capture = has("ext_output_image_capture_source_manager_v1");
+      caps.window_capture = has("ext_foreign_toplevel_list_v1")
+        && has("ext_foreign_toplevel_image_capture_source_manager_v1");
+    }
+    caps
   }
 
   fn bind_captures(&mut self) {
@@ -562,7 +594,7 @@ impl Platform {
   /// cut once to what the largest of them needs at the largest output
   /// scale, and keeps it for views that join later. Returns the windows
   /// that repaint for it.
-  fn deliver(&mut self, index: usize) -> Vec<WindowId> {
+  fn deliver(&mut self, index: usize) -> Option<Vec<WindowId>> {
     let scale = self.largest_scale();
     let logical = match &self.captures.sessions[index].target {
       Target::Output(output) => self.known.iter().find(|(known, _)| known == output),
@@ -584,9 +616,7 @@ impl Platform {
       .map(|view| cover(view.request.size, scale))
       .fold((0, 0), |most, own| (most.0.max(own.0), most.1.max(own.1)));
     let turn = session.turn;
-    let Some(buffer) = session.buffer.as_mut() else {
-      return Vec::new();
-    };
+    let buffer = session.buffer.as_mut()?;
     let (width, height) = (buffer.width, buffer.height);
     let order = match buffer.format {
       wl_shm::Format::Argb8888 | wl_shm::Format::Xrgb8888 => PixelFormat::Argb8888,
@@ -597,11 +627,9 @@ impl Platform {
       wl_shm::Format::Xrgb8888 | wl_shm::Format::Xbgr8888
     );
     if cover == (0, 0) {
-      return Vec::new();
+      return None;
     }
-    let Some(pixels) = buffer.buffer.slot().canvas(&mut buffer.pool) else {
-      return Vec::new();
-    };
+    let pixels = buffer.buffer.slot().canvas(&mut buffer.pool)?;
     let pixels = &mut pixels[..width as usize * height as usize * 4];
     if buffer.format == wl_shm::Format::Bgr888 {
       expand_bgr888(pixels);
@@ -609,7 +637,7 @@ impl Platform {
     let frame = crabshell_render::capture_frame(pixels, width, height, order, opaque, turn, cover);
     let Some(mut frame) = frame else {
       tracing::warn!(width, height, "a captured frame doesn't fit its buffer");
-      return Vec::new();
+      return None;
     };
     // `as` saturates, and the scale is at least 1.
     let in_logical = |pixels: u32| ((f64::from(pixels) / fractional).round() as u32).max(1);
@@ -634,7 +662,7 @@ impl Platform {
       }
     }
     session.last = Some((frame, cover, whole));
-    shown
+    Some(shown)
   }
 }
 
@@ -673,12 +701,12 @@ impl Dispatch<ExtImageCopyCaptureSessionV1, ()> for Platform {
       } => session.formats.push(format),
       Event::Done => {
         if !session.constrained(&platform.shm, qh) {
-          captures.end(index);
+          captures.end(index, CaptureStatus::Failed);
         }
       }
       Event::Stopped => {
         tracing::debug!("a capture's source stopped");
-        captures.end(index);
+        captures.end(index, CaptureStatus::Closed);
       }
       _ => {}
     }
@@ -713,7 +741,10 @@ impl Dispatch<ExtImageCopyCaptureFrameV1, ()> for Platform {
           tracing::trace!(elapsed = ?asked.elapsed(), "a captured frame came");
         }
         session.retried = false;
-        let shown = platform.deliver(index);
+        let Some(shown) = platform.deliver(index) else {
+          platform.captures.end(index, CaptureStatus::Failed);
+          return;
+        };
         let Captures {
           views, sessions, ..
         } = &mut platform.captures;
@@ -768,7 +799,14 @@ impl Dispatch<ExtImageCopyCaptureFrameV1, ()> for Platform {
             session.asked = std::mem::take(&mut captures.sessions[index].asked);
             captures.sessions[index] = session;
           }
-          None => captures.end(index),
+          None => captures.end(
+            index,
+            if matches!(reason, WEnum::Value(FailureReason::Stopped)) {
+              CaptureStatus::Closed
+            } else {
+              CaptureStatus::Failed
+            },
+          ),
         }
       }
       _ => {}

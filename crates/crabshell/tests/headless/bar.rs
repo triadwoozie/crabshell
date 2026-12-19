@@ -199,9 +199,9 @@ fn a_hidden_panel_with_a_seconds_clock_wakes_nothing() {
   let held = Rc::clone(&wanted);
   let mut shell = Shell::new(sway.connect(), move |cx| {
     let visible = cx.signal(true);
-    held.set(Some(visible));
     cx.per_output(move |cx, output| {
       let clock = cx.clock(Precision::Second);
+      held.set(Some((visible, clock)));
       let seconds = move || format!("{}", clock.get().second());
       vec![
         PanelWindow::new(output)
@@ -213,7 +213,6 @@ fn a_hidden_panel_with_a_seconds_clock_wakes_nothing() {
     });
   })
   .expect("the root closure runs");
-  let visible = wanted.take().expect("the root closure ran");
   // Whether the panel has a surface that drew; hidden, it has none.
   let surface = |platform: &Platform| {
     let (id, _) = platform.windows().next()?;
@@ -224,11 +223,11 @@ fn a_hidden_panel_with_a_seconds_clock_wakes_nothing() {
   run_until(&mut shell, "the panel's first frame", |platform| {
     surface(platform) == Some(true)
   });
-  // Two ticks: past the clock's one reach for the system bus, a second
-  // after it started.
-  let commits = shell.platform().stats().commits;
-  run_until(&mut shell, "two ticks", |platform| {
-    platform.stats().commits >= commits + 2
+  // Startup can commit extra frames before the clock connects to the bus.
+  let (visible, clock) = wanted.take().expect("the output has a clock");
+  let start = clock.get().timestamp().as_second();
+  run_until(&mut shell, "two clock ticks", |_| {
+    clock.get().timestamp().as_second() >= start + 2
   });
   visible.set(false);
   run_until(&mut shell, "the panel to hide", |platform| {
@@ -1895,4 +1894,17 @@ fn losing_the_compositor_exits_2() {
     Some(crabshell::EXIT_NO_COMPOSITOR),
     "{status}"
   );
+}
+
+#[test]
+#[ignore = "needs headless Sway"]
+fn a_disabled_interval_has_no_wakeup() {
+  let sway = Sway::start();
+  let mut shell = Shell::new(sway.connect(), |cx| {
+    cx.interval(Duration::from_millis(25), || {}).when(false);
+    cx.per_output(counter::bar);
+  })
+  .expect("the root closure runs");
+  settle(&mut shell);
+  wakes_nothing(&mut shell, "with an interval disabled");
 }

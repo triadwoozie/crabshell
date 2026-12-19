@@ -12,6 +12,11 @@ Rules settled while building `crabshell-ui`, split out from [docs/design.md](../
 
 ## Rule history
 
+Changes for 1.3
+
+- `Timer::when` replaces the previous condition and disposes its effect. Each false-to-true edge restarts a full period. Unchanged conditions leave manual overrides alone. A panic stops the timer and logs the owner path.
+- `Capture::status()` follows the latest request. Refresh sets `Pending` and retains old pixels. `ScreencopyView::fallback` leaves after the first presentation for a source. It stays hidden across live updates and refreshes while a frame remains available. The separate `shown` signal tracks each frame.
+
 Rules settled while building `crabshell-ui` (Phase 2, step 1):
 
 - `Color::hex` takes `"#rrggbb"` or `"#rrggbbaa"`. A bad string in a `const` is a compile error.

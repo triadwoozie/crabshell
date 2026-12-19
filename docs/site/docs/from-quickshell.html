@@ -195,17 +195,26 @@ $ PORT_COMPOSITOR=hyprland XDG_CONFIG_HOME="$HOME/strip-test" crabshell run</cod
             position should slide.
           </li>
           <li>
-            <a href="examples.html#control">Quick settings</a>. Open the drawer,
-            adjust volume, then close and reopen it during the transition. Check
-            that a second drawer closes the first with
+            <a href="examples.html#control">Quick settings</a>. The example
+            keeps its panel open. To build a drawer, put its controls in a
+            <a href="windows.html#popovers">popover</a>. Adjust volume, then
+            close and reopen the drawer during its transition. For multiple
+            drawers, use
             <a href="windows.html#popover-groups"
               ><code>cx.popover_group</code></a
-            >.
+            >
+            and check that opening one closes the other.
           </li>
           <li>
-            <a href="examples.html#launcher">App drawer</a>. Filter desktop
-            entries, launch the selected entry and check that closing the drawer
-            releases keyboard focus. Use the desktop entry ID when names repeat.
+            <a href="examples.html#launcher">App drawer</a>. The example keeps
+            exclusive keyboard focus and stays open after launching an app. For
+            a drawer, bind
+            <a href="windows.html#show-hide"
+              ><code>.visible(move || open.get())</code></a
+            >
+            to a signal. Set <code>open</code> to false after launch and on
+            Escape. Filter desktop entries, launch by desktop entry ID and check
+            that the new window receives keystrokes.
           </li>
           <li>
             <a href="examples.html#system">System vitals</a>. For a drawer-only
