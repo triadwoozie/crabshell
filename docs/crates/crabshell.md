@@ -11,6 +11,10 @@ API rules settled while building `crabshell`, split out from [docs/design.md](..
 
 ## Rule history
 
+Changes for 1.3
+
+- `Toplevel::niri_window_hint` requires a nonempty app ID and a nonempty title whose combination is unique in both lists. Use native niri IDs for focus and geometry. Workspace matching prefers the previous partner before falling back to list order.
+
 API rules settled while building `crabshell` (Phase 2, step 4):
 
 - The shell's methods on `Cx`, such as `cx.per_output`, come from the `ShellExt` trait, and the services', such as `cx.sway()`, from `ServicesExt`, since only the crate that defines a type can add methods to it. The prelude brings both in.

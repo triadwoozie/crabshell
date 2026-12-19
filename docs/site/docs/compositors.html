@@ -697,6 +697,58 @@ hl.bind("ALT + SHIFT + Tab", hl.dsp.exec_cmd("crabshell ipc switcher prev"))</co
           <code>ext-foreign-toplevel-list-v1</code>. See
           <a href="#protocols">optional protocols</a>.
         </p>
+        <p>
+          With Crabshell 1.3 or a
+          <a href="cli.html#commands"
+            >checkout using <code>crabshell init --path</code></a
+          >
+          that includes these APIs, call <code>cx.capture_capabilities()</code>.
+          Check <code>window_capture</code> and
+          <code>output_capture</code> separately. An advertised protocol cannot
+          guarantee a frame. Keep a placeholder until the picture reaches the
+          screen.
+        </p>
+        <div class="compositor-options">
+          <div data-compositor="sway">
+            <strong>Sway</strong>
+            <p>
+              Use the Wayland ID from <code>cx.toplevels()</code> for a preview.
+              A Sway tree ID belongs to IPC.
+            </p>
+          </div>
+          <div data-compositor="niri">
+            <strong>niri</strong>
+            <p>
+              Keep stock Overview thumbnails. Use
+              <code>cx.niri().windows()</code> for focus.
+              <code>Toplevel::niri_window_hint</code> requires both an app ID
+              and a title. Their combination must be unique in both lists. It
+              can be wrong and is never a capture ID.
+            </p>
+          </div>
+          <div data-compositor="hyprland">
+            <strong>Hyprland</strong>
+            <p>
+              Prefer <code>CaptureSource::ToplevelIdentifier</code> with the
+              stable ID when available. Keep an icon when capture is
+              unavailable.
+            </p>
+          </div>
+        </div>
+        <pre><code class="rs">let size = Style::new().width(192.0).height(108.0);
+ScreencopyView::new(CaptureSource::Toplevel(id))
+  .style(size)
+  .fallback(cx, Text::new("No preview"))
+  .style(size)</code></pre>
+        <p>
+          For a shared one-shot capture, read <code>capture.status()</code>. A
+          missing source stays <code>Pending</code>. A request can become
+          <code>Ready</code>, <code>Unsupported</code>, <code>Closed</code> or
+          <code>Failed</code>. Refresh keeps the last frame while it waits. The
+          fallback stays hidden across live updates and returns when the source
+          changes and clears the picture. Use <code>.live(true)</code> only for
+          continuous previews.
+        </p>
         <pre><code class="rs">ScreencopyView::new(CaptureSource::Toplevel(id))
   .live(true)
   .style(Style::new().width(192.0).height(108.0).radius(4.0))</code></pre>

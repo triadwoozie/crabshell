@@ -539,3 +539,59 @@ fn external_capture_updates_views_without_requesting_screencopy() {
   assert!(!external.ready().get());
   assert_eq!(shown(&window, &[0, 0]), None);
 }
+
+#[test]
+fn capture_outcomes_belong_to_one_request() {
+  use crate::{CaptureStatus::*, finish_capture};
+  let h = Harness::new();
+  let cap = h.cx.capture(output("DP-1"));
+  let id = asked_for(&output("DP-1"));
+  assert_eq!(cap.status().get(), Pending);
+  cap.refresh();
+  finish_capture(id, Failed);
+  assert_eq!(cap.status().get(), Pending);
+  for result in [Unsupported, Failed, Closed] {
+    finish_capture(asked_for(&output("DP-1")), result);
+    assert_eq!(cap.status().get(), result);
+    assert!(!cap.ready().get());
+    assert!(wanted_captures().is_empty());
+    cap.refresh();
+  }
+  assert!(deliver_capture(asked_for(&output("DP-1")), frame(1)));
+  assert_eq!(cap.status().get(), Ready);
+  cap.refresh();
+  assert_eq!(cap.status().get(), Pending);
+  assert!(cap.frame().is_some());
+}
+
+#[test]
+fn placeholder_leaves_after_presentation() {
+  let mut h = Harness::new();
+  let source = h.cx.signal(output("DP-1"));
+  let view = ScreencopyView::new(move || source.get())
+    .live(true)
+    .style(BOX)
+    .fallback(&h.cx, ScreencopyView::new(output("DP-2")).style(BOX))
+    .style(BOX);
+  let window = h.window(h.panel().child(view), 100.0, 50.0);
+  let requests = window.captures();
+  assert_eq!(requests.len(), 2);
+  let id = requests
+    .iter()
+    .find(|r| r.source == output("DP-1"))
+    .unwrap()
+    .id;
+  window.show_capture(id, frame(10));
+  window.frame_committed();
+  assert_eq!(window.captures().len(), 2);
+  window.frame_presented();
+  h.frame(&window);
+  assert_eq!(window.captures().len(), 1);
+  assert_eq!(window.captures()[0].id, id);
+  window.show_capture(id, frame(20));
+  h.frame(&window);
+  assert_eq!(window.captures().len(), 1);
+  source.set(output("DP-3"));
+  h.frame(&window);
+  assert_eq!(window.captures().len(), 2);
+}

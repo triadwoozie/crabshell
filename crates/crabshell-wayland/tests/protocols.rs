@@ -122,6 +122,7 @@ fn a_capture_identifier_selects_the_exact_window_even_when_titles_match() {
     ..Globals::default()
   });
   let cx = Cx::new(Runtime::current().new_owner());
+  assert!(event_loop.platform().capture_capabilities().window_capture);
   cx.capture(CaptureSource::ToplevelIdentifier("b".into()));
   cx.capture(CaptureSource::ToplevelIdentifier("missing".into()));
   wait(&mut event_loop, "the named capture", |_| {
@@ -2652,5 +2653,41 @@ fn after_frame_probes_each_output_with_a_staying_surface() {
     "probed one staying surface per output: {:?}",
     fake.log()
   );
+  cx.owner().dispose();
+}
+
+#[test]
+fn missing_capture_protocols_finish_without_a_timeout() {
+  use crabshell_ui::{CaptureSource, CaptureStatus};
+  let (_fake, mut event_loop) = connect(Globals::default());
+  let cx = Cx::new(Runtime::current().new_owner());
+  let caps = event_loop.platform().capture_capabilities();
+  assert!(!caps.window_capture && !caps.output_capture);
+  let cap = cx.capture(CaptureSource::ToplevelIdentifier("missing".into()));
+  wait(&mut event_loop, "unsupported capture", |_| {
+    cap.status().get() == CaptureStatus::Unsupported
+  });
+  assert_eq!(event_loop.platform().capture_sessions(), 0);
+  cx.owner().dispose();
+}
+
+#[test]
+fn an_unsupported_capture_paints_its_status_before_sleep() {
+  use crabshell_ui::{CaptureSource, CaptureStatus};
+  let (_fake, mut event_loop) = connect(Globals::default());
+  let cx = Cx::new(Runtime::current().new_owner());
+  let (tint, id) = full_window(&cx, &mut event_loop);
+  run_for(&mut event_loop, Duration::from_millis(100));
+  let commits = |e: &mut EventLoop| e.platform().window_info(id).unwrap().commits;
+  let start = commits(&mut event_loop);
+  let cap = cx.capture(CaptureSource::ToplevelIdentifier("missing".into()));
+  cx.effect(move || {
+    if cap.status().get() == CaptureStatus::Unsupported {
+      tint.set(200);
+    }
+  });
+  event_loop.dispatch(Some(Duration::ZERO)).unwrap();
+  assert_eq!(tint.get(), 200);
+  assert!(commits(&mut event_loop) > start);
   cx.owner().dispose();
 }

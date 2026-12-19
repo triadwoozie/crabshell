@@ -115,9 +115,9 @@ pub use animation::{
   advance_animations, animating,
 };
 pub use canvas::{Canvas, CanvasOp, Cap, FillRule, Join, Paint, Path, PathCommand, Pen, Stroke};
-pub use capture::Capture;
+pub use capture::{Capture, CaptureCapabilities, CaptureStatus};
 #[doc(hidden)]
-pub use capture::{deliver_capture, wanted_captures};
+pub use capture::{deliver_capture, finish_capture, wanted_captures};
 pub use cx::{Cx, OnScreen};
 pub use dnd::{DragContent, DragOut, DropSpot};
 pub use floating::{FloatingConfig, FloatingWindow, WindowRequest};
