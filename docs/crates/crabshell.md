@@ -13,6 +13,7 @@ API rules settled while building `crabshell`, split out from [docs/design.md](..
 
 Changes for 1.3
 
+- `cx.primary_output(preferred)` reads the output list reactively. It returns the named entry, otherwise the first, or `None` for an empty list. The preference is independent of keyboard focus.
 - `Toplevel::niri_window_hint` requires a nonempty app ID and a nonempty title whose combination is unique in both lists. Use native niri IDs for focus and geometry. Workspace matching prefers the previous partner before falling back to list order.
 
 API rules settled while building `crabshell` (Phase 2, step 4):

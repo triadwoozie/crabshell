@@ -53,7 +53,7 @@ When a genuinely custom command has no native service:
 
 - Prefer a streaming command with `cx.process(|| [...]).on_line(...)` over polling.
 - For one-shot actions on click (e.g. screenshot), chain `.stopped()` and call `proc.restart()` inside `.on_click(...)`.
-- For unavoidable polling, put `cx.interval(...)` inside a `cx.popover` or `.child_when(...)` context so it stops when hidden.
+- For unavoidable polling, put `cx.interval(...)` inside a `cx.popover` or `.child_when(...)` context so it stops when hidden. For a long-lived owner on Crabshell 1.3 or a checkout with `Timer::when`, attach `.when(move || shown.get())` to the timer and `.shown(shown)` to the panel. Combine flags in one closure because the last `when` replaces earlier conditions. Use a separate signal to control `visible`. A guard inside a callback still wakes the event loop. For a single panel across outputs, read `cx.primary_output(preferred)` inside a visibility binding and test unplugging and reconnecting the preferred monitor.
 
 ## 5. `IpcHandler` -> `cx.ipc` and `cx.ipc_toggle`
 

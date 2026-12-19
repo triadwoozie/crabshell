@@ -644,6 +644,13 @@ fn cx_outputs_lists_each_output_and_follows_its_changes() {
     shown_on(platform, "HEADLESS-1").is_some()
   });
   let one = named("HEADLESS-1").expect("listed");
+  let primary = shell.cx().clone();
+  let chosen = primary.memo({
+    let cx = primary.clone();
+    move || cx.primary_output("HEADLESS-2").map(|o| o.name)
+  });
+  runtime.flush();
+  assert_eq!(chosen.get().as_deref(), Some("HEADLESS-1"));
   assert_eq!((one.x, one.y, one.width, one.height), (0, 0, 1920, 1080));
   assert_eq!((one.scale, one.fractional_scale), (1, 1.0));
   // A config can name the types of its fields.
@@ -687,12 +694,14 @@ fn cx_outputs_lists_each_output_and_follows_its_changes() {
     all.into_iter().map(|info| info.name).collect()
   };
   assert_eq!(names(), ["HEADLESS-1", "HEADLESS-2"]);
+  assert_eq!(chosen.get().as_deref(), Some("HEADLESS-2"));
   assert_eq!(found.borrow().len(), 2);
   assert!(found.borrow()[1].is_some(), "HEADLESS-2's builder found it");
   sway.msg(&["output", "HEADLESS-2", "unplug"]);
   run_until(&mut shell, "HEADLESS-2 to go", |_| {
     names() == ["HEADLESS-1"]
   });
+  assert_eq!(chosen.get().as_deref(), Some("HEADLESS-1"));
   watcher.owner().dispose();
 
   drop(shell);
