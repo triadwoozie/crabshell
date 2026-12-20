@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.3.0
+
+- Check output and window capture support with `cx.capture_capabilities()`, follow requests with `Capture::status()` and show a placeholder with `ScreencopyView::fallback`.
+- Improved workspace matching on stock niri. `Toplevel::niri_window_hint` reports a possible match when the app ID and title are both present and unique together. Use native niri window IDs for focus.
+- Stop hidden panels from waking the shell with `Timer::when`. Use `cx.primary_output` to follow a preferred monitor as outputs connect and disconnect.
+- Switch wallpaper effects together with `Wallpaper::filters` and track loading with `Wallpaper::status`.
+
 ## 1.2.0
 
 - Added `cx.niri().tile_rects()` for workspace-relative tile bounds keyed by niri window ID.

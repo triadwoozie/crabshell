@@ -57,10 +57,9 @@
         <p>
           When a hidden panel keeps its owner, disable its timer to stop
           wakeups. A check inside the callback still wakes the shell. With
-          Crabshell 1.3 or a
-          <a href="cli.html#commands">checkout with <code>Timer::when</code></a
-          >, the last call replaces any earlier condition. Combine multiple
-          flags inside one closure.
+          Crabshell 1.3 or later, the last call to
+          <code>Timer::when</code> replaces any earlier condition. Combine
+          multiple flags inside one closure.
         </p>
         <div class="compositor-options">
           <div data-compositor="sway">

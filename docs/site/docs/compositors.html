@@ -698,12 +698,9 @@ hl.bind("ALT + SHIFT + Tab", hl.dsp.exec_cmd("crabshell ipc switcher prev"))</co
           <a href="#protocols">optional protocols</a>.
         </p>
         <p>
-          With Crabshell 1.3 or a
-          <a href="cli.html#commands"
-            >checkout using <code>crabshell init --path</code></a
-          >
-          that includes these APIs, call <code>cx.capture_capabilities()</code>.
-          Check <code>window_capture</code> and
+          With Crabshell 1.3 or later, call
+          <code>cx.capture_capabilities()</code>. Check
+          <code>window_capture</code> and
           <code>output_capture</code> separately. An advertised protocol cannot
           guarantee a frame. Keep a placeholder until the picture reaches the
           screen.
@@ -802,10 +799,20 @@ ScreencopyView::new(CaptureSource::Toplevel(id))
               </td>
             </tr>
             <tr>
+              <td><code>fallback(cx, widget)</code></td>
+              <td>
+                Returns a stack that shows the widget until the first picture is
+                presented for that source. Set the size on both the view and the
+                stack. Apply view options before calling <code>fallback</code>.
+              </td>
+            </tr>
+            <tr>
               <td><code>shown(signal)</code></td>
               <td>
                 Writes <code>true</code> to a <code>Signal&lt;bool&gt;</code>
-                once the view's picture is on screen.
+                once the view's picture is on screen. Each replacement frame
+                resets this signal until presentation. The fallback stays hidden
+                during those updates.
               </td>
             </tr>
           </tbody>

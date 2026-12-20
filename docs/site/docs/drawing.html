@@ -702,14 +702,10 @@ cx.per_output(move |cx, output| Wallpaper::new(move || wall.get()).window(cx, ou
           cache.
         </p>
         <p>
-          Use a single wallpaper owner per output. With Crabshell 1.3 or a
-          <a href="cli.html#commands"
-            >checkout using <code>crabshell init --path</code></a
-          >
-          that includes these APIs, switch between two sets of filters when a
-          drawer opens. This blurs the wallpaper itself. To blur other windows
-          behind a panel, check compositor support and the rules for its
-          namespace.
+          Use a single wallpaper owner per output. With Crabshell 1.3 or later,
+          switch between two sets of filters when a drawer opens. This blurs the
+          wallpaper itself. To blur other windows behind a panel, check
+          compositor support and the rules for its namespace.
         </p>
         <div class="compositor-options">
           <div data-compositor="sway">
