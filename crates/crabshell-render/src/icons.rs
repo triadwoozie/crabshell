@@ -6,6 +6,8 @@ use std::hash::{Hash, Hasher};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::time::Instant;
 
 use crabshell_ui::{
@@ -41,6 +43,12 @@ pub(crate) const IDLE_IMAGE_BYTES: usize = 1024 * 1024;
 
 /// The largest SVG file read, in bytes.
 const MAX_SVG_BYTES: u64 = 1024 * 1024;
+
+/// Maximum nesting depth for embedded `data:image/svg+xml` images.
+const MAX_SVG_DATA_DEPTH: usize = 4;
+
+/// Maximum embedded `data:` images resolved in one SVG.
+const MAX_SVG_DATA_IMAGES: usize = 32;
 
 /// The largest PNG file read, in bytes.
 const MAX_PNG_BYTES: u64 = 4 * 1024 * 1024;
@@ -1295,6 +1303,17 @@ impl Icons {
         // Counted as logged already.
         self.failed.insert(key.clone());
       }
+      if let Err(error) = crate::images::check(size.0, size.1) {
+        let what = match &key {
+          Key::Image { path, .. } => format!("image {path}"),
+          _ => describe(source),
+        };
+        self.store(key.clone(), Err(error), || what);
+        if let Some(entry) = self.cache.get_mut(&key) {
+          entry.used = self.frame;
+        }
+        return key;
+      }
       let room = MAX_CACHED_BYTES.saturating_sub(self.bytes_in_use());
       let small = length <= SMALL_FILE
         && image.filters.blur == 0.0
@@ -1505,6 +1524,10 @@ impl Icons {
         height = frame.height,
         "capture exceeds size limits"
       );
+      return None;
+    }
+    if let Err(error) = crate::images::check(width, height) {
+      tracing::warn!(width, height, %error, "capture destination exceeds size limits");
       return None;
     }
     // The same crop test that `shown` uses for a screencopy view.
@@ -1907,13 +1930,33 @@ fn rasterize_svg(data: &[u8], side: u32) -> Result<Pixmap, String> {
   Ok(pixmap)
 }
 
-/// Parses an SVG that may only embed `data:` images and uses no filters.
+/// Parses an SVG that may only embed capped `data:` images and uses no filters.
 pub(crate) fn svg_tree(data: &[u8]) -> Result<usvg::Tree, String> {
+  // Refuse gzipped SVGZ so decompression bombs cannot slip in even if a
+  // downstream dependency enables `usvg/svgz`.
+  if data.starts_with(&[0x1f, 0x8b]) {
+    return Err(String::from("compressed SVGZ is not supported"));
+  }
+  let depth = Arc::new(AtomicUsize::new(0));
+  let count = Arc::new(AtomicUsize::new(0));
+  let pixels = Arc::new(AtomicU64::new(0));
+  let refused: Arc<OnceLock<String>> = Arc::new(OnceLock::new());
+  let resolve_refused = Arc::clone(&refused);
   // An `<image>` naming a file would read anything on the machine, pipes
-  // included, so only `data:` URLs are loaded.
+  // included, so only capped `data:` URLs are loaded.
   let options = usvg::Options {
     image_href_resolver: usvg::ImageHrefResolver {
-      resolve_data: usvg::ImageHrefResolver::default_data_resolver(),
+      resolve_data: Box::new(move |mime, embedded, opts| {
+        resolve_svg_data(
+          mime,
+          embedded,
+          opts,
+          &depth,
+          &count,
+          &pixels,
+          &resolve_refused,
+        )
+      }),
       resolve_string: Box::new(|_, _| None),
     },
     ..usvg::Options::default()
@@ -1924,7 +1967,103 @@ pub(crate) fn svg_tree(data: &[u8]) -> Result<usvg::Tree, String> {
   if !tree.filters().is_empty() {
     return Err(String::from("the SVG uses a filter, which icons may not"));
   }
+  if let Some(reason) = refused.get() {
+    return Err(reason.clone());
+  }
   Ok(tree)
+}
+
+/// Resolves an embedded SVG `data:` URI under size, pixel, count, and nesting
+/// caps. Records the first cap violation in `refused` so `svg_tree` rejects it.
+fn resolve_svg_data(
+  mime: &str,
+  data: Arc<Vec<u8>>,
+  opts: &usvg::Options,
+  depth: &AtomicUsize,
+  count: &AtomicUsize,
+  pixels: &AtomicU64,
+  refused: &OnceLock<String>,
+) -> Option<usvg::ImageKind> {
+  if refused.get().is_some() {
+    return None;
+  }
+  let format = match mime {
+    "image/png" => Format::Png,
+    "image/jpg" | "image/jpeg" => Format::Jpeg,
+    "image/gif" => Format::Gif,
+    "image/webp" => Format::Webp,
+    "image/svg+xml" => Format::Svg,
+    "text/plain" => {
+      if data.starts_with(&[0x1f, 0x8b]) {
+        let _ = refused.set(String::from("compressed SVGZ is not supported"));
+        return None;
+      }
+      crate::images::sniff(&data)?
+    }
+    _ => return None,
+  };
+  if count.fetch_add(1, Ordering::Relaxed) >= MAX_SVG_DATA_IMAGES {
+    let _ = refused.set(format!(
+      "an SVG may embed at most {MAX_SVG_DATA_IMAGES} data images"
+    ));
+    return None;
+  }
+  if format == Format::Svg {
+    if data.starts_with(&[0x1f, 0x8b]) {
+      let _ = refused.set(String::from("compressed SVGZ is not supported"));
+      return None;
+    }
+    struct Guard<'a>(&'a AtomicUsize);
+    impl Drop for Guard<'_> {
+      fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::Relaxed);
+      }
+    }
+    let current = depth.fetch_add(1, Ordering::Relaxed);
+    let _guard = Guard(depth);
+    if current >= MAX_SVG_DATA_DEPTH {
+      let _ = refused.set(format!(
+        "nested SVG data images exceed the depth limit of {MAX_SVG_DATA_DEPTH}"
+      ));
+      return None;
+    }
+    return usvg::Tree::from_data_nested(&data, opts)
+      .ok()
+      .map(usvg::ImageKind::SVG);
+  }
+  let (width, height) = match crate::images::raster_size(format, &data) {
+    Ok(size) => size,
+    Err(error) => {
+      let _ = refused.set(format!("embedded SVG data image refused: {error}"));
+      return None;
+    }
+  };
+  if let Err(error) = crate::images::check(width, height) {
+    let _ = refused.set(format!("embedded SVG data image refused: {error}"));
+    return None;
+  }
+  let area = u64::from(width) * u64::from(height);
+  let total = pixels
+    .fetch_add(area, Ordering::Relaxed)
+    .saturating_add(area);
+  if total > crate::images::MAX_PIXELS {
+    let _ = refused.set(format!(
+      "embedded SVG data images exceed {} pixels",
+      crate::images::MAX_PIXELS
+    ));
+    return None;
+  }
+  if let Err(error) = crate::images::decode_raster(format, &data) {
+    let _ = refused.set(format!("embedded SVG data image refused: {error}"));
+    return None;
+  }
+  Some(match format {
+    Format::Png => usvg::ImageKind::PNG(data),
+    Format::Jpeg => usvg::ImageKind::JPEG(data),
+    Format::Gif => usvg::ImageKind::GIF(data),
+    Format::Webp => usvg::ImageKind::WEBP(data),
+    Format::Svg => unreachable!("handled above"),
+  })
 }
 
 /// Raw tray pixels, ARGB in network byte order, as a pixmap.
@@ -2042,5 +2181,6 @@ pub(crate) fn halve(image: PixmapRef<'_>) -> Result<Pixmap, String> {
 }
 
 fn empty(side: u32) -> Result<Pixmap, String> {
+  crate::images::check(side, side)?;
   Pixmap::new(side, side).ok_or_else(|| String::from("an icon with no pixels"))
 }

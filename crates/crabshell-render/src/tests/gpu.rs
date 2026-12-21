@@ -1545,3 +1545,136 @@ fn every_exit_waits_for_the_threads_opening_or_closing_a_device() {
     );
   }
 }
+
+#[cfg(feature = "gpu")]
+#[test]
+fn gpu_shadow_passes_reject_non_finite_and_clamp_radius() {
+  use crabshell_ui::Color;
+
+  use crate::gpu::shader::{ShadowCast, shadow_passes};
+
+  let base = ShadowCast {
+    offset: (0.0, 0.0),
+    spread: 0.0,
+    sigma: 2.0,
+    color: Color::rgb(0, 0, 0),
+    cut_out: false,
+  };
+  for bad in [
+    ShadowCast {
+      sigma: f32::NAN,
+      ..base
+    },
+    ShadowCast {
+      sigma: f32::INFINITY,
+      ..base
+    },
+    ShadowCast {
+      sigma: -1.0,
+      ..base
+    },
+    ShadowCast {
+      spread: f32::NAN,
+      ..base
+    },
+    ShadowCast {
+      spread: f32::INFINITY,
+      ..base
+    },
+    ShadowCast {
+      offset: (f32::NAN, 0.0),
+      ..base
+    },
+    ShadowCast {
+      offset: (0.0, f32::INFINITY),
+      ..base
+    },
+    ShadowCast {
+      offset: (1e20, 0.0),
+      ..base
+    },
+    ShadowCast {
+      offset: (0.0, -1e20),
+      ..base
+    },
+  ] {
+    assert!(
+      shadow_passes(&bad).is_none(),
+      "non-finite or negative sigma shadow cast must be rejected"
+    );
+  }
+
+  // Huge finite spread and sigma clamp to the 256 px GPU tap limit.
+  let huge = ShadowCast {
+    spread: 10_000.0,
+    sigma: 10_000.0,
+    ..base
+  };
+  let passes = shadow_passes(&huge).expect("huge finite shadow clamps cleanly");
+  assert_eq!(passes.len(), 4);
+  for (_, radius, _, _) in passes {
+    assert!(
+      radius <= 256.0,
+      "GPU shadow pass radius {radius} exceeded 256 px tap cap"
+    );
+  }
+}
+
+#[cfg(feature = "gpu")]
+#[test]
+fn gpu_skips_non_finite_content_shadow_and_oversized_widgets() {
+  use crabshell_ui::{Align, Color, Output, PanelWindow, Row, Shadow, Style};
+
+  let mut gpu = super::Scene::new();
+  gpu.renderer.set_backend_now(RenderBackend::Gpu);
+  if gpu.renderer.backend() != RenderBackend::Gpu {
+    return;
+  }
+  let build = |shadow: Option<Shadow>| {
+    let mut style = Style::new()
+      .width(40.0)
+      .height(40.0)
+      .background(Color::rgb(255, 255, 255));
+    if let Some(shadow) = shadow {
+      style = style.shadow(shadow);
+    }
+    PanelWindow::new(&Output::new("DP-1"))
+      .style(Style::new().background(Color::rgb(20, 20, 30)))
+      .child(
+        Row::new()
+          .padding(10, 10)
+          .align(Align::Start)
+          .child(Row::new().style(style)),
+      )
+  };
+  let plain_win = gpu.window(build(None), 80.0, 60.0);
+  let plain = gpu.full(&plain_win, 1.0);
+  let nan_shadow = Shadow::new(20.0, 0.0, f32::NAN, Color::rgb(255, 0, 0)).follow_content();
+  let nan_win = gpu.window(build(Some(nan_shadow)), 80.0, 60.0);
+  let nan_buf = gpu.full(&nan_win, 1.0);
+  assert!(
+    nan_buf.pixels == plain.pixels,
+    "NaN content shadow must not draw on GPU"
+  );
+
+  // Oversized Image and Icon widgets must be skipped before rasterizing on GPU too.
+  let too_wide = crate::images::MAX_SIDE + 1;
+  let before = gpu.renderer.rasterized_icons();
+  let big_win = gpu.window(
+    PanelWindow::new(&Output::new("DP-1"))
+      .child(
+        crabshell_ui::Image::new(super::fixture("stripes.png"))
+          .width(too_wide)
+          .height(1),
+      )
+      .child(crabshell_ui::Icon::new(super::fixture("shapes.svg")).size(5000)),
+    64.0,
+    64.0,
+  );
+  let _ = gpu.full(&big_win, 1.0);
+  assert_eq!(
+    gpu.renderer.rasterized_icons(),
+    before,
+    "oversized Image and Icon widgets must not rasterize on GPU"
+  );
+}

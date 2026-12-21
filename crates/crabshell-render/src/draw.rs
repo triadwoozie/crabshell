@@ -21,7 +21,7 @@ use crate::theme::IconLookup;
 
 mod blend;
 pub(crate) mod canvas;
-mod effects;
+pub(crate) mod effects;
 mod glyphs;
 mod gradient;
 mod kept;

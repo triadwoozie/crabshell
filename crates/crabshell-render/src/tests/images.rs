@@ -411,3 +411,85 @@ fn a_mislabeled_file_decodes_by_its_first_bytes() {
   assert!(!error.contains(".png, .jpg"), "decoded as PNG: {error}");
   let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn oversized_destination_dimensions_are_refused() {
+  let too_wide = crate::images::MAX_SIDE + 1;
+  let png_path = fixture("stripes.png");
+  let svg_path = fixture("shapes.svg");
+  let png_source = crate::images::Encoded::File(png_path.clone());
+
+  // `filtered` refuses oversized destinations before scaling or decoding.
+  assert!(rasterize(&png_path, too_wide, 1, Fit::Fill).is_err());
+  assert!(rasterize(&svg_path, too_wide, 1, Fit::Fill).is_err());
+
+  // `finish` enforces the cap across decode_size, plain, and Fit::Contain+blur paths.
+  let picture = crate::images::decode(&png_source, |_, _| 0).expect("decode fixture");
+  let mut with_decode_size = ImageFilters::new();
+  with_decode_size.decode_size = Some((4, 1));
+  let blurred = ImageFilters::new().blur(2.0);
+  for (fit, filters) in [
+    (Fit::Fill, ImageFilters::default()),
+    (Fit::Fill, with_decode_size),
+    (Fit::Contain, blurred),
+  ] {
+    assert!(
+      crate::images::finish(&picture, (too_wide, 1), fit, &filters, 1.0).is_err(),
+      "finish must refuse ({too_wide}, 1) for {fit:?}"
+    );
+  }
+
+  // `scale`, `hard_edged`, `svg`, and `animation::frames_within` also enforce the cap.
+  let pixmap = Pixmap::new(4, 4).expect("a small pixmap");
+  assert!(scale(pixmap.as_ref(), too_wide, 1, Fit::Fill).is_err());
+  assert!(crate::images::hard_edged(pixmap.as_ref(), (too_wide, 1), Fit::Fill).is_err());
+  let tree = crate::icons::svg_tree(&std::fs::read(&svg_path).expect("read svg")).expect("svg");
+  assert!(crate::images::svg(&tree, too_wide, 1, Fit::Fill).is_err());
+  assert!(
+    crate::animation::frames_within(
+      &crate::images::Encoded::File(fixture("partial.gif")),
+      (too_wide, 1),
+      Fit::Fill,
+      &ImageFilters::default(),
+      1.0,
+      crate::animation::Limits {
+        work: 1024 * 1024,
+        kept: 1024 * 1024,
+      },
+    )
+    .is_err()
+  );
+  // Also refuse pixel count past MAX_PIXELS even when each side fits MAX_SIDE.
+  assert!(
+    crate::images::finish(
+      &picture,
+      (5000, 5000),
+      Fit::Fill,
+      &ImageFilters::default(),
+      1.0
+    )
+    .is_err()
+  );
+}
+
+#[test]
+fn oversized_image_and_icon_widgets_are_skipped_without_rasterizing() {
+  let too_wide = crate::images::MAX_SIDE + 1;
+  let mut scene = super::Scene::new();
+  let panel = scene
+    .panel()
+    .child(
+      crabshell_ui::Image::new(fixture("stripes.png"))
+        .width(too_wide)
+        .height(1),
+    )
+    .child(crabshell_ui::Icon::new(fixture("shapes.svg")).size(5000))
+    .child(crabshell_ui::Icon::new(fixture("shapes.svg")).size(u32::MAX));
+  let window = scene.window(panel, 64.0, 64.0);
+  let _ = scene.full(&window, 1.0);
+  assert_eq!(
+    scene.renderer.rasterized_icons(),
+    0,
+    "oversized Image and Icon widgets must be skipped before rasterizing"
+  );
+}

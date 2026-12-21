@@ -227,10 +227,12 @@ impl Painter<'_> {
           (image.rect.width * grid.scale).round(),
           (image.rect.height * grid.scale).round(),
         );
-        if width >= 1.0 && height >= 1.0 {
+        if width.is_finite() && height.is_finite() && width >= 1.0 && height >= 1.0 {
           // `as` saturates, so a huge box stays in range.
           let size = (width as u32, height as u32);
-          self.icons.skipped(&image, size, grid.scale);
+          if crate::images::check(size.0, size.1).is_ok() {
+            self.icons.skipped(&image, size, grid.scale);
+          }
         }
       }
       Content::Capture(capture) if captures && shows(clip, capture.rect) => {
@@ -1635,12 +1637,16 @@ impl Painter<'_> {
       (rect.x * scale).round() - left,
       (rect.y * scale).round() - top,
     );
-    if !(width >= 1.0 && height >= 1.0) {
+    if !(width.is_finite() && height.is_finite() && width >= 1.0 && height >= 1.0) {
+      return None;
+    }
+    let (w, h) = (width as u32, height as u32);
+    if crate::images::check(w, h).is_err() {
       return None;
     }
     let area = tiny_skia::Rect::from_xywh(x, y, width, height)?;
     // `as` saturates, so a huge box stays in range.
-    visible(pixmap, area).then_some((x as i32, y as i32, width as u32, height as u32))
+    visible(pixmap, area).then_some((x as i32, y as i32, w, h))
   }
 
   /// An icon, rasterized at its size in pixels.
@@ -1649,15 +1655,22 @@ impl Painter<'_> {
       scale, left, top, ..
     } = self.grid;
     let side = (icon.rect.width * scale).round();
-    if side.is_nan() || side < 1.0 {
+    if !side.is_finite() || side < 1.0 {
+      return;
+    }
+    let side_px = side as u32;
+    if crate::images::check(side_px, side_px).is_err() {
       return;
     }
     let x = (icon.rect.x * scale).round() - left;
     let y = (icon.rect.y * scale).round() - top;
+    if !x.is_finite() || !y.is_finite() {
+      return;
+    }
     // Theme directories come in whole scales; 1.5 looks for @2 icons.
     let size = icon.rect.width.round() as u32;
     let theme_scale = scale.ceil().max(1.0) as u32;
-    let sizes = (side as u32, size, theme_scale);
+    let sizes = (side_px, size, theme_scale);
     // Asked twice when there is a fallback; the second is a cache hit.
     let source = match icon.fallback {
       Some(fallback) if self.icons.get(icon.source, sizes, icon.tint).is_none() => fallback,

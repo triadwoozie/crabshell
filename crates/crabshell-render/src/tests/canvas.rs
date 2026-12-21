@@ -528,3 +528,20 @@ fn a_canvas_shadow_shows_no_seam_between_its_cells() {
     }
   }
 }
+
+#[test]
+fn a_zoomed_canvas_shadow_stays_within_the_layer_limit() {
+  let mut scene = Scene::new();
+  let bar = Path::rect(Rect::new(0.0, 0.0, 400.0, 400.0));
+  let canvas = Canvas::new(move |pen| pen.shadow(&bar, 42.0, Color::rgb(0, 0, 0)))
+    .style(Style::new().width(400.0).height(400.0).scale(4.0));
+  let window = scene.window(scene.panel().child(canvas), 64.0, 64.0);
+  let _ = scene.full(&window, 2.0);
+  // A single uncapped zoomed cell at blur 42 * scale 8 (~3084x3084) blows
+  // past LAYER_LIMIT (4,194,304 px).
+  let layer_pixels = scene.renderer.work().0;
+  assert!(
+    layer_pixels <= 1 << 22,
+    "zoomed canvas shadow allocated {layer_pixels} layer pixels, exceeding LAYER_LIMIT"
+  );
+}

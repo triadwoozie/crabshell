@@ -280,9 +280,13 @@ impl Encoder<'_, '_> {
   fn node_body(&mut self, node: NodeView<'_>, style: &Style, opacity: f32) {
     let mask = style.mask;
     let region = node.mask_region();
-    let content_shadow = style
-      .shadow
-      .filter(|shadow| shadow.casts_from_content() && shadow.color.a > 0);
+    let content_shadow = style.shadow.filter(|shadow| {
+      shadow.casts_from_content()
+        && shadow.color.a > 0
+        && [shadow.x, shadow.y, shadow.blur, shadow.spread]
+          .iter()
+          .all(|n| n.is_finite())
+    });
     let bounds_px = self
       .px_rect(node.inner_bounds())
       .or_else(|| self.px_rect(node.rect()));
@@ -418,10 +422,19 @@ impl Encoder<'_, '_> {
       sub.masked_contents(node, style, area, 1.0);
     }
     let scale = self.scale;
+    if ![shadow.x, shadow.y, shadow.blur, shadow.spread]
+      .iter()
+      .all(|n| n.is_finite())
+    {
+      return;
+    }
     let cast = ShadowCast {
       offset: ((shadow.x * scale).round(), (shadow.y * scale).round()),
-      spread: (shadow.spread * scale).round(),
-      sigma: shadow.blur.max(0.0) * scale / 2.0,
+      spread: (shadow.spread * scale).round().clamp(
+        -crate::draw::effects::MAX_SHADOW_RADIUS,
+        crate::draw::effects::MAX_SHADOW_RADIUS,
+      ),
+      sigma: (shadow.blur.max(0.0) * scale).min(crate::draw::effects::MAX_SHADOW_BLUR) / 2.0,
       color: shadow.color,
       cut_out: shadow.cut_out,
     };
@@ -468,8 +481,11 @@ impl Encoder<'_, '_> {
         (image.rect.width * scale).round(),
         (image.rect.height * scale).round(),
       );
-      if w >= 1.0 && h >= 1.0 {
-        self.icons.skipped(&image, (w as u32, h as u32), scale);
+      if w.is_finite() && h.is_finite() && w >= 1.0 && h >= 1.0 {
+        let size = (w as u32, h as u32);
+        if crate::images::check(size.0, size.1).is_ok() {
+          self.icons.skipped(&image, size, scale);
+        }
       }
     }
     if node.clips() {
@@ -1001,7 +1017,7 @@ impl Encoder<'_, '_> {
       }
       Mask::Image(path) => {
         let (w, h) = (area.width().round() as u32, area.height().round() as u32);
-        if w == 0 || h == 0 {
+        if crate::images::check(w, h).is_err() {
           return;
         }
         let Some(picture) = self.icons.mask(Path::new(path), (w, h), self.scale) else {
@@ -1351,7 +1367,11 @@ impl Encoder<'_, '_> {
     area: KurboRect,
     key: &str,
   ) {
-    let reach = f64::from(1.5 * blur * self.scale + 2.0);
+    if !blur.is_finite() || blur < 0.0 {
+      return;
+    }
+    let blur_px = (blur * self.scale).min(crate::draw::effects::MAX_SHADOW_BLUR);
+    let reach = f64::from(1.5 * blur_px + 2.0);
     let bounds = at.transform_rect_bbox(vello::kurbo::Shape::bounding_box(bez));
     let cast = bounds.inflate(reach, reach).intersect(area).expand();
     if cast.width() < 1.0 || cast.height() < 1.0 {
@@ -1368,7 +1388,7 @@ impl Encoder<'_, '_> {
     let shadow = ShadowCast {
       offset: (0.0, 0.0),
       spread: 0.0,
-      sigma: blur * self.scale / 2.0,
+      sigma: blur_px / 2.0,
       color,
       cut_out: false,
     };
@@ -1674,14 +1694,21 @@ impl Encoder<'_, '_> {
 
   fn icon(&mut self, icon: &IconView<'_>) {
     let side = (icon.rect.width * self.scale).round();
-    if side.is_nan() || side < 1.0 {
+    if !side.is_finite() || side < 1.0 {
+      return;
+    }
+    let side_px = side as u32;
+    if crate::images::check(side_px, side_px).is_err() {
       return;
     }
     let x = f64::from((icon.rect.x * self.scale).round());
     let y = f64::from((icon.rect.y * self.scale).round());
+    if !x.is_finite() || !y.is_finite() {
+      return;
+    }
     let size = icon.rect.width.round() as u32;
     let theme_scale = self.scale.ceil().max(1.0) as u32;
-    let sizes = (side as u32, size, theme_scale);
+    let sizes = (side_px, size, theme_scale);
     let source = match icon.fallback {
       Some(fallback) if self.icons.get(icon.source, sizes, icon.tint).is_none() => fallback,
       _ => icon.source,
@@ -1700,14 +1727,20 @@ impl Encoder<'_, '_> {
       (image.rect.width * self.scale).round(),
       (image.rect.height * self.scale).round(),
     );
-    if !(w >= 1.0 && h >= 1.0) {
+    if !(w.is_finite() && h.is_finite() && w >= 1.0 && h >= 1.0) {
       return;
     }
     let (x, y) = (
       f64::from((image.rect.x * self.scale).round()),
       f64::from((image.rect.y * self.scale).round()),
     );
+    if !x.is_finite() || !y.is_finite() {
+      return;
+    }
     let (width, height) = (w as u32, h as u32);
+    if crate::images::check(width, height).is_err() {
+      return;
+    }
     match self.icons.image(image, (width, height), self.scale) {
       Some(Drawn::One(pixels)) if (pixels.width(), pixels.height()) == (width, height) => {
         let img = self.cache.image(pixels);
@@ -1764,10 +1797,14 @@ impl Encoder<'_, '_> {
       (capture.rect.width * self.scale).round(),
       (capture.rect.height * self.scale).round(),
     );
-    if !(w >= 1.0 && h >= 1.0) {
+    if !(w.is_finite() && h.is_finite() && w >= 1.0 && h >= 1.0) {
       return;
     }
-    if let Some(pixels) = self.icons.capture(capture, (w as u32, h as u32), true) {
+    let (width, height) = (w as u32, h as u32);
+    if crate::images::check(width, height).is_err() {
+      return;
+    }
+    if let Some(pixels) = self.icons.capture(capture, (width, height), true) {
       let img = self.cache.image(&pixels.pixmap);
       let x = f64::from((capture.rect.x * self.scale).round());
       let y = f64::from((capture.rect.y * self.scale).round());

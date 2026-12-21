@@ -200,3 +200,9 @@ Rules settled while building `crabshell-render` (0.16, images):
 Rules settled while building `crabshell-render` (0.16, goldens):
 
 - `fallback_decorations` needs DejaVu Sans 2.37 as released, whose underline sits 130 units below the baseline: the snowman's run is underlined where its own font says. Arch's `ttf-dejavu` 2.37+18 git build moved it to 40 units, which moves that line by up to 198/255 in 44 pixels, so the test checks the metric first and names the cause. On such a machine the goldens run with `FONTCONFIG_FILE` pointing at a config whose font directories hold a release copy, such as a Flatpak GNOME runtime's or matplotlib's.
+
+Rules settled while building `crabshell-render` (1.3, SVG, pixmap, and shadow caps):
+
+- Embedded SVG `data:` URIs use a capped resolver instead of `usvg`'s default data resolver. Gzipped SVGZ (`0x1f 0x8b`) is refused at the top level and inside `data:` URIs. Embedded raster payloads (`PNG`, `JPEG`, `GIF`, `WebP`) are decoded through `images::decode_raster` under the image caps (`8192` pixels a side, `24` million pixels, `96 MiB` decoded), cumulative embedded raster pixels stay within `24` million pixels per SVG, an SVG may embed at most `32` `data:` images, and nested `data:image/svg+xml` stops at depth `4`.
+- Destination pixmaps for images, icons, masks, and captures check `is_finite()` and `images::check` (`8192` pixels a side and `24` million pixels) before allocating or queuing decode-worker jobs.
+- Content and canvas shadows check `is_finite()` on all offsets, spread, and blur values, clamp spread and blur radius to `256` buffer pixels (blur up to `512 / 3` buffer pixels, enforced in both host code and `SHADOW_WGSL`), skip huge offsets that could overflow `i64` cell math, and refuse CPU shadow cells past `8192` pixels a side or `4 Mi` pixels (`LAYER_LIMIT`).

@@ -8,7 +8,17 @@ use std::path::Path;
 use crabshell_ui::{Mask, NodeView, Rect, Region, RegionOp, RegionShape, Shadow, Style};
 use tiny_skia::{FillRule, MaskType, Paint, PathBuilder, Pixmap, PixmapMut, Transform};
 
-use super::{Corners, Grid, LAYER_MARGIN, Painter, fit, mul, rounded_rect, straight_inside};
+use super::{
+  Corners, Grid, LAYER_LIMIT, LAYER_MARGIN, Painter, fit, mul, rounded_rect, straight_inside,
+};
+
+/// Maximum content or canvas shadow spread/blur radius in buffer pixels.
+/// Matches the GPU shadow shader tap limit (`256`) and keeps cells bounded.
+pub(crate) const MAX_SHADOW_RADIUS: f32 = 256.0;
+
+/// Maximum content or canvas shadow blur in buffer pixels
+/// (`3 * (blur / 2) <= MAX_SHADOW_RADIUS`).
+pub(crate) const MAX_SHADOW_BLUR: f32 = MAX_SHADOW_RADIUS * 2.0 / 3.0;
 
 impl Painter<'_> {
   /// Keeps `layer` only where `mask`, laid over `rect`, is opaque, its
@@ -169,9 +179,19 @@ impl Painter<'_> {
   /// how far its spread and blur reach, plus the layer's margin.
   pub(super) fn shadow_reach(&self, shadow: &Shadow) -> (f32, f32, f32) {
     let scale = self.grid.scale;
-    let spread = (shadow.spread * scale).round().abs();
-    let blur = Reduced::new(shadow.blur.max(0.0) * scale).reach() as f32;
-    let offset = |by: f32| (by * scale).round();
+    let spread = if shadow.spread.is_finite() {
+      (shadow.spread * scale).round().abs().min(MAX_SHADOW_RADIUS)
+    } else {
+      0.0
+    };
+    let blur = Reduced::new(shadow.blur * scale).reach() as f32;
+    let offset = |by: f32| {
+      if by.is_finite() {
+        (by * scale).round()
+      } else {
+        0.0
+      }
+    };
     (
       offset(shadow.x),
       offset(shadow.y),
@@ -191,10 +211,25 @@ impl Painter<'_> {
     node: NodeView<'_>,
     shadow: &Shadow,
   ) {
+    if ![shadow.x, shadow.y, shadow.blur, shadow.spread]
+      .iter()
+      .all(|n| n.is_finite())
+    {
+      return;
+    }
     let (dx, dy, reach) = self.shadow_reach(shadow);
+    if !dx.is_finite() || !dy.is_finite() || dx.abs() > 1e9 || dy.abs() > 1e9 {
+      return;
+    }
     let (dx, dy, reach) = (dx as i64, dy as i64, reach as i64);
     let scale = self.grid.scale;
     let bounds = node.inner_bounds();
+    if ![bounds.x, bounds.y, bounds.width, bounds.height]
+      .iter()
+      .all(|n| n.is_finite())
+    {
+      return;
+    }
     // Where it can show, in this painter's pixels.
     let x0 = (bounds.x * scale).floor() as i64 - 1;
     let y0 = (bounds.y * scale).floor() as i64 - 1;
@@ -242,7 +277,14 @@ impl Painter<'_> {
     (left, top): (i64, i64),
     (width, height): (i64, i64),
   ) -> Option<Cast> {
-    let mut layer = Pixmap::new(u32::try_from(width).ok()?, u32::try_from(height).ok()?)?;
+    let (width, height) = (u32::try_from(width).ok()?, u32::try_from(height).ok()?);
+    if width > crate::images::MAX_SIDE
+      || height > crate::images::MAX_SIDE
+      || u64::from(width) * u64::from(height) > LAYER_LIMIT
+    {
+      return None;
+    }
+    let mut layer = Pixmap::new(width, height)?;
     self.work.layer_pixels += layer.width() as u64 * layer.height() as u64;
     let mut inner = self.on(Grid {
       left: left as f32,
@@ -259,18 +301,16 @@ impl Painter<'_> {
       .map(|pixel| pixel[3])
       .collect();
     let scale = self.grid.scale;
-    let spread = (shadow.spread * scale).round();
+    let spread = (shadow.spread * scale)
+      .round()
+      .clamp(-MAX_SHADOW_RADIUS, MAX_SHADOW_RADIUS);
     if spread != 0.0 {
       let reach = spread.abs() as usize;
       each_line(&mut alpha, width, height, |line, out| {
         spread_line(line, out, reach, spread > 0.0);
       });
     }
-    Some(self.blurred(
-      alpha,
-      (left, top, width, height),
-      shadow.blur.max(0.0) * scale,
-    ))
+    Some(self.blurred(alpha, (left, top, width, height), shadow.blur * scale))
   }
 
   /// `alpha`, the coverage of a `width` by `height` layer at `left`,
@@ -302,7 +342,7 @@ impl Painter<'_> {
 
 /// How many pixels away a pixel of a shadow blurred by `blur` pixels
 /// reaches, as a content shadow's.
-pub(super) fn blur_reach(blur: f32) -> i64 {
+pub(crate) fn blur_reach(blur: f32) -> i64 {
   Reduced::new(blur).reach() as i64
 }
 
@@ -374,6 +414,13 @@ impl Reduced {
   /// The blur of a shadow blurred by `blur` buffer pixels, a Gaussian of
   /// half that.
   fn new(blur: f32) -> Reduced {
+    if !blur.is_finite() || blur <= 0.0 {
+      return Reduced {
+        blur: Blur::None,
+        factor: 1,
+      };
+    }
+    let blur = blur.min(MAX_SHADOW_BLUR);
     let factor = if blur >= 16.0 {
       4
     } else if blur >= 8.0 {
@@ -575,7 +622,9 @@ fn blend_cast(
 /// casts one that shows.
 pub(super) fn cast_by_content(style: &Style) -> Option<Shadow> {
   let shadow = style.shadow?;
-  (shadow.casts_from_content() && shadow.color.a > 0).then_some(shadow)
+  let numbers = [shadow.x, shadow.y, shadow.blur, shadow.spread];
+  (shadow.casts_from_content() && shadow.color.a > 0 && numbers.iter().all(|n| n.is_finite()))
+    .then_some(shadow)
 }
 
 /// Runs `op` on every row of `values`, then on every column, each time

@@ -26,7 +26,7 @@ use crate::icons::Icons;
 
 mod opening;
 mod scene;
-mod shader;
+pub(crate) mod shader;
 
 pub(crate) use opening::{Opening, join_threads};
 

@@ -49,9 +49,7 @@ pub(crate) fn filtered(
   filters: &ImageFilters,
   scale: f32,
 ) -> Result<Pixmap, String> {
-  if width == 0 || height == 0 {
-    return Err(String::from("an image with no pixels"));
-  }
+  check(width, height)?;
   let picture = decode(source, |w, h| halvings((w, h), (width, height), fit))?;
   finish(&picture, (width, height), fit, filters, scale)
 }
@@ -81,6 +79,7 @@ pub(crate) fn finish(
   filters: &ImageFilters,
   scale: f32,
 ) -> Result<Pixmap, String> {
+  check(width, height)?;
   if let Some(sides) = filters.decode_size {
     // A side of 0 doesn't limit that side; the size is logical, as the box's.
     let limit = |most: u32, side: u32| match most {
@@ -320,7 +319,7 @@ fn head(path: &Path) -> Vec<u8> {
 
 /// The format `data`'s first bytes show, if any. SVG is text that starts
 /// with `<` after any byte order mark and whitespace.
-fn sniff(data: &[u8]) -> Option<Format> {
+pub(crate) fn sniff(data: &[u8]) -> Option<Format> {
   let text = data.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(data);
   match data {
     [0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1a, b'\n', ..] => Some(Format::Png),
@@ -597,7 +596,57 @@ fn webp(data: &[u8], halvings: impl Fn(u32, u32) -> u32) -> Result<Pixmap, Strin
   shrink.finish()
 }
 
+/// Reads an embedded raster image's header dimensions without decoding pixels.
+pub(crate) fn raster_size(format: Format, data: &[u8]) -> Result<(u32, u32), String> {
+  match format {
+    Format::Png => {
+      let limits = png::Limits {
+        bytes: MAX_DECODED as usize,
+      };
+      let reader = png::Decoder::new_with_limits(Cursor::new(data), limits)
+        .read_info()
+        .map_err(|error| error.to_string())?;
+      Ok((reader.info().width, reader.info().height))
+    }
+    Format::Jpeg => {
+      let options = DecoderOptions::default()
+        .set_max_width(MAX_SIDE as usize)
+        .set_max_height(MAX_SIDE as usize);
+      let mut decoder = JpegDecoder::new_with_options(ZCursor::new(data), options);
+      decoder
+        .decode_headers()
+        .map_err(|error| error.to_string())?;
+      let info = decoder.info().ok_or("a JPEG without a size")?;
+      Ok((u32::from(info.width), u32::from(info.height)))
+    }
+    Format::Gif => {
+      let decoder = gif::DecodeOptions::new()
+        .read_info(Cursor::new(data))
+        .map_err(|error| error.to_string())?;
+      Ok((u32::from(decoder.width()), u32::from(decoder.height())))
+    }
+    Format::Webp => {
+      let decoder =
+        image_webp::WebPDecoder::new(Cursor::new(data)).map_err(|error| error.to_string())?;
+      Ok(decoder.dimensions())
+    }
+    Format::Svg => Err(String::from("expected a raster image")),
+  }
+}
+
+/// Decodes embedded raster `data` under the image caps, without halving.
+pub(crate) fn decode_raster(format: Format, data: &[u8]) -> Result<Pixmap, String> {
+  match format {
+    Format::Png => decode_png(data, MAX_SIDE, |_, _| 0),
+    Format::Jpeg => jpeg(data, |_, _| 0),
+    Format::Gif => gif(data),
+    Format::Webp => webp(data, |_, _| 0),
+    Format::Svg => Err(String::from("expected a raster image")),
+  }
+}
+
 pub(crate) fn svg(tree: &usvg::Tree, width: u32, height: u32, fit: Fit) -> Result<Pixmap, String> {
+  check(width, height)?;
   let size = tree.size();
   let mut pixmap = Pixmap::new(width, height).ok_or("an image with no pixels")?;
   let transform = placement((size.width(), size.height()), (width, height), fit);
@@ -614,6 +663,7 @@ pub(crate) fn scale(
   height: u32,
   fit: Fit,
 ) -> Result<Pixmap, String> {
+  check(width, height)?;
   // Every fit places a picture of the box's size as it is.
   if (image.width(), image.height()) == (width, height) {
     return Ok(image.to_owned());
@@ -655,6 +705,7 @@ pub(crate) fn hard_edged(
   (width, height): (u32, u32),
   fit: Fit,
 ) -> Result<Pixmap, String> {
+  check(width, height)?;
   let mut pixmap = Pixmap::new(width, height).ok_or("an image with no pixels")?;
   let source = (image.width() as f32, image.height() as f32);
   let (x, y) = factors(source, (width, height), fit);

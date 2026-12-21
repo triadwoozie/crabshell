@@ -660,3 +660,61 @@ fn a_large_shadow_is_cast_in_cells_that_agree_with_a_full_draw() {
     assert!(buffer.pixels == full, "a repaint at y {y}");
   }
 }
+
+#[test]
+fn content_shadow_rejects_non_finite_and_caps_blur_and_offset() {
+  let plain = boxed(Style::new(), 10.0);
+  // NaN blur used to slip through `f32::max(0.0)` and draw a sharp shadow.
+  for shadow in [
+    Shadow::new(20.0, 0.0, f32::NAN, BLACK).follow_content(),
+    Shadow::new(20.0, 0.0, f32::INFINITY, BLACK).follow_content(),
+    Shadow::new(20.0, 0.0, 0.0, BLACK)
+      .spread(f32::NAN)
+      .follow_content(),
+    Shadow::new(1e20, 0.0, 2.0, BLACK).follow_content(),
+  ] {
+    let buffer = boxed(Style::new().shadow(shadow), 10.0);
+    assert!(
+      buffer.pixels == plain.pixels,
+      "non-finite or huge-offset content shadow must not draw or panic: {shadow:?}"
+    );
+  }
+  assert_eq!(crate::draw::effects::blur_reach(f32::NAN), 0);
+  assert_eq!(crate::draw::effects::blur_reach(f32::INFINITY), 0);
+  assert_eq!(crate::draw::effects::blur_reach(-5.0), 0);
+  assert!(
+    crate::draw::effects::blur_reach(10_000.0) <= 256,
+    "blur_reach must be capped"
+  );
+}
+
+#[test]
+fn a_zoomed_content_shadow_stays_within_the_layer_limit() {
+  // Both a max-blur shadow (blur 42) and a max-spread+blur shadow (spread 32,
+  // blur 21 -> reach 63.5 <= 64 logical px, zoomed 8x -> reach ~506 px, cell
+  // ~3036x3036 > LAYER_LIMIT) must keep layer allocations within LAYER_LIMIT.
+  for shadow in [
+    Shadow::new(0.0, 0.0, 42.0, BLACK).follow_content(),
+    Shadow::new(0.0, 0.0, 21.0, BLACK)
+      .spread(32.0)
+      .follow_content(),
+  ] {
+    let mut scene = Scene::new();
+    let card = Stack::new()
+      .style(
+        Style::new()
+          .width(400.0)
+          .height(400.0)
+          .shadow(shadow)
+          .scale(4.0),
+      )
+      .child(Row::new().style(Style::new().background(WHITE).width(400.0).height(400.0)));
+    let window = scene.window(scene.panel().child(card), 64.0, 64.0);
+    let _ = scene.full(&window, 2.0);
+    let layer_pixels = scene.renderer.work().0;
+    assert!(
+      layer_pixels <= 1 << 22,
+      "zoomed content shadow {shadow:?} allocated {layer_pixels} layer pixels, exceeding LAYER_LIMIT"
+    );
+  }
+}

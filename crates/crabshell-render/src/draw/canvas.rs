@@ -12,9 +12,9 @@ use tiny_skia::{
   Transform,
 };
 
-use super::effects::{CELL, Cast, blur_reach, paint_cast};
+use super::effects::{CELL, Cast, MAX_SHADOW_BLUR, blur_reach, paint_cast};
 use super::gradient::Ramp;
-use super::{Painter, visible};
+use super::{LAYER_LIMIT, Painter, visible};
 
 impl Painter<'_> {
   /// `canvas`'s drawing, through a mask of its box with `style`'s
@@ -116,8 +116,11 @@ impl Painter<'_> {
     area: tiny_skia::Rect,
     mask: &Mask,
   ) {
+    if !blur.is_finite() || blur < 0.0 {
+      return;
+    }
     let scale = self.grid.scale;
-    let blur = blur * scale;
+    let blur = (blur * scale).min(MAX_SHADOW_BLUR);
     let reach = blur_reach(blur);
     // The canvas's corner, on a whole pixel of this pixmap.
     let (x, y) = (area.left() as i64, area.top() as i64);
@@ -170,6 +173,12 @@ impl Painter<'_> {
     blur: f32,
   ) -> Option<Cast> {
     let (width, height) = (u32::try_from(width).ok()?, u32::try_from(height).ok()?);
+    if width > crate::images::MAX_SIDE
+      || height > crate::images::MAX_SIDE
+      || u64::from(width) * u64::from(height) > LAYER_LIMIT
+    {
+      return None;
+    }
     let mut layer = Mask::new(width, height)?;
     self.work.layer_pixels += u64::from(width) * u64::from(height);
     let scale = self.grid.scale;

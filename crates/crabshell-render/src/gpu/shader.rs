@@ -17,6 +17,7 @@ use vello::peniko::{Color as PenikoColor, ImageData};
 use vello::{AaConfig, RenderParams, Scene};
 
 use super::{BlobKey, IMAGE_RECENT, block_on, preserve_image_atlas, sample_hash};
+use crate::draw::effects::MAX_SHADOW_RADIUS;
 use crate::icons::CapturePixels;
 
 /// Maximum WGSL source length accepted from a config (64 KiB).
@@ -157,7 +158,7 @@ fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
   }
   let dir = vec2<i32>(p.step.xy);
   let start = here - vec2<i32>(p.step.zw);
-  let radius = i32(p.args.x);
+  let radius = clamp(i32(p.args.x), 0, 256);
   var value = 0.0;
   if (p.args.z < 0.5) {
     for (var k = -radius; k <= radius; k++) {
@@ -279,12 +280,46 @@ struct ProjectiveTarget {
 
 /// How a content shadow is cast, in buffer pixels: the offset and spread
 /// rounded as the CPU rounds them, and the blur's deviation.
-pub(super) struct ShadowCast {
-  pub(super) offset: (f32, f32),
-  pub(super) spread: f32,
-  pub(super) sigma: f32,
-  pub(super) color: Color,
-  pub(super) cut_out: bool,
+pub(crate) struct ShadowCast {
+  pub(crate) offset: (f32, f32),
+  pub(crate) spread: f32,
+  pub(crate) sigma: f32,
+  pub(crate) color: Color,
+  pub(crate) cut_out: bool,
+}
+
+/// One separable shadow shader pass: `(direction, radius, sigma, kind)`.
+pub(crate) type ShadowPass = ([f32; 2], f32, f32, f32);
+
+/// Validates and clamps `cast`'s parameters into the ordered separable passes
+/// run by `SHADOW_WGSL`, returning `None` if any input is non-finite or
+/// negative where invalid.
+pub(crate) fn shadow_passes(cast: &ShadowCast) -> Option<Vec<ShadowPass>> {
+  if ![cast.offset.0, cast.offset.1, cast.spread, cast.sigma]
+    .iter()
+    .all(|n| n.is_finite())
+    || cast.sigma < 0.0
+    || cast.offset.0.abs() > 1e9
+    || cast.offset.1.abs() > 1e9
+  {
+    return None;
+  }
+  let spread = cast.spread.clamp(-MAX_SHADOW_RADIUS, MAX_SHADOW_RADIUS);
+  let sigma = cast.sigma.min(MAX_SHADOW_RADIUS / 3.0);
+  let mut passes = Vec::with_capacity(4);
+  if spread != 0.0 {
+    let kind = if spread > 0.0 { 0.0 } else { 1.0 };
+    passes.push(([1.0, 0.0], spread.abs(), 0.0, kind));
+    passes.push(([0.0, 1.0], spread.abs(), 0.0, kind));
+  }
+  let radius = if sigma >= 0.25 {
+    (3.0 * sigma).ceil().min(MAX_SHADOW_RADIUS)
+  } else {
+    0.0
+  };
+  passes.push(([1.0, 0.0], radius, sigma, 2.0));
+  passes.push(([0.0, 1.0], radius, sigma, 2.0));
+  Some(passes)
 }
 
 /// Lazily initialized pipeline for content shadow passes.
@@ -798,6 +833,7 @@ impl ShaderEngine {
     if !Self::supports_size((width, height)) {
       return None;
     }
+    let passes = shadow_passes(cast)?;
     let key = hash_wgsl(path);
     let frame = self.frame;
     if self
@@ -886,21 +922,6 @@ impl ShaderEngine {
       return None;
     }
 
-    // Each pass: direction, radius, sigma and kind; the CPU skips a blur
-    // under a quarter pixel.
-    let mut passes = Vec::with_capacity(4);
-    if cast.spread != 0.0 {
-      let kind = if cast.spread > 0.0 { 0.0 } else { 1.0 };
-      passes.push(([1.0, 0.0], cast.spread.abs(), 0.0, kind));
-      passes.push(([0.0, 1.0], cast.spread.abs(), 0.0, kind));
-    }
-    let radius = if cast.sigma >= 0.25 {
-      (3.0 * cast.sigma).ceil()
-    } else {
-      0.0
-    };
-    passes.push(([1.0, 0.0], radius, cast.sigma, 2.0));
-    passes.push(([0.0, 1.0], radius, cast.sigma, 2.0));
     let last = passes.len() - 1;
     let color = cast.color;
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {

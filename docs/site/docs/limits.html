@@ -206,16 +206,22 @@
         <ul>
           <li>
             <a href="drawing.html#images">Images</a> over 32 MiB or 16384 pixels
-            a side are refused. JPEG, WebP and interlaced PNG decode the whole
-            image before shrinking it, with a 96 MiB decoded limit. An 8K JPEG
-            (7680×4320) at 3 bytes a pixel fits just under that cap. A GIF keeps
-            its 8192-pixel side and 24-million-pixel limits.
+            a side are refused, and drawn box sizes stay within 8192 pixels a
+            side and 24 million pixels. JPEG, WebP and interlaced PNG decode the
+            whole image before shrinking it, with a 96 MiB decoded limit. An 8K
+            JPEG (7680×4320) at 3 bytes a pixel fits just under that cap. A GIF
+            keeps its 8192-pixel side and 24-million-pixel limits. SVG images
+            may be up to 4 MiB and refuse filters, compressed SVGZ, and embedded
+            <code>data:</code> images past the raster limits, 32 embeds, or 4
+            nested SVG levels.
           </li>
           <li>
-            <a href="drawing.html#icons">Icons</a> refuse SVGs with filters or
-            over 1 MiB, and PNGs over 4 MiB or 1024 pixels a side. They draw as
-            missing, and <code>cx.icon_path</code> gives <code>None</code> for
-            them.
+            <a href="drawing.html#icons">Icons</a> refuse SVGs with filters,
+            compressed SVGZ, over 1 MiB, or oversized embedded
+            <code>data:</code> images, and PNGs over 4 MiB or 1024 pixels a
+            side. Drawn icon sizes stay within 8192 pixels a side and 24 million
+            pixels. Refused icons draw as missing, and
+            <code>cx.icon_path</code> gives <code>None</code> for them.
           </li>
           <li>
             A GIF keeps at most 8 Mi pixels of frames at the size drawn, so a
@@ -440,6 +446,26 @@
             <tr>
               <td><a href="services.html#tray">Tray</a> icon pixmaps</td>
               <td>512 pixels a side</td>
+            </tr>
+            <tr>
+              <td>
+                <a href="drawing.html#icons">SVG</a> embedded
+                <code>data:</code> images
+              </td>
+              <td>
+                No compressed SVGZ; up to 32 embeds, 4 nested SVG levels, and 24
+                million decoded raster pixels total
+              </td>
+            </tr>
+            <tr>
+              <td>
+                <a href="styles.html#shadows">Content</a> and
+                <a href="drawing.html#canvas">canvas</a> shadows
+              </td>
+              <td>
+                64 logical pixels of reach; spread and blur radius clamped to
+                256 buffer pixels, and CPU cells past 4 Mi pixels skipped
+              </td>
             </tr>
             <tr>
               <td>A window's buffer</td>

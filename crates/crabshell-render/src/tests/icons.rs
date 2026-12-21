@@ -486,3 +486,143 @@ fn an_icon_that_cant_be_loaded_draws_its_fallback() {
   let neither = draw(Icon::new("not-in-any-theme").fallback("also-not-in-any-theme"));
   assert!(neither.iter().all(|&byte| byte == 0));
 }
+
+/// Standard base64 encoder for building SVG `data:` URI test fixtures.
+fn base64(bytes: &[u8]) -> String {
+  const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+  for chunk in bytes.chunks(3) {
+    let b0 = chunk[0];
+    let b1 = *chunk.get(1).unwrap_or(&0);
+    let b2 = *chunk.get(2).unwrap_or(&0);
+    out.push(TABLE[(b0 >> 2) as usize] as char);
+    out.push(TABLE[(((b0 & 0x03) << 4) | (b1 >> 4)) as usize] as char);
+    out.push(if chunk.len() > 1 {
+      TABLE[(((b1 & 0x0f) << 2) | (b2 >> 6)) as usize] as char
+    } else {
+      '='
+    });
+    out.push(if chunk.len() > 2 {
+      TABLE[(b2 & 0x3f) as usize] as char
+    } else {
+      '='
+    });
+  }
+  out
+}
+
+/// Encodes an all-transparent `width` by `height` RGBA PNG in memory.
+fn encode_png(width: u32, height: u32) -> Vec<u8> {
+  let mut bytes = Vec::new();
+  let mut encoder = png::Encoder::new(&mut bytes, width, height);
+  encoder.set_color(png::ColorType::Rgba);
+  encoder.set_depth(png::BitDepth::Eight);
+  let mut writer = encoder.write_header().expect("write the PNG header");
+  writer
+    .write_image_data(&vec![0; width as usize * height as usize * 4])
+    .expect("write the PNG pixels");
+  writer.finish().expect("finish the PNG");
+  bytes
+}
+
+#[test]
+fn svg_data_uris_are_capped() {
+  let embed = |mime: &str, encoded: &str| {
+    format!(
+      "<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16'>\
+       <image width='16' height='16' href='data:{mime};base64,{encoded}'/></svg>"
+    )
+  };
+  // A small valid embedded PNG is still accepted.
+  let small = embed("image/png", &base64(&encode_png(4, 4)));
+  assert!(crate::icons::svg_tree(small.as_bytes()).is_ok());
+
+  // An embedded PNG wider than MAX_SIDE is refused before resvg keeps it.
+  let wide = embed(
+    "image/png",
+    &base64(&encode_png(crate::images::MAX_SIDE + 1, 1)),
+  );
+  assert!(
+    crate::icons::svg_tree(wide.as_bytes()).is_err(),
+    "oversized PNG data URI must be refused"
+  );
+
+  // Gzipped SVGZ is refused both at top level and inside a data URI.
+  assert!(
+    crate::icons::svg_tree(&[0x1f, 0x8b, 0x08, 0x00]).is_err(),
+    "top-level SVGZ must be refused"
+  );
+  let svgz = embed("image/svg+xml", &base64(&[0x1f, 0x8b, 0x08, 0x00]));
+  assert!(
+    crate::icons::svg_tree(svgz.as_bytes()).is_err(),
+    "embedded SVGZ data URI must be refused"
+  );
+
+  // Deeply nested SVG data URIs are refused.
+  let mut nested = String::from(
+    "<svg xmlns='http://www.w3.org/2000/svg' width='4' height='4'><rect width='4' height='4'/></svg>",
+  );
+  for _ in 0..6 {
+    nested = embed("image/svg+xml", &base64(nested.as_bytes()));
+  }
+  assert!(
+    crate::icons::svg_tree(nested.as_bytes()).is_err(),
+    "deeply nested SVG data URI must be refused"
+  );
+
+  // Too many embedded data URI images in one SVG are refused.
+  let leaf = base64(
+    b"<svg xmlns='http://www.w3.org/2000/svg' width='4' height='4'><rect width='4' height='4'/></svg>",
+  );
+  let mut many = String::from("<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16'>");
+  for _ in 0..40 {
+    many.push_str(&format!(
+      "<image width='4' height='4' href='data:image/svg+xml;base64,{leaf}'/>"
+    ));
+  }
+  many.push_str("</svg>");
+  assert!(
+    crate::icons::svg_tree(many.as_bytes()).is_err(),
+    "too many embedded data URI images must be refused"
+  );
+
+  // Cumulative embedded raster pixel budget is checked before decoding the
+  // overflowing embed: five valid 2048x2048 PNGs (20,971,520 px) followed by
+  // a truncated 2048x2048 PNG header (+4,194,304 > 24,000,000 px) must fail
+  // on the pixel budget before attempting to decode the truncated body.
+  let tile_png = encode_png(2048, 2048);
+  let tile_b64 = base64(&tile_png);
+  // Keep PNG signature, IHDR, and the start of IDAT so `read_info` succeeds
+  // while decoding the truncated body would fail.
+  let truncated_b64 = base64(&tile_png[..45]);
+  let mut over_budget =
+    String::from("<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16'>");
+  for _ in 0..5 {
+    over_budget.push_str(&format!(
+      "<image width='4' height='4' href='data:image/png;base64,{tile_b64}'/>"
+    ));
+  }
+  over_budget.push_str(&format!(
+    "<image width='4' height='4' href='data:image/png;base64,{truncated_b64}'/>"
+  ));
+  over_budget.push_str("</svg>");
+  let error = crate::icons::svg_tree(over_budget.as_bytes())
+    .expect_err("cumulative raster pixels past MAX_PIXELS must be refused");
+  assert!(
+    error.contains("exceed") && error.contains("pixels"),
+    "expected pixel-budget refusal before decode, got: {error}"
+  );
+}
+
+#[test]
+fn an_oversized_icon_side_is_refused() {
+  let source = crate::images::Encoded::File(fixture("shapes.svg"));
+  assert!(
+    crate::icons::rasterize(&source, 5000).is_err(),
+    "5000x5000 icon exceeds MAX_PIXELS"
+  );
+  assert!(
+    crate::icons::rasterize(&source, crate::images::MAX_SIDE + 1).is_err(),
+    "icon wider than MAX_SIDE must be refused"
+  );
+}

@@ -284,12 +284,15 @@ Icon::new(IconSource::Bytes(include_bytes!("../assets/logo.svg")))  // an SVG or
         </p>
         <pre><code class="rs">Icon::new("battery-good-symbolic").size(16).tint(TEXT)</code></pre>
         <p>
-          Icon files have limits. An SVG may be up to 1 MiB, can't pull in
-          outside files and can't use filters such as a blur or drop shadow. A
-          PNG may be up to 4 MiB and 1024 pixels a side. XPM icons are skipped.
-          A file past a limit, or one that doesn't decode, is logged once and
-          not drawn. Some apps ship such icons: Btrfs Assistant, Protontricks
-          and Winetricks use SVG filters.
+          Icon files have limits. An SVG may be up to 1 MiB, can't be compressed
+          SVGZ, can't pull in outside files, can't use filters such as a blur or
+          drop shadow, and caps embedded <code>data:</code> images at 32 embeds,
+          4 nested SVG levels, and the raster image limits. A PNG may be up to 4
+          MiB and 1024 pixels a side, and drawn icon sizes stay within 8192
+          pixels a side and 24 million pixels. XPM icons are skipped. A file
+          past a limit, or one that doesn't decode, is logged once and not
+          drawn. Some apps ship such icons: Btrfs Assistant, Protontricks and
+          Winetricks use SVG filters.
         </p>
         <p>
           <code>fallback</code> draws in place of an icon the theme lacks or
@@ -386,9 +389,11 @@ Icon::new(IconSource::pixels(VOLUME, INK)).size(14).tint(move || Some(accent.get
           interlaced PNG whole first, with a 96 MiB limit. For example, an 8K
           interlaced PNG at 7680×4320 with four bytes per pixel needs about 127
           MiB before shrinking, so Crabshell refuses it. Exporting it without
-          interlacing allows row-by-row decoding. A GIF can be up to 8192 pixels
-          a side and 24 million pixels. Crabshell logs a load failure once and
-          keeps the previous image.
+          interlacing allows row-by-row decoding. A GIF and any drawn image box
+          stay within 8192 pixels a side and 24 million pixels. SVG images may
+          be up to 4 MiB with the same filter, SVGZ, and embedded
+          <code>data:</code> limits as SVG icons. Crabshell logs a load failure
+          once and keeps the previous image.
         </p>
         <p>
           Files past 64 KiB, pictures drawn larger than 256 by 256 pixels and

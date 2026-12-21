@@ -101,9 +101,7 @@ pub(crate) fn frames_within(
   if still(source, filters) {
     return filtered(source, size, fit, filters, scale).map(Frames::still);
   }
-  if size.0 == 0 || size.1 == 0 {
-    return Err(String::from("an image with no pixels"));
-  }
+  check(size.0, size.1)?;
   let data = source.read(MAX_BYTES)?;
   let mut gif = Gif::open(&data)?;
   let canvas_pixels = u64::from(gif.width) * u64::from(gif.height);
