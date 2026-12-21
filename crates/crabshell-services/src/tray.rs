@@ -51,6 +51,16 @@ const MAX_PIXMAP_SIDE: i32 = 512;
 /// set of sizes from 16 to 256 px.
 const MAX_PIXMAP_BYTES: usize = 512 * 512 * 4;
 
+/// The most tray items kept, in registration order.
+const MAX_ITEMS: usize = 64;
+
+/// The longest text kept for a tray item field or menu label, in bytes.
+pub(super) const MAX_TEXT: usize = 4096;
+
+/// The longest path kept for a tray item's object path, theme directory,
+/// or menu path, in bytes.
+const MAX_PATH: usize = 4096;
+
 /// Whether a tray item wants to be seen.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -548,6 +558,9 @@ impl Service {
     if state.entries.iter().any(|entry| entry.id == id) {
       return;
     }
+    if state.entries.len() >= MAX_ITEMS {
+      return tracing::warn!(id, "too many tray items; leaving one out");
+    }
     state.entries.push(Entry {
       id: id.clone(),
       bus: bus.clone(),
@@ -765,9 +778,17 @@ fn parse_service(service: &str, sender: Option<&str>) -> Option<(String, String)
     Some(at) => service.split_at(at),
     None => (service, ITEM_PATH),
   };
+  if path.len() > MAX_PATH {
+    return None;
+  }
   BusName::try_from(bus).ok()?;
   ObjectPath::try_from(path).ok()?;
   Some((bus.to_owned(), path.to_owned()))
+}
+
+/// `text` cut to [`MAX_TEXT`] bytes, at a char boundary.
+fn cut(text: &str) -> String {
+  text[..text.floor_char_boundary(MAX_TEXT)].to_owned()
 }
 
 /// An icon in the spec's `a(iiay)`: width, height and ARGB32 bytes.
@@ -824,22 +845,28 @@ impl Properties {
     };
     TrayItem {
       icon_pixmaps: pixmaps(&id, self.icon_pixmap.unwrap_or_default()),
-      app_id: self.id.unwrap_or_default(),
-      title: self.title.unwrap_or_default(),
+      app_id: cut(self.id.as_deref().unwrap_or_default()),
+      title: cut(self.title.as_deref().unwrap_or_default()),
       status,
-      icon_name: self.icon_name.unwrap_or_default(),
-      attention_icon_name: self.attention_icon_name.unwrap_or_default(),
-      icon_theme_path: self.icon_theme_path.unwrap_or_default(),
-      tooltip: self
-        .tool_tip
-        .map(|(_, _, title, _)| title)
+      icon_name: cut(self.icon_name.as_deref().unwrap_or_default()),
+      attention_icon_name: cut(self.attention_icon_name.as_deref().unwrap_or_default()),
+      // A cut path would point to a different directory or D-Bus object.
+      icon_theme_path: self
+        .icon_theme_path
+        .filter(|path| path.len() <= MAX_PATH)
         .unwrap_or_default(),
+      tooltip: cut(
+        self
+          .tool_tip
+          .as_ref()
+          .map_or("", |(_, _, title, _)| title.as_str()),
+      ),
       item_is_menu: self.item_is_menu.unwrap_or_default(),
       // Some apps name this path for "no menu".
       menu: self
         .menu
         .map(|path| path.to_string())
-        .filter(|path| path != "/NO_DBUSMENU")
+        .filter(|path| path != "/NO_DBUSMENU" && path.len() <= MAX_PATH)
         .unwrap_or_default(),
       category,
       id,

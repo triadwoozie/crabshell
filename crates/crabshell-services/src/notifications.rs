@@ -525,19 +525,28 @@ impl Kept {
   /// The notification, within the caps of one that arrives, since the
   /// file it came from is outside data.
   fn notification(self) -> Notification {
-    use server::{MAX_ACTIONS, MAX_BODY, MAX_SUMMARY, MAX_TEXT, cut, cut_markup};
+    use server::{MAX_ACTIONS, MAX_BODY, MAX_PATH, MAX_SUMMARY, MAX_TEXT, cut, cut_markup};
 
     let text = |text: &str| cut(text, MAX_TEXT);
+    let app_icon = text(&self.app_icon);
     let actions = self.actions.iter().take(MAX_ACTIONS);
     let image = match self.image {
-      Some(Image::Name(name)) => Some(IconSource::Name(name)),
-      Some(Image::File(path)) => Some(IconSource::File(path)),
-      None => IconSource::parse(&self.app_icon),
+      Some(Image::Name(name))
+        if !name.is_empty() && !name.contains('/') && name.len() <= MAX_PATH =>
+      {
+        Some(IconSource::Name(name))
+      }
+      Some(Image::File(path))
+        if path.is_absolute() && path.as_os_str().as_encoded_bytes().len() <= MAX_PATH =>
+      {
+        Some(IconSource::File(path))
+      }
+      Some(_) | None => IconSource::parse(&app_icon),
     };
     Notification {
       id: self.id,
       app_name: text(&self.app_name),
-      app_icon: text(&self.app_icon),
+      app_icon,
       summary: cut(&self.summary, MAX_SUMMARY),
       body: cut_markup(&self.body, MAX_BODY),
       actions: actions

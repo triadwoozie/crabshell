@@ -123,6 +123,20 @@ pub(crate) fn apply(props: &mut Props, changed: Props, dropped: Vec<String>) {
   props.extend(changed);
 }
 
+/// `props` with `dropped` taken out and only the `changed` entries
+/// `keep` accepts set.
+pub(crate) fn apply_filtered(
+  props: &mut Props,
+  changed: Props,
+  dropped: Vec<String>,
+  mut keep: impl FnMut(&str) -> bool,
+) {
+  for name in dropped {
+    props.remove(&name);
+  }
+  props.extend(changed.into_iter().filter(|(name, _)| keep(name)));
+}
+
 /// The property `name` as a `T`, or `None` when it is missing or of
 /// another type.
 pub(crate) fn get<'a, T>(props: &'a Props, name: &str) -> Option<T>

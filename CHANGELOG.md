@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Capped D-Bus notification `image-path` hints and restored image paths/names at 4 KiB, tray registrations at 64 items with 4 KiB text/path/menu-label caps, concurrent `Audio::play_sound` playback at 8 streams, and filtered retained D-Bus properties in MPRIS, BlueZ, and NetworkManager in `crabshell-services`.
 - Capped SVG `data:` URI decoding (refusing compressed SVGZ and capping embedded count, nesting depth, and decoded raster pixels), destination pixmaps (8192 px a side, 24 million pixels), and content/canvas shadow blur and cell layers (256 buffer px radius, 4 Mi pixel cell limit) in `crabshell-render`.
 - Added a content-hashed binary cache (`~/.cache/crabshell/bins/`, controlled by `CRABSHELL_BIN_CACHE_MAX`, default 6) in `crabshell-cli` so repeat config switches with `crabshell use` or `--restore` skip Cargo and reload in under a second.
 - Changed `crabshell-cli`'s dev profile to compile the config crate at `opt-level = 0` while keeping dependencies at `opt-level = "s"` and the hot rasterization, image-decoding, and glyph crates at `opt-level = 3`, cutting cold full-config rebuilds by about 3x without slowing incremental edits.

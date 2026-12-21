@@ -31,8 +31,7 @@ use crabshell_ui::{Cx, IntoProp, OnScreen};
 use zbus::export::futures_core::Stream;
 use zbus::message::Type as Kind;
 use zbus::{
-  Array, Connection, DynamicType, Message, MessageStream, ObjectPath, OwnedObjectPath,
-  OwnedVariant, Variant,
+  Connection, DynamicType, Message, MessageStream, OwnedObjectPath, OwnedVariant, Variant,
 };
 
 use crate::Shared;
@@ -52,6 +51,30 @@ const MAX_PLAYERS: usize = 32;
 const MAX_ARTISTS: usize = 32;
 /// The longest text kept, in bytes.
 const MAX_TEXT: usize = 4096;
+
+/// The properties this service reads, by interface: any other is dropped
+/// on receipt so a player's extra fields or blobs aren't kept in RAM.
+fn read_prop(interface: &str, name: &str) -> bool {
+  match interface {
+    ROOT => matches!(name, "Identity" | "DesktopEntry"),
+    PLAYER => matches!(
+      name,
+      "PlaybackStatus"
+        | "Metadata"
+        | "CanPlay"
+        | "CanPause"
+        | "CanGoNext"
+        | "CanGoPrevious"
+        | "CanSeek"
+        | "CanControl"
+        | "Volume"
+        | "Shuffle"
+        | "LoopStatus"
+        | "Rate"
+    ),
+    _ => false,
+  }
+}
 
 /// Whether a player plays, from MPRIS's `PlaybackStatus`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -163,78 +186,231 @@ impl Player {
     self.length.map_or(position, |length| position.min(length))
   }
 
-  fn from_props(
-    id: String,
-    (root, props): &(Props, Props),
-    position: Duration,
-    at: Instant,
-  ) -> Player {
-    let metadata = metadata(props);
-    let flag = |name| dbus::get(props, name).unwrap_or(false);
+  fn from_props(id: String, props: &PlayerProps, position: Duration, at: Instant) -> Player {
     Player {
       id,
-      identity: text(root, "Identity"),
-      desktop_entry: text(root, "DesktopEntry"),
-      status: match dbus::get::<&str>(props, "PlaybackStatus") {
-        Some("Playing") => PlaybackStatus::Playing,
-        Some("Paused") => PlaybackStatus::Paused,
-        _ => PlaybackStatus::Stopped,
-      },
-      title: Some(text(&metadata, "xesam:title"))
-        .filter(|title| !title.trim().is_empty())
-        .unwrap_or_else(|| {
-          title_from_url(dbus::get::<&str>(&metadata, "xesam:url").unwrap_or_default())
-        }),
-      artists: dbus::get::<&Array>(&metadata, "xesam:artist").map_or(Vec::new(), |artists| {
-        let names = artists
-          .inner()
-          .iter()
-          .filter_map(|name| <&str>::try_from(name).ok());
-        names.take(MAX_ARTISTS).map(cut).collect()
-      }),
-      album: text(&metadata, "xesam:album"),
-      // A cut URL would point somewhere else.
-      art_url: dbus::get::<&str>(&metadata, "mpris:artUrl")
-        .filter(|url| url.len() <= MAX_TEXT)
-        .unwrap_or_default()
-        .to_owned(),
-      // Some players say 0 for a stream.
-      length: metadata
-        .get("mpris:length")
-        .and_then(|length| micros(length))
-        .filter(|length| !length.is_zero()),
-      can_play: flag("CanPlay"),
-      can_pause: flag("CanPause"),
-      can_go_next: flag("CanGoNext"),
-      can_go_previous: flag("CanGoPrevious"),
-      can_seek: flag("CanSeek"),
-      can_control: flag("CanControl"),
-      volume: dbus::get::<f64>(props, "Volume").filter(|volume| volume.is_finite()),
-      shuffle: dbus::get(props, "Shuffle"),
-      loop_status: dbus::get::<&str>(props, "LoopStatus").and_then(LoopStatus::parse),
-      rate: dbus::get::<f64>(props, "Rate")
-        .filter(|rate| rate.is_finite())
-        .unwrap_or(1.0),
+      identity: props.identity.clone(),
+      desktop_entry: props.desktop_entry.clone(),
+      status: props.status,
+      title: props.track.title.clone(),
+      artists: props.track.artists.clone(),
+      album: props.track.album.clone(),
+      art_url: props.track.art_url.clone(),
+      length: props.track.length,
+      can_play: props.can_play,
+      can_pause: props.can_pause,
+      can_go_next: props.can_go_next,
+      can_go_previous: props.can_go_previous,
+      can_seek: props.can_seek,
+      can_control: props.can_control,
+      volume: props.volume,
+      shuffle: props.shuffle,
+      loop_status: props.loop_status,
+      rate: props.rate,
       position,
       position_known_at: at,
     }
   }
 }
 
-/// The track's `Metadata`, an `a{sv}`, or nothing when it is of another
-/// type.
-fn metadata(props: &Props) -> Props {
-  let metadata = props
-    .get("Metadata")
-    .and_then(|value| value.try_clone().ok());
-  metadata
-    .and_then(|value| Props::try_from(value).ok())
-    .unwrap_or_default()
+/// The bounded subset of `Metadata` fields this service reads.
+#[derive(Default)]
+struct TrackMeta {
+  track_id: Option<OwnedObjectPath>,
+  title: String,
+  artists: Vec<String>,
+  album: String,
+  art_url: String,
+  length: Option<Duration>,
 }
 
-/// The text `name`, cut to [`MAX_TEXT`], or `""`.
-fn text(props: &Props, name: &str) -> String {
-  cut(dbus::get::<&str>(props, name).unwrap_or_default())
+impl TrackMeta {
+  fn from_variant(value: &OwnedVariant) -> TrackMeta {
+    let Variant::Dict(dict) = &**value else {
+      return TrackMeta::default();
+    };
+    let mut track = TrackMeta::default();
+    let mut title = None;
+    let mut url = None;
+    for (key, value) in dict.iter() {
+      let (Variant::Str(key), Variant::Variant(value)) = (key, value) else {
+        continue;
+      };
+      match key.as_str() {
+        // A cut object path or URL would point elsewhere.
+        "mpris:trackid" => {
+          if let Variant::ObjectPath(path) = &**value
+            && path.len() <= MAX_TEXT
+          {
+            track.track_id = Some(OwnedObjectPath::from(path.to_owned()));
+          }
+        }
+        // Some players say 0 for a stream.
+        "mpris:length" => {
+          track.length = micros(value).filter(|length| !length.is_zero());
+        }
+        "mpris:artUrl" => {
+          if let Variant::Str(art) = &**value
+            && art.len() <= MAX_TEXT
+          {
+            track.art_url = art.as_str().to_owned();
+          }
+        }
+        "xesam:title" => {
+          if let Variant::Str(text) = &**value {
+            title = Some(cut(text.as_str()));
+          }
+        }
+        "xesam:url" => {
+          if let Variant::Str(text) = &**value {
+            url = Some(text.as_str());
+          }
+        }
+        "xesam:artist" => {
+          if let Variant::Array(artists) = &**value {
+            track.artists = artists
+              .inner()
+              .iter()
+              .filter_map(|name| <&str>::try_from(name).ok())
+              .take(MAX_ARTISTS)
+              .map(cut)
+              .collect();
+          }
+        }
+        "xesam:album" => {
+          if let Variant::Str(album) = &**value {
+            track.album = cut(album.as_str());
+          }
+        }
+        _ => {}
+      }
+    }
+    track.title = title
+      .filter(|title| !title.trim().is_empty())
+      .unwrap_or_else(|| title_from_url(url.unwrap_or_default()));
+    track
+  }
+}
+
+/// Only the `org.mpris.MediaPlayer2` and `Player` properties this service
+/// reads, already parsed and capped, so raw D-Bus variants aren't kept.
+struct PlayerProps {
+  identity: String,
+  desktop_entry: String,
+  status: PlaybackStatus,
+  track: TrackMeta,
+  can_play: bool,
+  can_pause: bool,
+  can_go_next: bool,
+  can_go_previous: bool,
+  can_seek: bool,
+  can_control: bool,
+  volume: Option<f64>,
+  shuffle: Option<bool>,
+  loop_status: Option<LoopStatus>,
+  rate: f64,
+}
+
+impl Default for PlayerProps {
+  fn default() -> PlayerProps {
+    PlayerProps {
+      identity: String::new(),
+      desktop_entry: String::new(),
+      status: PlaybackStatus::Stopped,
+      track: TrackMeta::default(),
+      can_play: false,
+      can_pause: false,
+      can_go_next: false,
+      can_go_previous: false,
+      can_seek: false,
+      can_control: false,
+      volume: None,
+      shuffle: None,
+      loop_status: None,
+      rate: 1.0,
+    }
+  }
+}
+
+impl PlayerProps {
+  fn from_dbus(root: &Props, player: &Props) -> PlayerProps {
+    let mut props = PlayerProps::default();
+    props.apply_root(root, &[]);
+    props.apply_player(player, &[]);
+    props
+  }
+
+  fn apply_root(&mut self, changed: &Props, dropped: &[String]) {
+    for name in dropped {
+      match name.as_str() {
+        "Identity" => self.identity.clear(),
+        "DesktopEntry" => self.desktop_entry.clear(),
+        _ => {}
+      }
+    }
+    for (name, value) in changed {
+      match name.as_str() {
+        "Identity" => self.identity = text_value(value),
+        "DesktopEntry" => self.desktop_entry = text_value(value),
+        _ => {}
+      }
+    }
+  }
+
+  fn apply_player(&mut self, changed: &Props, dropped: &[String]) {
+    for name in dropped {
+      match name.as_str() {
+        "PlaybackStatus" => self.status = PlaybackStatus::Stopped,
+        "Metadata" => self.track = TrackMeta::default(),
+        "CanPlay" => self.can_play = false,
+        "CanPause" => self.can_pause = false,
+        "CanGoNext" => self.can_go_next = false,
+        "CanGoPrevious" => self.can_go_previous = false,
+        "CanSeek" => self.can_seek = false,
+        "CanControl" => self.can_control = false,
+        "Volume" => self.volume = None,
+        "Shuffle" => self.shuffle = None,
+        "LoopStatus" => self.loop_status = None,
+        "Rate" => self.rate = 1.0,
+        _ => {}
+      }
+    }
+    for (name, value) in changed {
+      match name.as_str() {
+        "PlaybackStatus" => {
+          self.status = match <&str>::try_from(value).ok() {
+            Some("Playing") => PlaybackStatus::Playing,
+            Some("Paused") => PlaybackStatus::Paused,
+            _ => PlaybackStatus::Stopped,
+          };
+        }
+        "Metadata" => self.track = TrackMeta::from_variant(value),
+        "CanPlay" => self.can_play = bool::try_from(value).unwrap_or(false),
+        "CanPause" => self.can_pause = bool::try_from(value).unwrap_or(false),
+        "CanGoNext" => self.can_go_next = bool::try_from(value).unwrap_or(false),
+        "CanGoPrevious" => self.can_go_previous = bool::try_from(value).unwrap_or(false),
+        "CanSeek" => self.can_seek = bool::try_from(value).unwrap_or(false),
+        "CanControl" => self.can_control = bool::try_from(value).unwrap_or(false),
+        "Volume" => self.volume = f64::try_from(value).ok().filter(|v| v.is_finite()),
+        "Shuffle" => self.shuffle = bool::try_from(value).ok(),
+        "LoopStatus" => {
+          self.loop_status = <&str>::try_from(value).ok().and_then(LoopStatus::parse);
+        }
+        "Rate" => {
+          self.rate = f64::try_from(value)
+            .ok()
+            .filter(|rate| rate.is_finite())
+            .unwrap_or(1.0);
+        }
+        _ => {}
+      }
+    }
+  }
+}
+
+/// `value` as a string cut to [`MAX_TEXT`], or `""`.
+fn text_value(value: &OwnedVariant) -> String {
+  cut(<&str>::try_from(value).unwrap_or_default())
 }
 
 /// A title for a track that has none, as VLC sends a file without tags:
@@ -256,9 +432,13 @@ fn title_from_url(url: &str) -> String {
     return String::new();
   };
   let name = path.rsplit('/').next().unwrap_or_default();
-  let mut bytes = Vec::with_capacity(name.len());
+  let mut bytes = Vec::with_capacity(name.len().min(MAX_TEXT));
   let mut rest = name.as_bytes();
   while let Some((&byte, after)) = rest.split_first() {
+    // Up to 3 extra bytes so a multi-byte UTF-8 char at the cap isn't split.
+    if bytes.len() >= MAX_TEXT + 3 {
+      break;
+    }
     let hex = after
       .get(..2)
       .filter(|hex| hex.iter().all(u8::is_ascii_hexdigit));
@@ -605,9 +785,9 @@ struct Entry {
   /// older reply never overwrites a newer position without cancelling a whole
   /// read.
   positions: u64,
-  /// Its `org.mpris.MediaPlayer2` and `Player` properties. `None` until
-  /// a read works.
-  props: Option<(Props, Props)>,
+  /// Its filtered `org.mpris.MediaPlayer2` and `Player` properties. `None`
+  /// until a read works.
+  props: Option<PlayerProps>,
   /// The position as last read, and when.
   position: (Duration, Instant),
 }
@@ -661,11 +841,7 @@ impl Service {
   /// The track player `id` plays, for `SetPosition`.
   fn track(&self, id: &str) -> Option<OwnedObjectPath> {
     self
-      .with_entry(id, |entry| {
-        let (_, props) = entry.props.as_ref()?;
-        let track = dbus::get::<&ObjectPath>(&metadata(props), "mpris:trackid")?.to_owned();
-        Some(OwnedObjectPath::from(track))
-      })
+      .with_entry(id, |entry| entry.props.as_ref()?.track.track_id.clone())
       .flatten()
   }
 
@@ -762,8 +938,9 @@ impl Service {
         zbus::Result::Ok((root, props))
       };
       let (publish, retry) = match all.await {
-        Ok(props) => {
-          let position = props.1.get("Position").and_then(|at| micros(at));
+        Ok((root, player)) => {
+          let position = player.get("Position").and_then(|at| micros(at));
+          let props = PlayerProps::from_dbus(&root, &player);
           service
             .with_entry(&id, |entry| {
               if entry.read != read {
@@ -874,6 +1051,11 @@ impl Service {
       if interface != ROOT && interface != PLAYER {
         return;
       }
+      let relevant = changed
+        .keys()
+        .chain(&dropped)
+        .any(|name| read_prop(&interface, name));
+      let dropped_read = dropped.iter().any(|name| read_prop(&interface, name));
       let moved = interface == PLAYER
         && ["PlaybackStatus", "Rate", "Metadata"]
           .iter()
@@ -883,19 +1065,27 @@ impl Service {
         Read,
         Position,
       }
+      let mut publish = false;
       for id in ids {
         let action = self
           .with_entry(&id, |entry| {
+            // The first read failed before the player exported its object; now
+            // that it emits signals, read it whole.
+            if entry.props.is_none() {
+              if entry.reading != Reading::Idle {
+                entry.reading = Reading::Stale;
+                return Action::None;
+              }
+              return Action::Read;
+            }
+            if !relevant {
+              return Action::None;
+            }
             // A read under way may have missed this change: read again when it
             // finishes, rather than dropping or overwriting it.
             if entry.reading != Reading::Idle {
               entry.reading = Reading::Stale;
               return Action::None;
-            }
-            // The first read failed before the player exported its object; now
-            // that it emits signals, read it whole.
-            if entry.props.is_none() {
-              return Action::Read;
             }
             // Where it got to under the old status and rate stands until
             // the new position is read.
@@ -905,17 +1095,17 @@ impl Service {
               let player = Player::from_props(entry.id.clone(), props, position, at);
               entry.position = (player.position_at(now), now);
             }
-            let Some((root, props)) = &mut entry.props else {
+            let Some(props) = &mut entry.props else {
               return Action::None;
             };
-            let props = match interface.as_str() {
-              ROOT => root,
-              PLAYER => props,
+            match interface.as_str() {
+              ROOT => props.apply_root(&changed, &dropped),
+              PLAYER => props.apply_player(&changed, &dropped),
               _ => return Action::None,
-            };
-            dbus::apply(props, changed.clone(), dropped.clone());
+            }
+            publish = true;
             // A player that only says a property changed is read whole.
-            if !dropped.is_empty() {
+            if dropped_read {
               Action::Read
             } else if moved {
               Action::Position
@@ -930,7 +1120,10 @@ impl Service {
           Action::None => {}
         }
       }
-      return self.publish();
+      if publish {
+        self.publish();
+      }
+      return;
     }
     let member = header.member().map(|member| member.as_str());
     let seeked = header.interface().map(|interface| interface.as_str()) == Some(PLAYER)

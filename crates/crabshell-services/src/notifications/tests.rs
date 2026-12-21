@@ -1822,3 +1822,65 @@ fn a_reload_keeps_a_held_popup_with_its_time_left_counting() {
   assert_eq!(whole, Duration::from_millis(900));
   shell.run_until(Instant::now() + Duration::from_millis(10));
 }
+
+#[test]
+fn image_path_hints_and_restored_images_are_capped_at_4_kib() {
+  let bus = PrivateBus::start();
+  let (mut shell, notifications, app) = serve(&bus, online(&bus));
+
+  let fit = format!("/{}", "a".repeat(4095));
+  let too_long = format!("/{}", "a".repeat(4096));
+
+  let mut ok = note("fit");
+  ok.hints = vec![("image-path", Variant::from(fit.clone()))];
+  let id_ok = notify(&mut shell, &app, ok).expect("an id");
+
+  let mut over = note("over");
+  over.app_icon = "mail-unread";
+  over.hints = vec![("image-path", Variant::from(too_long.clone()))];
+  let id_over = notify(&mut shell, &app, over).expect("an id");
+
+  let mut legacy = note("legacy");
+  legacy.hints = vec![("image_path", Variant::from(too_long.clone()))];
+  let id_legacy = notify(&mut shell, &app, legacy).expect("an id");
+
+  let list = notifications.list();
+  wait_for(&mut shell, "three notifications", || {
+    ids(list) == [id_ok, id_over, id_legacy]
+  });
+  let shown = list.get_untracked();
+  assert_eq!(shown[0].image, Some(IconSource::File(fit.into())));
+  assert_eq!(
+    shown[1].image,
+    Some(IconSource::Name("mail-unread".to_owned()))
+  );
+  assert_eq!(shown[2].image, None);
+
+  // Restored state enforces the same 4 KiB path/name cap and cuts app_icon
+  // before falling back to IconSource::parse.
+  let shell = Harness::new(offline());
+  let mut over_file = kept(1, "over-file".into(), false);
+  over_file["app_icon"] = "mail-unread".into();
+  over_file["image"] = serde_json::json!({ "File": too_long });
+  let mut rel_file = kept(2, "rel-file".into(), false);
+  rel_file["image"] = serde_json::json!({ "File": "relative/icon.png" });
+  let mut over_name = kept(3, "over-name".into(), false);
+  over_name["image"] = serde_json::json!({ "Name": "n".repeat(4097) });
+  let mut long_app = kept(4, "long-app".into(), false);
+  long_app["app_icon"] = "x".repeat(300).into();
+  let saved = serde_json::json!({
+    "next_id": 5,
+    "history": [over_file, rel_file, over_name, long_app],
+    "showing": [],
+  });
+  crate::restore_state(&shell.cx, serde_json::json!({ "notifications": saved }));
+  let restored = shell.cx.notifications().list().get_untracked();
+  assert_eq!(restored.len(), 4);
+  assert_eq!(
+    restored[0].image,
+    Some(IconSource::Name("mail-unread".to_owned()))
+  );
+  assert_eq!(restored[1].image, None);
+  assert_eq!(restored[2].image, None);
+  assert_eq!(restored[3].image, Some(IconSource::Name("x".repeat(256))));
+}

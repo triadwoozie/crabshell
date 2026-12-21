@@ -125,6 +125,22 @@ impl Audio {
     let Some(service) = &self.service else {
       return tracing::debug!("no audio service: no sound");
     };
+    {
+      let pulse = service.pulse.borrow();
+      let full = match pulse.as_ref() {
+        Some(pulse) if pulse.intro.is_some() => {
+          (pulse.sounds.len() >= MAX_SOUNDS).then(|| format!("{MAX_SOUNDS} sounds already play"))
+        }
+        Some(pulse) if pulse.down => None,
+        _ if service.shared.config.audio.is_some() => (service.waiting_sounds.borrow().len()
+          >= MAX_WAITING)
+          .then(|| format!("{MAX_WAITING} sounds already wait for the audio server")),
+        _ => None,
+      };
+      if let Some(why) = full {
+        return tracing::info!(path = %path.display(), why, "a sound didn't play");
+      }
+    }
     let sound = read(path).and_then(|bytes| {
       let wav = parse(&bytes)?;
       Ok((bytes, wav))
@@ -186,6 +202,9 @@ impl AudioService {
 /// The sounds already logged as unplayable.
 pub(super) type BadSounds = HashSet<PathBuf>;
 
+/// The most sounds that play at once.
+const MAX_SOUNDS: usize = 8;
+
 /// The most sounds that wait for the audio server to connect.
 const MAX_WAITING: usize = 4;
 
@@ -229,6 +248,9 @@ impl Drop for Playing {
 impl Pulse {
   /// Starts playing `wav`, from `bytes`, or says why it can't.
   fn play(&mut self, bytes: Vec<u8>, wav: Wav) -> Result<(), String> {
+    if self.sounds.len() >= MAX_SOUNDS {
+      return Err(format!("{MAX_SOUNDS} sounds already play"));
+    }
     let lock = Locked::new(&mut self.mainloop);
     let context = self
       .context

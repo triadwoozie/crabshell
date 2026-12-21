@@ -288,3 +288,35 @@ fn sounds_waiting_for_a_server_that_isnt_there_are_dropped_and_logged() {
   let logs = logs_of(|| shell.cx.audio().play_sound(&path));
   assert!(logs.contains("there is no audio server"), "{logs}");
 }
+
+#[test]
+fn at_most_eight_sounds_play_at_once() {
+  let _one = libpulse_shared();
+  let fake = FakePulse::new("cap-sounds");
+  let (shell, mut client) = connected(&fake);
+  let dir = TempDir::new();
+  let path = beep(&dir);
+  let audio = shell.cx.audio();
+  let logs = logs_of(|| {
+    for _ in 0..9 {
+      audio.play_sound(&path);
+    }
+  });
+  assert!(logs.contains("8 sounds already play"), "{logs}");
+  assert_eq!(sounds(&shell), 8);
+  let count_streams = |client: &mut super::Client| {
+    client
+      .command_numbers()
+      .into_iter()
+      .filter(|&c| c == CREATE_PLAYBACK_STREAM)
+      .count()
+  };
+  assert_eq!(count_streams(&mut client), 8);
+
+  // Finishing one frees a slot for another sound.
+  shell.send(super::Event::SoundDone(0));
+  assert_eq!(sounds(&shell), 7);
+  audio.play_sound(&path);
+  assert_eq!(sounds(&shell), 8);
+  assert_eq!(count_streams(&mut client), 1);
+}

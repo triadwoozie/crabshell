@@ -1176,3 +1176,81 @@ fn discovery_restarts_when_bluez_comes_back_and_skips_stop_if_ended_externally()
   shell.settle();
   assert_eq!(calls_to(&again, "StopDiscovery", HCI0), 0);
 }
+
+#[test]
+fn unread_bluetooth_properties_are_not_retained() {
+  let bus = PrivateBus::start();
+  let mut shell = Harness::new(online(&bus));
+  let bluez = fake_bluez(&mut shell, &bus);
+  bluez.add(
+    HCI0,
+    ADAPTER,
+    &[
+      ("Alias", Variant::from("host")),
+      ("Address", Variant::from("00:11:22:33:44:55")),
+      ("Powered", Variant::from(true)),
+      ("Modalias", Variant::from("usb:v1D6Bp0246d0548")),
+    ],
+  );
+  bluez.add(
+    HEADSET,
+    DEVICE,
+    &[
+      ("Adapter", path(HCI0)),
+      ("Address", Variant::from("AA:BB:CC:DD:EE:01")),
+      ("Name", Variant::from("Headset")),
+      ("RSSI", Variant::from(-55i16)),
+      ("TxPower", Variant::from(4i16)),
+    ],
+  );
+  let extra_keys: Vec<String> = (0..500).map(|n| format!("Unused{n}")).collect();
+  let mut battery_props: Vec<(&str, Variant<'_>)> = vec![
+    ("Percentage", Variant::from(80u8)),
+    ("UnusedBattery", Variant::from("blob")),
+  ];
+  for key in &extra_keys {
+    battery_props.push((key.as_str(), Variant::from(1u8)));
+  }
+  bluez.add(HEADSET, BATTERY, &battery_props);
+  let bt = shell.cx.bluetooth();
+  let devices = bt.devices();
+  wait_for(&mut shell, "the device", || {
+    devices.get_untracked().iter().any(|d| d.path == HEADSET)
+  });
+
+  // Unread properties arriving via PropertiesChanged are also discarded.
+  bluez.set(
+    &mut shell,
+    HEADSET,
+    DEVICE,
+    &[
+      ("RSSI", Variant::from(-40i16)),
+      ("Alias", Variant::from("Pods")),
+    ],
+  );
+  wait_for(&mut shell, "renamed device", || {
+    devices
+      .get_untracked()
+      .iter()
+      .any(|d| d.path == HEADSET && d.name == "Pods")
+  });
+
+  let service = shell
+    .cx
+    .service::<super::BluetoothService>()
+    .expect("provided");
+  let state = service.state.borrow();
+  let objects = &state.as_ref().expect("started").objects;
+  let adapter = objects[HCI0].adapter.as_ref().expect("adapter");
+  assert!(!adapter.contains_key("Modalias"));
+  let device = objects[HEADSET].device.as_ref().expect("device");
+  assert!(!device.contains_key("RSSI"));
+  assert!(!device.contains_key("TxPower"));
+  let battery = objects[HEADSET].battery.as_ref().expect("battery");
+  assert!(!battery.contains_key("UnusedBattery"));
+  assert!(
+    battery.capacity() <= 16,
+    "backing map should shrink after filtering, got capacity {}",
+    battery.capacity()
+  );
+}

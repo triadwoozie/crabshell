@@ -2039,3 +2039,77 @@ fn saved_connections_ask_the_bus_only_for_their_own_signals() {
     ]
   );
 }
+
+#[test]
+fn unread_network_properties_are_not_retained() {
+  let bus = PrivateBus::start();
+  let mut shell = Harness::new(online(&bus));
+  let nm = fake_nm(&mut shell, &bus);
+  nm.add(
+    NM_PATH,
+    NM,
+    &[
+      ("WirelessEnabled", Variant::from(true)),
+      ("Connectivity", Variant::from(4u32)),
+      ("AllDevices", paths(&[WLAN])),
+    ],
+  );
+  nm.add(
+    WLAN,
+    DEVICE,
+    &[
+      ("Interface", Variant::from("wlan0")),
+      ("DeviceType", Variant::from(2u32)),
+      ("State", Variant::from(100u32)),
+      ("Driver", Variant::from("iwlwifi")),
+    ],
+  );
+  let extra_keys: Vec<String> = (0..500).map(|n| format!("Unused{n}")).collect();
+  let mut ap_props: Vec<(&str, Variant<'_>)> = vec![
+    ("Ssid", Variant::from(b"Home".to_vec())),
+    ("Strength", Variant::from(75u8)),
+    ("LastSeen", Variant::from(12345i32)),
+  ];
+  for key in &extra_keys {
+    ap_props.push((key.as_str(), Variant::from(1u8)));
+  }
+  nm.add(HOME, ACCESS_POINT, &ap_props);
+  let net = shell.cx.network();
+  let devices = net.devices();
+  wait_for(&mut shell, "the device", || {
+    !devices.get_untracked().is_empty()
+  });
+
+  // Unread properties arriving via PropertiesChanged are not stored either.
+  nm.set(
+    &mut shell,
+    HOME,
+    ACCESS_POINT,
+    &[
+      ("LastSeen", Variant::from(99999i32)),
+      ("Strength", Variant::from(88u8)),
+    ],
+  );
+  let wifi = net.wifi_networks();
+  wait_for(&mut shell, "updated strength", || {
+    wifi.get_untracked().iter().any(|n| n.strength == 88)
+  });
+
+  let service = shell
+    .cx
+    .service::<super::NetworkService>()
+    .expect("provided");
+  let state = service.state.borrow();
+  let objects = &state.as_ref().expect("started").objects;
+  let manager = objects[NM_PATH].manager.as_ref().expect("manager");
+  assert!(!manager.contains_key("AllDevices"));
+  let dev = objects[WLAN].device.as_ref().expect("device");
+  assert!(!dev.contains_key("Driver"));
+  let ap = objects[HOME].access_point.as_ref().expect("ap");
+  assert!(!ap.contains_key("LastSeen"));
+  assert!(
+    ap.capacity() <= 16,
+    "backing map should shrink after filtering, got capacity {}",
+    ap.capacity()
+  );
+}

@@ -6,7 +6,7 @@ use std::rc::Rc;
 use serde::Deserialize;
 use zbus::{Connection, DeserializeDict, Type, as_variant};
 
-use super::{CALL_TIMEOUT, Service, bus_call};
+use super::{CALL_TIMEOUT, MAX_TEXT, Service, bus_call};
 pub use crabshell_ui::{MenuEntry, MenuToggle};
 
 pub(super) const DBUSMENU: &str = "com.canonical.dbusmenu";
@@ -334,14 +334,22 @@ pub(super) fn entries(children: Vec<Child>, left: &mut usize) -> Vec<MenuEntry> 
 
 /// `label` without the underscore before an access key; `__` is one
 /// underscore. The bar takes no keyboard input, so the keys go unused.
+/// Capped at [`MAX_TEXT`] bytes at a char boundary.
 pub(super) fn without_access_keys(label: &str) -> String {
-  let mut shown = String::with_capacity(label.len());
+  let mut shown = String::with_capacity(label.len().min(MAX_TEXT));
   let mut chars = label.chars();
   while let Some(char) = chars.next() {
-    match char {
-      '_' => shown.extend(chars.next()),
-      char => shown.push(char),
+    let next = match char {
+      '_' => match chars.next() {
+        Some(next) => next,
+        None => break,
+      },
+      char => char,
+    };
+    if shown.len() + next.len_utf8() > MAX_TEXT {
+      break;
     }
+    shown.push(next);
   }
   shown
 }

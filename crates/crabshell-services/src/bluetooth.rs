@@ -460,8 +460,10 @@ fn add(objects: &mut BTreeMap<String, Object>, path: String, interfaces: HashMap
     return tracing::debug!(path, "too many Bluetooth objects; leaving one out");
   }
   let mut object = objects.remove(&path).unwrap_or_default();
-  for (interface, props) in interfaces {
+  for (interface, mut props) in interfaces {
     if let Some(slot) = object.slot(&interface) {
+      props.retain(|name, _| read(&interface, name));
+      props.shrink_to_fit();
       *slot = Some(props);
     }
   }
@@ -841,7 +843,10 @@ impl Daemon for BluetoothService {
           .keys()
           .chain(&dropped)
           .any(|name| read(&interface, name));
-        dbus::apply(props, changed, dropped);
+        if !shown {
+          return;
+        }
+        dbus::apply_filtered(props, changed, dropped, |name| read(&interface, name));
         if adapter_changed {
           let now_discovering = dbus::get::<bool>(props, "Discovering").unwrap_or(false);
           if powered_on && matches!(state.discovery, Discovery::Failed(_)) {
@@ -854,9 +859,6 @@ impl Daemon for BluetoothService {
             state.discovery = Discovery::Failed(path);
           }
           sync = true;
-        }
-        if !shown {
-          return;
         }
       }
       self.publish();

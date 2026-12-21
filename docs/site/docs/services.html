@@ -1180,7 +1180,10 @@ Text::new(move || locale.get().strftime(&amp;clock.get(), "%A %d %B"))</code></p
           calendar's header.
         </p>
         <h2 id="sounds">Short sounds</h2>
-        <p><code>cx.audio().play_sound(path)</code> plays a WAV file once.</p>
+        <p>
+          <code>cx.audio().play_sound(path)</code> plays a WAV file once, up to
+          8 playing at once.
+        </p>
         <h2 id="more">More services</h2>
         <ul>
           <li>

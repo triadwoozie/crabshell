@@ -866,8 +866,10 @@ fn add(objects: &mut BTreeMap<String, Object>, path: String, interfaces: HashMap
     return tracing::debug!(path, "too many network objects; leaving one out");
   }
   let mut object = objects.remove(&path).unwrap_or_default();
-  for (interface, props) in interfaces {
+  for (interface, mut props) in interfaces {
     if let Some(slot) = object.slot(&interface) {
+      props.retain(|name, _| read(&interface, name));
+      props.shrink_to_fit();
       *slot = Some(props);
     }
   }
@@ -1317,11 +1319,11 @@ impl Daemon for NetworkService {
           .keys()
           .chain(&dropped)
           .any(|name| read(&interface, name));
-        dbus::apply(props, changed, dropped);
-        object.note_failure();
         if !shown {
           return;
         }
+        dbus::apply_filtered(props, changed, dropped, |name| read(&interface, name));
+        object.note_failure();
       }
       return self.publish();
     }

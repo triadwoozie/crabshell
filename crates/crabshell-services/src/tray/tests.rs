@@ -2090,3 +2090,75 @@ fn a_panicking_tray_icon_filters_is_logged_and_keeps_the_tray_running() {
   press(&window, drawn[0].0, PointerButton::Right);
   assert_eq!(window.take_popups().len(), 1);
 }
+
+#[test]
+fn tray_items_paths_strings_and_menu_labels_are_capped() {
+  // Object paths over 4 KiB are refused at registration; 4 KiB fits.
+  let fit_path = format!("/{}", "a".repeat(4095));
+  let over_path = format!("/{}", "a".repeat(4096));
+  assert!(super::parse_service(&fit_path, Some(":1.9")).is_some());
+  assert!(super::parse_service(&over_path, Some(":1.9")).is_none());
+
+  // Tray item strings are cut to 4 KiB at a char boundary; oversized paths are dropped.
+  let boundary = format!("{}é", "a".repeat(4095));
+  let props = Properties {
+    id: Some(boundary.clone()),
+    title: Some(boundary.clone()),
+    status: Some("Active".into()),
+    icon_name: Some(boundary.clone()),
+    icon_pixmap: None,
+    attention_icon_name: Some(boundary.clone()),
+    icon_theme_path: Some(over_path.clone()),
+    tool_tip: Some((String::new(), Vec::new(), boundary.clone(), String::new())),
+    item_is_menu: Some(false),
+    menu: Some(over_path.as_str().try_into().expect("an object path")),
+    category: None,
+  };
+  let item = props.into_item(":1.9/Item".into());
+  let expected = "a".repeat(4095);
+  assert_eq!(item.app_id, expected);
+  assert_eq!(item.title, expected);
+  assert_eq!(item.icon_name, expected);
+  assert_eq!(item.attention_icon_name, expected);
+  assert_eq!(item.tooltip, expected);
+  assert_eq!(item.icon_theme_path, "");
+  assert_eq!(item.menu, "");
+
+  // Menu entry labels are capped at 4 KiB at a char boundary after access-key stripping.
+  let label = without_access_keys(&format!("_{boundary}"));
+  assert_eq!(label, expected);
+  let long_underscores = without_access_keys(&format!("{}é", "__".repeat(4095)));
+  assert_eq!(long_underscores.len(), 4095);
+  assert_eq!(without_access_keys(&"__".repeat(5000)).len(), 4096);
+
+  // At most 64 items register on the watcher; the 65th is logged and skipped.
+  let bus = PrivateBus::start();
+  let mut shell = Harness::new(online(&bus));
+  let _items = shell.cx.tray().items();
+  let service = shell.cx.service::<super::Service>().expect("provided");
+  wait_for(&mut shell, "the watcher", || service.is_watcher());
+  let app = shell.block_on(bus.connect(&[]));
+  let logs = capture_logs(|| {
+    for n in 0..65 {
+      let path = format!("/Item{n}");
+      let call = app.clone();
+      shell
+        .block_on(async move {
+          call
+            .call_method(
+              Some(WATCHER),
+              WATCHER_PATH,
+              Some(WATCHER),
+              "RegisterStatusNotifierItem",
+              &path,
+            )
+            .await
+        })
+        .expect("watcher replies");
+    }
+  });
+  assert!(logs.contains("too many tray items"), "{logs}");
+  let list = registered(&mut shell, &app);
+  assert_eq!(list.len(), 64);
+  assert!(!list.iter().any(|id| id.ends_with("/Item64")));
+}

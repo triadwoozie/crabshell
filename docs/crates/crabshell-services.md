@@ -199,3 +199,10 @@ Rules settled while building the `Tray` widget (Phase 4, step 5):
 - A click opens the menu popup at once, so it grabs the pointer with the click's serial. The popup is clear and empty until the app's layout arrives. It closes once the tray stops following its opening: the app's menu went, a read failed (the first one too), or the app left. `menu_style` is the `Menu`'s style, so submenus get it too.
 - When the popup goes, the tray stops following the app's menu, unless the menu was opened again since. `open_menu` numbers each opening for that.
 - A widget doesn't know its output's scale, so pixmaps are picked for twice the icon size. An item with no icon shows `image-missing`.
+
+Rules settled while building `crabshell-services` (1.3, D-Bus and sound caps):
+
+- Notifications: `image-path` and `image_path` hints over 4 KiB are skipped (not truncated, since a cut path points elsewhere) and logged at debug. Restored `Kept` notifications enforce the same 4 KiB cap on `Image::Name` (non-empty, without `/`) and `Image::File` (absolute only), and cut `app_icon` before falling back to `IconSource::parse`.
+- Tray: at most 64 items are kept in registration order; registrations past 64 are logged and skipped, and object paths over 4 KiB are refused. Item strings (`app_id`, `title`, `icon_name`, `attention_icon_name`, `tooltip`) and menu entry labels are cut to 4 KiB at a UTF-8 character boundary; `icon_theme_path` and `menu` paths over 4 KiB are dropped.
+- MPRIS, BlueZ and NetworkManager: unread D-Bus properties are dropped on `GetAll`/`GetManagedObjects`, `InterfacesAdded` and `PropertiesChanged` instead of being kept in memory. MPRIS parses and caps its retained fields (dropping extra `Metadata` keys and `mpris:trackid` paths over 4 KiB) and ignores `PropertiesChanged` signals that touch only unread properties.
+- Sound: at most 8 `Audio::play_sound` playback streams run at once (checked before reading the file and in `Pulse::play`), in addition to the 4-sound pre-connect queue.

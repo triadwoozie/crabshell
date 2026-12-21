@@ -19,6 +19,8 @@ pub(super) const MAX_SUMMARY: usize = 1024;
 pub(super) const MAX_BODY: usize = 4 * 1024;
 /// The most bytes kept of every other string: names, icons and actions.
 pub(super) const MAX_TEXT: usize = 256;
+/// The longest image path or icon name kept from a hint, in bytes.
+pub(super) const MAX_PATH: usize = 4 * 1024;
 pub(super) const MAX_ACTIONS: usize = 16;
 /// The largest picture side kept, the same as tray pixmaps'.
 const MAX_IMAGE_SIDE: i32 = 512;
@@ -161,7 +163,15 @@ fn notification(args: NotifyArgs<'_>, markup: bool) -> (u32, Notification) {
     _ => None,
   };
   let file = |key: &str| match hints.get(key) {
-    Some(Hint::Text(path)) => IconSource::parse(path),
+    Some(Hint::Text(path)) if path.len() <= MAX_PATH => IconSource::parse(path),
+    Some(Hint::Text(path)) => {
+      tracing::debug!(
+        key,
+        bytes = path.len(),
+        "a notification image path is over {MAX_PATH} bytes; skipped"
+      );
+      None
+    }
     _ => None,
   };
   let app_icon = cut(app_icon, MAX_TEXT);
