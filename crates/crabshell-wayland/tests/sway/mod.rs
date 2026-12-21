@@ -418,7 +418,10 @@ pub struct VirtualPointer {
   started: Instant,
 }
 
-pub struct Helper;
+#[derive(Default)]
+pub struct Helper {
+  configured: Option<(i32, i32)>,
+}
 
 impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for Helper {
   fn event(
@@ -448,7 +451,7 @@ impl VirtualPointer {
       .expect("sway offers zwlr_virtual_pointer_manager_v1");
     let pointer = manager.create_virtual_pointer(None, &queue.handle(), ());
     queue
-      .roundtrip(&mut Helper)
+      .roundtrip(&mut Helper::default())
       .expect("the helper's roundtrip");
     VirtualPointer {
       queue,
@@ -472,7 +475,7 @@ impl VirtualPointer {
   fn roundtrip(&mut self) {
     self
       .queue
-      .roundtrip(&mut Helper)
+      .roundtrip(&mut Helper::default())
       .expect("the helper's roundtrip");
   }
 
@@ -560,7 +563,7 @@ impl VirtualPointer {
     self.pointer.destroy();
     self
       .queue
-      .roundtrip(&mut Helper)
+      .roundtrip(&mut Helper::default())
       .expect("the helper's roundtrip");
   }
 
@@ -640,7 +643,7 @@ impl VirtualKeyboard {
     const XKB_V1: u32 = 1;
     keyboard.keymap(XKB_V1, file.as_fd(), keymap.len() as u32);
     queue
-      .roundtrip(&mut Helper)
+      .roundtrip(&mut Helper::default())
       .expect("the helper's roundtrip");
     VirtualKeyboard {
       queue,
@@ -664,7 +667,7 @@ impl VirtualKeyboard {
     self.keyboard.destroy();
     self
       .queue
-      .roundtrip(&mut Helper)
+      .roundtrip(&mut Helper::default())
       .expect("the helper's roundtrip");
   }
 
@@ -679,7 +682,7 @@ impl VirtualKeyboard {
     self.keyboard.modifiers(0, 0, 0, 0);
     self
       .queue
-      .roundtrip(&mut Helper)
+      .roundtrip(&mut Helper::default())
       .expect("the helper's roundtrip");
   }
 
@@ -705,7 +708,7 @@ impl VirtualKeyboard {
     }
     self
       .queue
-      .roundtrip(&mut Helper)
+      .roundtrip(&mut Helper::default())
       .expect("the helper's roundtrip");
   }
 
@@ -720,7 +723,7 @@ impl VirtualKeyboard {
     self.keyboard.key(self.time, key, state);
     self
       .queue
-      .roundtrip(&mut Helper)
+      .roundtrip(&mut Helper::default())
       .expect("the helper's roundtrip");
   }
 }
@@ -870,6 +873,18 @@ pub struct AppWindow {
 #[allow(dead_code, reason = "crabshell's tests don't use it")]
 impl AppWindow {
   pub fn new(sway: &Sway, app_id: &str, title: &str) -> AppWindow {
+    Self::open(sway, app_id, title, false)
+  }
+
+  /// Like [`new`](Self::new), but resizes its buffer to the tiled container
+  /// size Sway configures after mapping so upstream Sway fills the whole
+  /// output behind translucent overlays instead of leaving 100x100 in the
+  /// corner.
+  pub fn new_filled(sway: &Sway, app_id: &str, title: &str) -> AppWindow {
+    Self::open(sway, app_id, title, true)
+  }
+
+  fn open(sway: &Sway, app_id: &str, title: &str, fill: bool) -> AppWindow {
     let connection = sway.connection();
     let (globals, queue) =
       registry_queue_init::<Helper>(&connection).expect("the helper's registry");
@@ -890,7 +905,7 @@ impl AppWindow {
       wm,
       dir: sway.runtime_dir().to_owned(),
     };
-    window.toplevel = Some(window.show(app_id, title, None));
+    window.toplevel = Some(window.show(app_id, title, None, fill));
     window
   }
 
@@ -901,6 +916,7 @@ impl AppWindow {
     app_id: &str,
     title: &str,
     parent: Option<&xdg_toplevel::XdgToplevel>,
+    fill: bool,
   ) -> xdg_toplevel::XdgToplevel {
     const SIDE: i32 = 100;
     let qh = self.queue.handle();
@@ -914,29 +930,69 @@ impl AppWindow {
     // Before it maps, when compositors read it.
     toplevel.set_parent(parent);
     surface.commit();
-    // The first configure, which the helper acks.
+    // The first configure, which the helper acks and records.
+    let mut helper = Helper::default();
     self
       .queue
-      .roundtrip(&mut Helper)
+      .roundtrip(&mut helper)
       .expect("the helper's roundtrip");
-    let file = File::options()
-      .read(true)
-      .write(true)
-      .create(true)
-      .truncate(true)
-      .open(self.dir.join(format!("{app_id}-{title}.pixels")))
-      .expect("create the window's pixels");
-    // Opaque blue, ARGB8888 little-endian: B, G, R, A.
-    let pixels = [0xc8, 0x6b, 0x2e, 0xff].repeat(SIDE.unsigned_abs().pow(2) as usize);
-    (&file).write_all(&pixels).expect("the window's pixels");
-    let pool = self.shm.create_pool(file.as_fd(), SIDE * SIDE * 4, &qh, ());
-    let buffer = pool.create_buffer(0, SIDE, SIDE, SIDE * 4, wl_shm::Format::Argb8888, &qh, ());
-    surface.attach(Some(&buffer), 0, 0);
-    surface.commit();
-    self
-      .queue
-      .roundtrip(&mut Helper)
-      .expect("the helper's roundtrip");
+    let attach = |queue: &mut EventQueue<Helper>, helper: &mut Helper, width: i32, height: i32| {
+      let file = File::options()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .open(
+          self
+            .dir
+            .join(format!("{app_id}-{title}-{width}x{height}.pixels")),
+        )
+        .expect("create the window's pixels");
+      // Opaque blue, ARGB8888 little-endian: B, G, R, A.
+      let pixels = [0xc8, 0x6b, 0x2e, 0xff].repeat((width * height) as usize);
+      (&file).write_all(&pixels).expect("the window's pixels");
+      let pool = self
+        .shm
+        .create_pool(file.as_fd(), width * height * 4, &qh, ());
+      let buffer = pool.create_buffer(
+        0,
+        width,
+        height,
+        width * 4,
+        wl_shm::Format::Argb8888,
+        &qh,
+        (),
+      );
+      surface.attach(Some(&buffer), 0, 0);
+      surface.damage_buffer(0, 0, width, height);
+      surface.commit();
+      helper.configured = None;
+      queue.roundtrip(helper).expect("the helper's roundtrip");
+    };
+    let (init_w, init_h) = if fill {
+      helper.configured.unwrap_or((SIDE, SIDE))
+    } else {
+      (SIDE, SIDE)
+    };
+    attach(&mut self.queue, &mut helper, init_w, init_h);
+    if fill {
+      if (init_w, init_h) == (SIDE, SIDE) {
+        let deadline = Instant::now() + Duration::from_millis(500);
+        while helper.configured.is_none_or(|size| size == (SIDE, SIDE)) && Instant::now() < deadline
+        {
+          std::thread::sleep(Duration::from_millis(10));
+          self
+            .queue
+            .roundtrip(&mut helper)
+            .expect("the helper's roundtrip");
+        }
+      }
+      if let Some((next_w, next_h)) = helper.configured
+        && (next_w, next_h) != (init_w, init_h)
+      {
+        attach(&mut self.queue, &mut helper, next_w, next_h);
+      }
+    }
     toplevel
   }
 
@@ -945,14 +1001,14 @@ impl AppWindow {
     first.set_title(title.to_owned());
     self
       .queue
-      .roundtrip(&mut Helper)
+      .roundtrip(&mut Helper::default())
       .expect("the helper's roundtrip");
   }
 
   /// Opens a child window titled `title`, a dialog of the first.
   pub fn open_child(&mut self, title: &str) {
     let first = self.toplevel.clone();
-    self.child = Some(self.show("child", title, first.as_ref()));
+    self.child = Some(self.show("child", title, first.as_ref(), false));
   }
 
   /// Closes the first window, leaving its child open.
@@ -962,7 +1018,7 @@ impl AppWindow {
     }
     self
       .queue
-      .roundtrip(&mut Helper)
+      .roundtrip(&mut Helper::default())
       .expect("the helper's roundtrip");
   }
 }
@@ -1002,4 +1058,20 @@ delegate_noop!(Helper: wl_shm_pool::WlShmPool);
 delegate_noop!(Helper: ignore wl_shm::WlShm);
 delegate_noop!(Helper: ignore wl_buffer::WlBuffer);
 delegate_noop!(Helper: ignore wl_surface::WlSurface);
-delegate_noop!(Helper: ignore xdg_toplevel::XdgToplevel);
+impl Dispatch<xdg_toplevel::XdgToplevel, ()> for Helper {
+  fn event(
+    state: &mut Helper,
+    _: &xdg_toplevel::XdgToplevel,
+    event: xdg_toplevel::Event,
+    _: &(),
+    _: &Connection,
+    _: &QueueHandle<Helper>,
+  ) {
+    if let xdg_toplevel::Event::Configure { width, height, .. } = event
+      && width > 0
+      && height > 0
+    {
+      state.configured = Some((width, height));
+    }
+  }
+}

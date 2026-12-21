@@ -15,7 +15,8 @@ fn measure_the_counter_bar() {
   let sway = Sway::start();
   sway.msg(&["output", "HEADLESS-1", "mode", "1920x1080", "scale", "1"]);
   let counter = ExampleBar::start(&sway, "counter", true, &[]);
-  let mut report = format!("counter example, {}\n", measure(&counter));
+  let counter_measured = measure(&counter);
+  let mut report = format!("counter example, {counter_measured}\n");
   drop(counter);
   // Then the v0.1 bar, on workspace 1, then switching between 1 and 2. Its
   // tray runs the watcher on a private session bus.
@@ -31,14 +32,14 @@ fn measure_the_counter_bar() {
     ],
   );
   bar.wait_until_connected(&server);
-  let idle = measure(&bar);
+  let bar_measured = measure(&bar);
   let times = switch_workspaces(&sway, &bar, 10);
+  let switch_median = median(&times);
   let slowest = times.iter().copied().fold(0.0, f64::max);
   report += &format!(
     "bar example with audio on a private pipewire-pulse and the tray on a private bus, \
-         {idle}; workspace switch to \
-         screen: median {:.1} ms, slowest {slowest:.1} ms over {} switches, each {times:.1?} ms\n",
-    median(&times),
+         {bar_measured}; workspace switch to \
+         screen: median {switch_median:.1} ms, slowest {slowest:.1} ms over {} switches, each {times:.1?} ms\n",
     times.len()
   );
   drop(bar);
@@ -216,11 +217,96 @@ fn measure_the_counter_bar() {
   let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("headless");
   std::fs::create_dir_all(&dir).expect("create the output directory");
   std::fs::write(dir.join("measurements.txt"), report).expect("write the measurements");
+
+  let violations = budget_violations(&counter_measured, &bar_measured, slowest);
+  assert!(
+    violations.is_empty(),
+    "measurement budget exceeded:\n{}",
+    violations.join("\n")
+  );
+}
+
+/// Documented v0.1 budgets (AGENTS.md Rules 1 & 2, docs/design.md).
+const MAX_IDLE_RSS_KIB: u64 = 30_000_000 / 1024;
+const MAX_FIRST_FRAME_MS: f64 = 100.0;
+const MAX_SWITCH_MS: f64 = 16.0;
+
+struct Measured {
+  first_frame_ms: f64,
+  rss_kib: u64,
+  quiet: u64,
+  idle: u64,
+  seen: Vec<f64>,
+}
+
+impl std::fmt::Display for Measured {
+  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    write!(
+      f,
+      "release build, one 1920x1080 headless output at scale 1: \
+       first frame {:.1} ms after run(), RSS {} KiB ({:.1} MiB) after 60 s, \
+       {} context switches by the time it was quiet, {} more while idle, \
+       seen at {:.2?} s past the minute",
+      self.first_frame_ms,
+      self.rss_kib,
+      self.rss_kib as f64 / 1024.0,
+      self.quiet,
+      self.idle,
+      self.seen,
+    )
+  }
+}
+
+/// Returns every v0.1 budget violation for `counter` and `bar`.
+/// `bar`'s idle wakeups follow `an_idle_bar_wakes_only_on_the_minute`: only
+/// near the minute boundary (`< 1.0` s or `> 59.9` s past the minute).
+fn budget_violations(counter: &Measured, bar: &Measured, switch_slowest_ms: f64) -> Vec<String> {
+  let mut violations = Vec::new();
+  for (name, m) in [("counter", counter), ("bar", bar)] {
+    if m.rss_kib > MAX_IDLE_RSS_KIB {
+      violations.push(format!(
+        "{name} idle RSS {} KiB ({:.1} MiB) exceeds {} KiB (30 MB)",
+        m.rss_kib,
+        m.rss_kib as f64 / 1024.0,
+        MAX_IDLE_RSS_KIB,
+      ));
+    }
+    if m.first_frame_ms.is_nan() || m.first_frame_ms > MAX_FIRST_FRAME_MS {
+      violations.push(format!(
+        "{name} first frame {:.1} ms exceeds {MAX_FIRST_FRAME_MS:.1} ms",
+        m.first_frame_ms,
+      ));
+    }
+  }
+  if counter.idle != 0 {
+    violations.push(format!(
+      "counter had {} idle context switches (expected 0), seen at {:.2?} s past the minute",
+      counter.idle, counter.seen,
+    ));
+  }
+  let stray: Vec<f64> = bar
+    .seen
+    .iter()
+    .copied()
+    .filter(|&past| !(past < 1.0 || past > 59.9))
+    .collect();
+  if !stray.is_empty() {
+    violations.push(format!(
+      "bar woke away from the minute boundary at {stray:.2?} s (all wakeups: {:.2?})",
+      bar.seen,
+    ));
+  }
+  if switch_slowest_ms.is_nan() || switch_slowest_ms > MAX_SWITCH_MS {
+    violations.push(format!(
+      "bar slowest workspace switch {switch_slowest_ms:.1} ms exceeds {MAX_SWITCH_MS:.1} ms",
+    ));
+  }
+  violations
 }
 
 /// A release example's numbers on one 1920x1080 output: its first frame,
 /// its RSS 60 s after it, and its wakeups while idle until then.
-fn measure(bar: &ExampleBar) -> String {
+fn measure(bar: &ExampleBar) -> Measured {
   let first_frame_ms = bar.first_frame_ms();
   let started = Instant::now();
   bar.wait_until_quiet();
@@ -228,14 +314,14 @@ fn measure(bar: &ExampleBar) -> String {
   let wakeups = bar.wakeups_for(Duration::from_secs(60).saturating_sub(started.elapsed()));
   let idle: u64 = wakeups.iter().map(|(_, switches)| switches).sum();
   let seen: Vec<f64> = wakeups.iter().map(|(past, _)| *past).collect();
-  let rss = bar.rss_kib();
-  format!(
-    "release build, one 1920x1080 headless output at scale 1: \
-         first frame {first_frame_ms:.1} ms after run(), RSS {rss} KiB ({:.1} MiB) after 60 s, \
-         {quiet} context switches by the time it was quiet, {idle} more while idle, \
-         seen at {seen:.2?} s past the minute",
-    rss as f64 / 1024.0
-  )
+  let rss_kib = bar.rss_kib();
+  Measured {
+    first_frame_ms,
+    rss_kib,
+    quiet,
+    idle,
+    seen,
+  }
 }
 
 /// [`measure`] without the idle wakeups, for a shell run as this test
@@ -295,4 +381,68 @@ pub(super) fn ms_after(line: &str, prefix: &str) -> f64 {
     .and_then(|rest| rest.split(" ms").next())
     .and_then(|ms| ms.parse().ok())
     .unwrap_or_else(|| panic!("no time after {prefix:?} in {line:?}"))
+}
+
+#[test]
+fn measured_display_keeps_report_format() {
+  let sample = Measured {
+    first_frame_ms: 12.9,
+    rss_kib: 21094,
+    quiet: 42,
+    idle: 2,
+    seen: vec![0.04],
+  };
+  assert_eq!(
+    sample.to_string(),
+    "release build, one 1920x1080 headless output at scale 1: \
+     first frame 12.9 ms after run(), RSS 21094 KiB (20.6 MiB) after 60 s, \
+     42 context switches by the time it was quiet, 2 more while idle, \
+     seen at [0.04] s past the minute"
+  );
+}
+
+#[test]
+fn budget_violations_catches_each_exceeded_limit() {
+  let ok_counter = || Measured {
+    first_frame_ms: 100.0,
+    rss_kib: MAX_IDLE_RSS_KIB,
+    quiet: 30,
+    idle: 0,
+    seen: Vec::new(),
+  };
+  let ok_bar = || Measured {
+    first_frame_ms: 100.0,
+    rss_kib: MAX_IDLE_RSS_KIB,
+    quiet: 60,
+    idle: 2,
+    seen: vec![59.95, 0.05],
+  };
+  assert!(budget_violations(&ok_counter(), &ok_bar(), 16.0).is_empty());
+
+  let mut bad = ok_counter();
+  bad.rss_kib = MAX_IDLE_RSS_KIB + 1;
+  assert_eq!(budget_violations(&bad, &ok_bar(), 16.0).len(), 1);
+
+  let mut bad = ok_counter();
+  bad.first_frame_ms = 100.1;
+  assert_eq!(budget_violations(&bad, &ok_bar(), 16.0).len(), 1);
+
+  let mut bad = ok_counter();
+  bad.idle = 1;
+  bad.seen = vec![12.34];
+  assert_eq!(budget_violations(&bad, &ok_bar(), 16.0).len(), 1);
+
+  let mut bad = ok_bar();
+  bad.rss_kib = MAX_IDLE_RSS_KIB + 1;
+  assert_eq!(budget_violations(&ok_counter(), &bad, 16.0).len(), 1);
+
+  let mut bad = ok_bar();
+  bad.first_frame_ms = 100.1;
+  assert_eq!(budget_violations(&ok_counter(), &bad, 16.0).len(), 1);
+
+  let mut bad = ok_bar();
+  bad.seen = vec![0.02, 23.45];
+  assert_eq!(budget_violations(&ok_counter(), &bad, 16.0).len(), 1);
+
+  assert_eq!(budget_violations(&ok_counter(), &ok_bar(), 16.1).len(), 1);
 }

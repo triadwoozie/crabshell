@@ -337,14 +337,14 @@ fn top_rows(shot: &Image, rows: u32) -> Image {
 /// waiting for what arrives off the loop, such as a fetched reply or a
 /// decoded picture. Without a golden, while blessing, or once it times
 /// out, a steady one, which `check_golden` then judges.
-fn shot_matching(sway: &Sway, name: &str, rows: u32) -> Image {
+fn shot_matching(sway: &Sway, name: &str, rows: u32, tolerance: u8) -> Image {
   let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("tests/golden/{name}.png"));
   if let (None, Ok(bytes)) = (std::env::var_os("CRABSHELL_BLESS"), std::fs::read(&path)) {
     let golden = Image::decode(&bytes);
     let deadline = Instant::now() + TIMEOUT;
     while Instant::now() < deadline {
       let shot = sway.screenshot("HEADLESS-1");
-      if golden_difference(&golden, &top_rows(&shot, rows)).is_none() {
+      if golden_difference_within(&golden, &top_rows(&shot, rows), tolerance).is_none() {
         return shot;
       }
       std::thread::sleep(Duration::from_millis(50));
@@ -384,8 +384,12 @@ fn the_system_bar_and_its_popups_match_their_goldens() {
     let mut copies = fill_clipboard(&sway, &shell, &folder.join("lake.png"));
 
     let name = format!("system@{scale}x");
-    let bar = shot_matching(&sway, &name, rows(system::HEIGHT));
+    let bar = shot_matching(&sway, &name, rows(system::HEIGHT), 2);
     check_golden(&name, &bar, rows(system::HEIGHT));
+
+    // wlroots pixman and gles2 differ by up to 3/255 when compositing
+    // fractional-scale popups.
+    let popup_tolerance = if scale.contains('.') { 3 } else { 2 };
 
     // A popup covers this point, logical 150 from the right and 100 down.
     let inside = ((layout.0 - 150) as f32 * factor) as u32;
@@ -401,10 +405,11 @@ fn the_system_bar_and_its_popups_match_their_goldens() {
     pointer.click();
     shown("the clipboard's popup");
     let name = format!("system-clipboard@{scale}x");
-    check_golden(
+    check_golden_within(
       &name,
-      &shot_matching(&sway, &name, rows(POPUP_ROWS)),
+      &shot_matching(&sway, &name, rows(POPUP_ROWS), popup_tolerance),
       rows(POPUP_ROWS),
+      popup_tolerance,
     );
     // The picture, the second entry.
     pointer.move_to(layout.0 - 150, 120, layout);
@@ -420,10 +425,11 @@ fn the_system_bar_and_its_popups_match_their_goldens() {
     pointer.click();
     shown("the wallpaper picker");
     let name = format!("system-wallpapers@{scale}x");
-    check_golden(
+    check_golden_within(
       &name,
-      &shot_matching(&sway, &name, rows(WALLPAPER_ROWS)),
+      &shot_matching(&sway, &name, rows(WALLPAPER_ROWS), popup_tolerance),
       rows(WALLPAPER_ROWS),
+      popup_tolerance,
     );
     for copy in &mut copies {
       let _ = copy.kill();
