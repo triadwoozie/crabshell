@@ -478,7 +478,7 @@ fn the_overview_opens_from_the_command_line_launches_an_app_and_sleeps() {
     let sway = Sway::start();
     sway.msg(&["output", "HEADLESS-1", "mode", "1920x1080", "scale", scale]);
     sway.msg(&["default_border", "none"]);
-    let _window = AppWindow::new(&sway, "org.example.notes", "notes");
+    let _window = AppWindow::new_filled(&sway, "org.example.notes", "notes");
     let shell = overview.start(&sway);
     assert_eq!(ipc_call(&sway, "overview", "open"), "{\"ok\":\"\"}\n");
     shell.wait_for(FIRST_FRAME);

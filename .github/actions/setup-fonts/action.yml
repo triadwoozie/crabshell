@@ -1,0 +1,68 @@
+name: Setup golden fonts
+description: Install the DejaVu 2.37 and Noto fonts that Crabshell goldens match
+
+runs:
+  using: composite
+  steps:
+    # Distros build DejaVu with newer metrics than the official 2.37 release
+    # the goldens were drawn with. Replace Ubuntu's system copy when present,
+    # otherwise install 2.37 into /usr/local/share/fonts so tests that override
+    # XDG_DATA_HOME still find it.
+    - name: Install the DejaVu release the goldens were drawn with
+      shell: bash
+      run: |
+        cd "$RUNNER_TEMP"
+        curl -fsSLO https://github.com/dejavu-fonts/dejavu-fonts/releases/download/version_2_37/dejavu-fonts-ttf-2.37.zip
+        echo "7576310b219e04159d35ff61dd4a4ec4cdba4f35c00e002a136f00e96a908b0a  dejavu-fonts-ttf-2.37.zip" | sha256sum -c
+        unzip -oq dejavu-fonts-ttf-2.37.zip
+        if [ -d /usr/share/fonts/truetype/dejavu ]; then
+          sudo cp dejavu-fonts-ttf-2.37/ttf/DejaVuSans*.ttf /usr/share/fonts/truetype/dejavu/
+        else
+          mkdir -p /usr/local/share/fonts/crabshell
+          cp dejavu-fonts-ttf-2.37/ttf/DejaVuSans*.ttf /usr/local/share/fonts/crabshell/
+        fi
+    # Ubuntu's Noto Sans is older than the one the goldens were drawn with and
+    # it has no Znamenny, so both come from the notofonts commit Gentoo packages.
+    # Installed under /usr/local/share/fonts so tests that override XDG_DATA_HOME
+    # (launcher, overview) still resolve Noto Sans and Noto Sans Light.
+    - name: Install the Noto fonts the goldens were drawn with
+      shell: bash
+      run: |
+        fonts="$RUNNER_TEMP/crabshell-noto"
+        mkdir -p "$fonts" ~/.config/fontconfig
+        cd "$fonts"
+        base=https://raw.githubusercontent.com/notofonts/notofonts.github.io/025970232f4f8ff349310d9785431e87d20ed27c/fonts
+        curl -fsSLO "$base/NotoSans/hinted/ttf/NotoSans-Light.ttf"
+        curl -fsSLO "$base/NotoSans/hinted/ttf/NotoSans-Regular.ttf"
+        curl -fsSLO "$base/NotoSans/hinted/ttf/NotoSans-Bold.ttf"
+        curl -fsSLO "$base/NotoSans/hinted/ttf/NotoSans-Italic.ttf"
+        curl -fsSLO "$base/NotoSans/hinted/ttf/NotoSans-BoldItalic.ttf"
+        curl -fsSLO "$base/NotoZnamennyMusicalNotation/hinted/ttf/NotoZnamennyMusicalNotation-Regular.ttf"
+        sha256sum -c <<'EOF'
+        8bf10e8d399c5b70554eb76fe2629899a1098f1a8acb599804b76c619845ce0c  NotoSans-Light.ttf
+        478c558ea716033cd60c03438f628dfa75694dcf6b5f6d505a2f05fd2b4f3823  NotoSans-Regular.ttf
+        1df075a380fc7cb898acf64c1f7b3b4dd780de3caa860178bf929de35817a913  NotoSans-Bold.ttf
+        467e3f89eeca4108bb8710a2b9e0cf2281ac56d5b0609211a83776d0505eecb5  NotoSans-Italic.ttf
+        1b602a9d6353be42c91df097a4857b69fa2696f26703d7a33b54a15d87c2622c  NotoSans-BoldItalic.ttf
+        b6ed2a11d2a653e14137a35e4c6fdaf5093434ac12964791ee195270828e7508  NotoZnamennyMusicalNotation-Regular.ttf
+        EOF
+        if [ "$(id -u)" -eq 0 ]; then
+          mkdir -p /usr/local/share/fonts/crabshell
+          cp "$fonts"/*.ttf /usr/local/share/fonts/crabshell/
+        else
+          sudo mkdir -p /usr/local/share/fonts/crabshell
+          sudo cp "$fonts"/*.ttf /usr/local/share/fonts/crabshell/
+        fi
+        cat > ~/.config/fontconfig/fonts.conf <<'EOF'
+        <?xml version="1.0"?>
+        <!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">
+        <fontconfig>
+          <alias>
+            <family>sans-serif</family>
+            <prefer><family>Noto Sans</family></prefer>
+          </alias>
+        </fontconfig>
+        EOF
+        fc-cache -f
+        fc-match sans-serif
+        fc-match 'sans-serif:weight=light'
