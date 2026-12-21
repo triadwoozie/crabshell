@@ -31,7 +31,7 @@ crabshell run
 
 the first build can take a few minutes. when it finishes, a bar appears at the top of each monitor.
 
-saving `~/.config/crabshell/src/main.rs` rebuilds and swaps the shell. a one-line edit to the template took about a second in the [reload benchmark](docs/design.md#performance-targets). a failed build leaves the old shell running. see [what run does](https://w0x7y.dev/crabshell/docs/cli.html#run) for reloads and crash recovery.
+saving `~/.config/crabshell/src/main.rs` rebuilds and swaps the shell. a one-line edit to the template took about a second in the [reload benchmark](docs/design.md#performance-targets), and switching back to a recently built config with `crabshell use` reuses the cached binary in under a second. a failed build leaves the old shell running. see [what run does](https://w0x7y.dev/crabshell/docs/cli.html#run) for reloads and crash recovery.
 
 > [!WARNING]
 > **updating crabshell?**

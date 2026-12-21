@@ -106,7 +106,7 @@ A config is a normal Cargo project in `~/.config/crabshell/`, created from a tem
     └── main.rs
 ```
 
-The template's `Cargo.toml` holds no profile: `crabshell run`, `check`, `preview` and `measure` give cargo one themselves, compiling dependencies and the config crate at `opt-level = "s"`, `codegen-units = 16`, and `debug = "line-tables-only"` (with debug assertions and overflow checks off for dependencies), while overriding `opt-level = 3` for the hot CPU rasterization, image-decoding, and glyph crates (`tiny-skia`, `tiny-skia-path`, `png`, `fdeflate`, `flate2`, `miniz_oxide`, `zune-jpeg`, `image-webp`, `gif`, `swash`, `resvg`, `crabshell-render`, and `vello_encoding`). That keeps resident `.text` and binary size down without slowing down CPU animation or image decoding, while edits rebuild in about a second and backtraces still name lines. `crabshell init` fills in the current release version in place of `"1.x"`.
+The template's `Cargo.toml` holds no profile: `crabshell run`, `check`, `preview` and `measure` give cargo one themselves, compiling the config crate at `opt-level = 0`, `codegen-units = 16`, and `debug = "line-tables-only"`, dependencies at `opt-level = "s"` with debug assertions and overflow checks off, and overriding `opt-level = 3` for the hot CPU rasterization, image-decoding, and glyph crates (`tiny-skia`, `tiny-skia-path`, `png`, `fdeflate`, `flate2`, `miniz_oxide`, `zune-jpeg`, `image-webp`, `gif`, `swash`, `resvg`, `crabshell-render`, and `vello_encoding`). Keeping the config crate unoptimized cuts cold full-config rebuilds by about 3× while dependencies keep resident `.text` and binary size down, CPU animation and image decoding stay fast, incremental edits rebuild in about a second, and backtraces still name lines. `crabshell init` fills in the current release version in place of `"1.x"`.
 
 ```toml
 [package]
@@ -323,7 +323,7 @@ The CLI has nine commands. The first three shipped in v0.1.
 
 What `crabshell run` does:
 
-1. Sets `CARGO_TARGET_DIR=~/.cache/crabshell/target` and runs `cargo build` in the config directory, with the settings "Writing a config" names, then removes from that directory what no current build uses.
+1. Checks the content-hashed binary cache in `~/.cache/crabshell/bins/` first (up to 6 recent builds by default, set by `CRABSHELL_BIN_CACHE_MAX`). On a cache hit, it skips Cargo and hands off straight to the cached binary; otherwise it sets `CARGO_TARGET_DIR=~/.cache/crabshell/target`, runs `cargo build` in the config directory with the settings "Writing a config" names, removes from that directory what no current build uses, and stores a read-only copy in the binary cache when the config's inputs are self-contained.
 2. Listens on a Unix socket in `$XDG_RUNTIME_DIR/crabshell/`, then starts the built binary with the socket's path in `CRABSHELL_CONTROL`. The shell connects and writes `ready` once every panel it shows has committed its first frame, or, with none shown, once its startup judgment passed. (A path rather than an inherited descriptor: adopting a raw descriptor number is `unsafe` in Rust, and the crates forbid `unsafe`.)
 3. Watches `src/` and `Cargo.toml` with the `inotify` crate, debounced by 300 ms. (`notify` is CC0-1.0, which the license policy doesn't allow.)
 4. On a change, runs `cargo build` again. If the build fails, the running shell stays up. The supervisor prints the full error and sends the first error line as a desktop notification over `org.freedesktop.Notifications`.

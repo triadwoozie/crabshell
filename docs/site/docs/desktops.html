@@ -87,8 +87,11 @@
             <pre><code class="sh">$ crabshell use crabshell/desktops/rime</code></pre>
           </li>
           <li>
-            If the supervisor is running, wait for it to build and reload. If it
-            is stopped, run <code>crabshell check</code> and
+            If the supervisor is running, wait for it to build and reload. The
+            first switch to a preset compiles it; switching back to a preset you
+            already built reuses the cached binary in
+            <code>~/.cache/crabshell/bins/</code> and swaps in under a second.
+            If the supervisor is stopped, run <code>crabshell check</code> and
             <code>crabshell run</code>.
           </li>
           <li>

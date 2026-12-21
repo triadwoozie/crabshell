@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Added a content-hashed binary cache (`~/.cache/crabshell/bins/`, controlled by `CRABSHELL_BIN_CACHE_MAX`, default 6) in `crabshell-cli` so repeat config switches with `crabshell use` or `--restore` skip Cargo and reload in under a second.
+- Changed `crabshell-cli`'s dev profile to compile the config crate at `opt-level = 0` while keeping dependencies at `opt-level = "s"` and the hot rasterization, image-decoding, and glyph crates at `opt-level = 3`, cutting cold full-config rebuilds by about 3x without slowing incremental edits.
+
 ## 1.3.0
 
 - Check output and window capture support with `cx.capture_capabilities()`, follow requests with `Capture::status()` and show a placeholder with `ScreencopyView::fallback`.

@@ -606,6 +606,16 @@ PanelWindow::new(output).style(move || {
           wakes while the file is untouched. See the
           <a href="examples.html#theme">theme example</a> for a full bar.
         </p>
+        <p>
+          If you switch between entire desktop layouts often, you have two fast
+          options. Separate crates switched with
+          <a href="cli.html#use"><code>crabshell use</code></a> reuse the CLI's
+          binary cache on repeat switches without recompiling. If you want
+          instant layout switches even while actively editing both layouts,
+          compile both modules into one config crate, read the active layout
+          name at startup (or from a watched file) and call
+          <code>cx.reload()</code> from an IPC handler when you switch.
+        </p>
       </article>
     </main>
   </body>
