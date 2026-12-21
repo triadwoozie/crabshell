@@ -1,10 +1,10 @@
 //! Content-hashed binary cache for built configs, kept in
 //! `$XDG_CACHE_HOME/crabshell/bins/<sha256>/<program>`. Switching back to a
 //! config already built (with `crabshell use`, `--restore`, or a revert)
-//! reuses the cached binary instead of running Cargo again. Any config whose
-//! build inputs can't be verified to stay inside the config directory (such as
-//! one with a `build.rs`, an external path dependency, or no `Cargo.lock`)
-//! bypasses the cache.
+//! reuses the cached binary instead of running Cargo again. Soundness is
+//! verified on `store` against rustc's own `.d` dep-info files: if compilation
+//! read any file outside the hashed inputs (or the config has a build script,
+//! a path dependency, or no `Cargo.lock`), nothing is stored.
 
 use std::collections::HashSet;
 use std::ffi::{OsStr, OsString};
@@ -12,7 +12,7 @@ use std::fs::File;
 use std::io::Read;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::SystemTime;
@@ -21,7 +21,7 @@ use crate::build::PROFILE;
 use crate::{log, watch};
 
 /// Cache layout tag included in every key; bump if key inputs change.
-const FORMAT_VERSION: &[u8] = b"crabshell-bin-cache-v1";
+const FORMAT_VERSION: &[u8] = b"crabshell-bin-cache-v2";
 
 /// Default number of cached config binaries kept in `bins/`.
 pub(crate) const DEFAULT_MAX_ENTRIES: usize = 6;
@@ -34,6 +34,12 @@ const MAX_ENV: &str = "CRABSHELL_BIN_CACHE_MAX";
 pub(crate) struct Cached {
   pub(crate) program: PathBuf,
   pub(crate) key: String,
+}
+
+struct Key {
+  hex: String,
+  hashed_files: HashSet<PathBuf>,
+  canon: PathBuf,
 }
 
 /// Where cached binaries live beside `target`: `$XDG_CACHE_HOME/crabshell/bins`.
@@ -57,43 +63,63 @@ pub(crate) fn max_entries() -> usize {
   }
 }
 
-/// Looks up a cached binary for `config` beside `target`. Returns `None` on
-/// miss, when caching is disabled, or when the config isn't safely cacheable.
+/// Looks up a cached binary for `config` beside `target`.
 pub(crate) fn lookup(config: &Path, target: &Path) -> Option<Cached> {
-  if max_entries() == 0 {
-    return None;
-  }
-  let key = key(config)?;
-  let entry = bins_dir(target).join(&key);
-  let program = find_executable(&entry)?;
-  // Update mtime so LRU eviction keeps recently used configs.
-  let _ = File::open(&entry).and_then(|dir| dir.set_modified(SystemTime::now()));
-  Some(Cached { program, key })
-}
-
-/// Stores `program`, built from `config`, in the binary cache beside `target`
-/// and prunes entries past the configured LRU limit. Returns the cache key
-/// when stored or already present.
-pub(crate) fn store(config: &Path, target: &Path, program: &Path) -> Option<String> {
   let limit = max_entries();
   if limit == 0 {
     return None;
   }
-  let key = key(config)?;
+  let computed = compute_key(config)?;
+  let dir = bins_dir(target);
+  let entry = dir.join(&computed.hex);
+  let program = find_executable(&entry)?;
+  let _ = File::open(&entry).and_then(|dir| dir.set_modified(SystemTime::now()));
+  prune(&dir, limit);
+  Some(Cached {
+    program,
+    key: computed.hex,
+  })
+}
+
+/// Stores `program` in `bins/` beside `target` once every file named in
+/// `<program>.d` and `dep_files` is verified to be in the hashed config tree.
+/// When `deferred` is true (saving an outgoing build before `crabshell use`
+/// swaps files), refuses if any input is newer than `program` and skips
+/// pruning until the incoming build's lookup/store runs so we never evict the
+/// theme being switched to.
+pub(crate) fn store(
+  config: &Path,
+  target: &Path,
+  program: &Path,
+  dep_files: &[PathBuf],
+  deferred: bool,
+) -> Option<String> {
+  let limit = max_entries();
+  if limit == 0 {
+    return None;
+  }
+  let computed = compute_key(config)?;
+  if !verify_deps(&computed, program, dep_files, deferred) {
+    return None;
+  }
   let name = program.file_name()?;
   let dir = bins_dir(target);
-  let entry = dir.join(&key);
+  let entry = dir.join(&computed.hex);
   if entry.join(name).is_file() {
     let _ = File::open(&entry).and_then(|d| d.set_modified(SystemTime::now()));
-    prune(&dir, limit);
-    return Some(key);
+    if !deferred {
+      prune(&dir, limit);
+    }
+    return Some(computed.hex);
   }
   if let Err(error) = write_entry(&dir, &entry, program, name) {
     log(&format!("can't cache built binary: {error}"));
     return None;
   }
-  prune(&dir, limit);
-  Some(key)
+  if !deferred {
+    prune(&dir, limit);
+  }
+  Some(computed.hex)
 }
 
 fn write_entry(dir: &Path, entry: &Path, program: &Path, name: &OsStr) -> std::io::Result<()> {
@@ -102,18 +128,29 @@ fn write_entry(dir: &Path, entry: &Path, program: &Path, name: &OsStr) -> std::i
     .recursive(true)
     .mode(0o700)
     .create(dir)?;
+  if let Ok(meta) = std::fs::symlink_metadata(dir)
+    && meta.is_dir()
+    && meta.permissions().mode() & 0o077 != 0
+  {
+    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
+  }
   let seq = SEQ.fetch_add(1, Ordering::Relaxed);
   let tmp = dir.join(format!(".tmp-{}-{seq}", std::process::id()));
   let _ = std::fs::remove_dir_all(&tmp);
   std::fs::DirBuilder::new().mode(0o700).create(&tmp)?;
   let dst = tmp.join(name);
   let copied = std::fs::copy(program, &dst).and_then(|_| {
-    // Read + execute only so nothing accidentally mutates a cached binary.
-    std::fs::set_permissions(&dst, std::fs::Permissions::from_mode(0o555))
+    // Owner read + execute only so nothing accidentally mutates a cached binary.
+    std::fs::set_permissions(&dst, std::fs::Permissions::from_mode(0o500))
   });
   if let Err(error) = copied {
     let _ = std::fs::remove_dir_all(&tmp);
     return Err(error);
+  }
+  // Keep the source binary's metadata stamp so a `last-good.stamp` written from
+  // `target/debug/<bin>` matches this cached copy in O(1) without a key file.
+  if let Some(stamp) = crate::supervise::file_stamp(program) {
+    let _ = std::fs::write(tmp.join(".stamp"), stamp);
   }
   if let Err(error) = std::fs::rename(&tmp, entry) {
     let _ = std::fs::remove_dir_all(&tmp);
@@ -124,33 +161,40 @@ fn write_entry(dir: &Path, entry: &Path, program: &Path, name: &OsStr) -> std::i
   Ok(())
 }
 
-/// Removes the oldest cache entries in `dir` past `limit`.
+/// Removes orphaned `.tmp-*` staging directories left by dead processes and
+/// evicts the oldest cache entries in `dir` past `limit`.
 pub(crate) fn prune(dir: &Path, limit: usize) {
   let Ok(entries) = std::fs::read_dir(dir) else {
     return;
   };
-  let mut kept: Vec<(SystemTime, PathBuf)> = entries
-    .flatten()
-    .filter_map(|entry| {
-      let name = entry.file_name();
-      let text = name.to_str()?;
-      if !is_cache_key(text) {
-        return None;
-      }
-      let data = entry.metadata().ok()?;
-      if !data.is_dir() {
-        return None;
-      }
-      let changed = data.modified().unwrap_or(SystemTime::UNIX_EPOCH);
-      Some((changed, entry.path()))
-    })
-    .collect();
+  let mut kept: Vec<(SystemTime, PathBuf)> = Vec::new();
+  for entry in entries.flatten() {
+    let name = entry.file_name();
+    let Some(text) = name.to_str() else {
+      continue;
+    };
+    if let Some((pid_str, _)) = text.strip_prefix(".tmp-").and_then(|s| s.split_once('-'))
+      && let Ok(pid) = pid_str.parse::<u32>()
+      && !Path::new(&format!("/proc/{pid}")).exists()
+    {
+      let _ = std::fs::remove_dir_all(entry.path());
+      continue;
+    }
+    if is_cache_key(text)
+      && let Ok(data) = entry.metadata()
+      && data.is_dir()
+    {
+      kept.push((
+        data.modified().unwrap_or(SystemTime::UNIX_EPOCH),
+        entry.path(),
+      ));
+    }
+  }
   if kept.len() <= limit {
     return;
   }
   kept.sort_by_key(|(changed, _)| std::cmp::Reverse(*changed));
   for (_, old) in kept.into_iter().skip(limit) {
-    // Files inside are 0o555; make the directory writable before removal.
     let _ = std::fs::set_permissions(&old, std::fs::Permissions::from_mode(0o700));
     let _ = std::fs::remove_dir_all(&old);
   }
@@ -167,7 +211,7 @@ fn find_executable(entry: &Path) -> Option<PathBuf> {
   let mut found = None;
   for item in std::fs::read_dir(entry).ok()?.flatten() {
     let meta = item.metadata().ok()?;
-    if meta.is_file() && meta.permissions().mode() & 0o111 != 0 {
+    if meta.is_file() && meta.permissions().mode() & 0o100 != 0 {
       if found.is_some() {
         return None;
       }
@@ -177,9 +221,14 @@ fn find_executable(entry: &Path) -> Option<PathBuf> {
   found
 }
 
-/// Computes the content hash of `config`'s build inputs, or `None` if the
+/// Computes the hex content hash of `config`'s build inputs, or `None` if the
 /// config cannot be safely cached.
+#[cfg(test)]
 pub(crate) fn key(config: &Path) -> Option<String> {
+  compute_key(config).map(|k| k.hex)
+}
+
+fn compute_key(config: &Path) -> Option<Key> {
   let manifest_path = config.join("Cargo.toml");
   let lock_path = config.join("Cargo.lock");
   if !manifest_path.is_file() || !lock_path.is_file() {
@@ -187,9 +236,8 @@ pub(crate) fn key(config: &Path) -> Option<String> {
   }
   let canon = config.canonicalize().ok()?;
   let manifest = std::fs::read_to_string(&manifest_path).ok()?;
-  if has_build_script(&canon, &manifest) {
-    return None;
-  }
+  let lock = std::fs::read_to_string(&lock_path).ok()?;
+  let internal_tops = scan_manifest_and_lock(&canon, &manifest, &lock)?;
   let rustc_version = rustc_version()?;
 
   let mut hasher = Sha256::new();
@@ -204,15 +252,10 @@ pub(crate) fn key(config: &Path) -> Option<String> {
     return None;
   }
 
-  let mut extra_tops: Vec<OsString> = Vec::new();
-  if !scan_manifest(&manifest, &canon, &canon, &mut extra_tops) {
-    return None;
-  }
-
-  let mut initial_tops: Vec<OsString> = [
-    "Cargo.toml",
-    "Cargo.lock",
+  let mut tops: Vec<OsString> = [
     ".cargo",
+    "Cargo.lock",
+    "Cargo.toml",
     "rust-toolchain",
     "rust-toolchain.toml",
     "src",
@@ -220,34 +263,31 @@ pub(crate) fn key(config: &Path) -> Option<String> {
   .into_iter()
   .map(OsString::from)
   .collect();
-  for top in extra_tops.drain(..) {
-    if !initial_tops.contains(&top) {
-      initial_tops.push(top);
+  for top in internal_tops {
+    if !tops.contains(&top) {
+      tops.push(top);
     }
   }
-  initial_tops.sort();
+  tops.sort();
 
-  let mut hashed_tops: HashSet<OsString> = HashSet::new();
+  let mut hashed_files = HashSet::new();
   let mut has_includes = false;
-  let mut env_vars: Vec<String> = Vec::new();
-  let mut next_tops: Vec<OsString> = Vec::new();
-
-  for top in initial_tops {
+  let mut env_vars = Vec::new();
+  for top in tops {
     let path = canon.join(&top);
     if path.symlink_metadata().is_err() {
       continue;
     }
-    hashed_tops.insert(top.clone());
-    let inside_src = top == OsStr::new("src");
     let mut visited = HashSet::new();
+    let scan_rs = top == OsStr::new("src") || path.join("Cargo.toml").is_file();
     if !hash_tree(
       &path,
       Path::new(&top),
-      &canon,
-      inside_src,
+      top == OsStr::new("src"),
+      scan_rs,
       &mut visited,
+      &mut hashed_files,
       &mut hasher,
-      &mut next_tops,
       &mut env_vars,
       &mut has_includes,
     ) {
@@ -255,43 +295,22 @@ pub(crate) fn key(config: &Path) -> Option<String> {
     }
   }
 
-  // Only hash `assets/` (and any other included top-level dirs) when source
-  // files actually contain `include_bytes!`/`include_str!`/`include!`. That
-  // avoids reading tens of MiB of runtime-only wallpapers when nothing embeds
-  // them, while staying sound for configs using `include_bytes!(concat!(...))`.
-  if has_includes {
-    let assets = OsString::from("assets");
-    if !next_tops.contains(&assets) {
-      next_tops.push(assets);
-    }
-  }
-  while !next_tops.is_empty() {
-    let mut batch: Vec<OsString> = next_tops
-      .drain(..)
-      .filter(|top| !hashed_tops.contains(top))
-      .collect();
-    batch.sort();
-    batch.dedup();
-    for top in batch {
-      let path = canon.join(&top);
-      if path.symlink_metadata().is_err() {
-        continue;
-      }
-      hashed_tops.insert(top.clone());
-      let mut visited = HashSet::new();
-      if !hash_tree(
-        &path,
-        Path::new(&top),
-        &canon,
-        false,
-        &mut visited,
-        &mut hasher,
-        &mut next_tops,
-        &mut env_vars,
-        &mut has_includes,
-      ) {
-        return None;
-      }
+  // Only hash `assets/` when source files use `include_bytes!`/`include_str!`/`include!`,
+  // avoiding tens of MiB of runtime-only wallpapers on configs that don't embed them.
+  if has_includes && canon.join("assets").symlink_metadata().is_ok() {
+    let mut visited = HashSet::new();
+    if !hash_tree(
+      &canon.join("assets"),
+      Path::new("assets"),
+      false,
+      false,
+      &mut visited,
+      &mut hashed_files,
+      &mut hasher,
+      &mut env_vars,
+      &mut has_includes,
+    ) {
+      return None;
     }
   }
 
@@ -309,7 +328,114 @@ pub(crate) fn key(config: &Path) -> Option<String> {
     }
   }
 
-  Some(hasher.finish_hex())
+  Some(Key {
+    hex: hasher.finish_hex(),
+    hashed_files,
+    canon,
+  })
+}
+
+/// Verifies every file in `<program>.d` and `extra_deps` was hashed into `key`.
+/// When `require_not_newer` is true, also checks no input file is newer than `program`.
+fn verify_deps(key: &Key, program: &Path, extra_deps: &[PathBuf], require_not_newer: bool) -> bool {
+  let bin_mtime = if require_not_newer {
+    let Ok(mtime) = std::fs::metadata(program).and_then(|m| m.modified()) else {
+      return false;
+    };
+    let not_newer = |p: &Path| {
+      std::fs::metadata(p)
+        .and_then(|m| m.modified())
+        .is_ok_and(|t| t <= mtime)
+    };
+    if !not_newer(&key.canon.join("Cargo.toml")) || !not_newer(&key.canon.join("Cargo.lock")) {
+      return false;
+    }
+    Some(mtime)
+  } else {
+    None
+  };
+
+  let mut primary = program.as_os_str().to_os_string();
+  primary.push(".d");
+  let primary = PathBuf::from(primary);
+  let mut saw_any = false;
+  for dep_file in std::iter::once(&primary).chain(extra_deps.iter().filter(|p| *p != &primary)) {
+    let Some(paths) = parse_dep_info(dep_file) else {
+      return false;
+    };
+    for dep in paths {
+      let full = if dep.is_absolute() {
+        dep
+      } else {
+        key.canon.join(dep)
+      };
+      let Ok(canon_dep) = full.canonicalize() else {
+        return false;
+      };
+      if !key.hashed_files.contains(&canon_dep) {
+        return false;
+      }
+      if let Some(limit) = bin_mtime
+        && !std::fs::metadata(&canon_dep)
+          .and_then(|m| m.modified())
+          .is_ok_and(|t| t <= limit)
+      {
+        return false;
+      }
+      saw_any = true;
+    }
+  }
+  saw_any
+}
+
+/// Parses a rustc/Cargo Make-format `.d` file and returns the dependency paths.
+fn parse_dep_info(path: &Path) -> Option<Vec<PathBuf>> {
+  let raw = std::fs::read_to_string(path).ok()?;
+  let joined = raw.replace("\\\r\n", " ").replace("\\\n", " ");
+  let mut deps = Vec::new();
+  for line in joined.lines().map(str::trim) {
+    if line.is_empty() || line.starts_with('#') {
+      continue;
+    }
+    let mut escaped = false;
+    let Some(colon) = line.char_indices().find_map(|(i, ch)| {
+      if escaped {
+        escaped = false;
+        None
+      } else if ch == '\\' {
+        escaped = true;
+        None
+      } else {
+        (ch == ':').then_some(i)
+      }
+    }) else {
+      continue;
+    };
+    let mut cur = String::new();
+    let mut chars = line[colon + 1..].chars();
+    while let Some(ch) = chars.next() {
+      if ch == '\\' {
+        match chars.next() {
+          Some(n @ (' ' | '\\' | ':' | '#' | '\t')) => cur.push(n),
+          Some(n) => {
+            cur.push('\\');
+            cur.push(n);
+          }
+          None => cur.push('\\'),
+        }
+      } else if ch.is_whitespace() {
+        if !cur.is_empty() {
+          deps.push(PathBuf::from(std::mem::take(&mut cur)));
+        }
+      } else {
+        cur.push(ch);
+      }
+    }
+    if !cur.is_empty() {
+      deps.push(PathBuf::from(cur));
+    }
+  }
+  Some(deps)
 }
 
 fn rustc_version() -> Option<Vec<u8>> {
@@ -326,20 +452,22 @@ fn rustc_version() -> Option<Vec<u8>> {
 fn hash_build_env(hasher: &mut Sha256) {
   let mut vars: Vec<(OsString, OsString)> = std::env::vars_os()
     .filter(|(k, _)| {
-      let Some(key) = k.to_str() else {
-        return false;
-      };
-      matches!(
-        key,
-        "CARGO"
-          | "RUSTFLAGS"
-          | "CARGO_ENCODED_RUSTFLAGS"
-          | "RUSTC"
-          | "RUSTC_WRAPPER"
-          | "RUSTC_WORKSPACE_WRAPPER"
-      ) || key.starts_with("CARGO_BUILD_")
-        || key.starts_with("CARGO_PROFILE_")
-        || key.starts_with("CARGO_TARGET_")
+      k.to_str().is_some_and(|key| {
+        matches!(
+          key,
+          "CARGO"
+            | "RUSTFLAGS"
+            | "CARGO_ENCODED_RUSTFLAGS"
+            | "RUSTC"
+            | "RUSTC_WRAPPER"
+            | "RUSTC_WORKSPACE_WRAPPER"
+            | "RUSTC_BOOTSTRAP"
+        ) || key.starts_with("CARGO_BUILD_")
+          || key.starts_with("CARGO_PROFILE_")
+          || key.starts_with("CARGO_TARGET_")
+          || key.starts_with("CARGO_PATCH_")
+          || key.starts_with("CARGO_UNSTABLE_")
+      })
     })
     .collect();
   vars.sort_by(|a, b| a.0.cmp(&b.0));
@@ -382,71 +510,115 @@ fn hash_external_cargo_configs(canon_config: &Path, hasher: &mut Sha256) -> bool
   true
 }
 
-/// Whether `config` has a Cargo build script.
-fn has_build_script(canon: &Path, manifest: &str) -> bool {
-  let mut disabled = false;
-  for line in manifest.lines() {
-    let trimmed = line.split('#').next().unwrap_or("").trim();
-    if let Some(rest) = trimmed.strip_prefix("build") {
-      let rest = rest.trim_start();
-      if let Some(value) = rest.strip_prefix('=') {
-        let value = value.trim();
-        if value == "false" {
-          disabled = true;
+/// Verifies `manifest` and `lock` have no build scripts, `[patch]`/`[replace]`,
+/// or external `path` dependencies. Returns top-level directories under `canon`
+/// for any internal `path` crates so they are hashed alongside `src/`.
+fn scan_manifest_and_lock(canon: &Path, manifest: &str, lock: &str) -> Option<Vec<OsString>> {
+  let mut internal_tops = Vec::new();
+  let mut internal_crates = HashSet::new();
+  let mut pending = vec![(canon.to_path_buf(), manifest.to_owned())];
+  while let Some((dir, text)) = pending.pop() {
+    let mut section = "";
+    let mut build_disabled = false;
+    for line in text.lines() {
+      let trimmed = strip_toml_comment(line).trim();
+      if trimmed.starts_with('[') {
+        if trimmed.starts_with("[patch") || trimmed.starts_with("[replace") {
+          return None;
+        }
+        section = trimmed;
+        continue;
+      }
+      if section == "[package]"
+        && let Some(rest) = trimmed.strip_prefix("build")
+        && let Some(val) = rest.trim_start().strip_prefix('=')
+      {
+        if val.trim() == "false" {
+          build_disabled = true;
         } else {
-          return true;
+          return None;
+        }
+      }
+      let dep_section = section.starts_with("[dependencies")
+        || section.starts_with("[dev-dependencies")
+        || section.starts_with("[build-dependencies")
+        || section.starts_with("[workspace.dependencies")
+        || section.starts_with("[target.");
+      if dep_section {
+        for (at, _) in trimmed.match_indices("path") {
+          if at > 0 && is_ident(trimmed.as_bytes()[at - 1]) {
+            continue;
+          }
+          let Some(rest) = trimmed[at + 4..].trim_start().strip_prefix('=') else {
+            continue;
+          };
+          let (rel, _) = rest.trim_start().strip_prefix('"')?.split_once('"')?;
+          let dep_dir = dir.join(rel).canonicalize().ok()?;
+          let inside = dep_dir.strip_prefix(canon).ok()?;
+          let top = inside.components().next()?.as_os_str().to_owned();
+          if !internal_tops.contains(&top) {
+            internal_tops.push(top);
+          }
+          if internal_crates.insert(dep_dir.clone()) {
+            let sub = std::fs::read_to_string(dep_dir.join("Cargo.toml")).ok()?;
+            pending.push((dep_dir, sub));
+          }
         }
       }
     }
-  }
-  !disabled && canon.join("build.rs").symlink_metadata().is_ok()
-}
-
-/// Verifies every `path = "..."` in a `Cargo.toml` stays inside `canon_config`,
-/// adding its top-level component to `extra_tops`.
-fn scan_manifest(
-  manifest: &str,
-  manifest_dir: &Path,
-  canon_config: &Path,
-  extra_tops: &mut Vec<OsString>,
-) -> bool {
-  for line in manifest.lines() {
-    let code = line.split('#').next().unwrap_or("");
-    for (at, _) in code.match_indices("path") {
-      if at > 0 && is_ident(code.as_bytes()[at - 1]) {
-        continue;
-      }
-      let rest = code[at + 4..].trim_start();
-      let Some(rest) = rest.strip_prefix('=') else {
-        continue;
-      };
-      let rest = rest.trim_start();
-      let Some(rest) = rest.strip_prefix('"') else {
-        return false;
-      };
-      let Some((rel, _)) = rest.split_once('"') else {
-        return false;
-      };
-      let Some(top) = contained_top(&manifest_dir.join(rel), canon_config) else {
-        return false;
-      };
-      if !extra_tops.contains(&top) {
-        extra_tops.push(top);
-      }
+    if !build_disabled && dir.join("build.rs").symlink_metadata().is_ok() {
+      return None;
     }
   }
-  true
+  // In Cargo.lock, only the root package and local path deps lack `source =`.
+  let sourceless = lock
+    .split("[[package]]")
+    .skip(1)
+    .filter(|block| {
+      !block
+        .lines()
+        .any(|l| l.trim_start().starts_with("source ="))
+    })
+    .count();
+  if sourceless > 1 + internal_crates.len() {
+    return None;
+  }
+  Some(internal_tops)
+}
+
+fn strip_toml_comment(line: &str) -> &str {
+  let bytes = line.as_bytes();
+  let mut i = 0;
+  let mut quote = 0u8;
+  while i < bytes.len() {
+    let b = bytes[i];
+    if quote != 0 {
+      if quote == b'"' && b == b'\\' {
+        i += 2;
+        continue;
+      }
+      if b == quote {
+        quote = 0;
+      }
+    } else if b == b'"' || b == b'\'' {
+      quote = b;
+    } else if b == b'#' {
+      return &line[..i];
+    }
+    i += 1;
+  }
+  line
 }
 
 #[allow(clippy::too_many_arguments)]
 fn hash_tree(
   path: &Path,
   rel: &Path,
-  canon_config: &Path,
   inside_src: bool,
+  scan_rs: bool,
   visited: &mut HashSet<(u64, u64)>,
+  hashed_files: &mut HashSet<PathBuf>,
   hasher: &mut Sha256,
-  extra_tops: &mut Vec<OsString>,
   env_vars: &mut Vec<String>,
   has_includes: &mut bool,
 ) -> bool {
@@ -455,7 +627,6 @@ fn hash_tree(
   };
   if meta.is_dir() {
     if !visited.insert((meta.dev(), meta.ino())) {
-      // Symlink loop.
       return false;
     }
     let Ok(read) = std::fs::read_dir(path) else {
@@ -470,11 +641,11 @@ fn hash_tree(
       if !hash_tree(
         &path.join(&name),
         &rel.join(&name),
-        canon_config,
         inside_src,
+        scan_rs,
         visited,
+        hashed_files,
         hasher,
-        extra_tops,
         env_vars,
         has_includes,
       ) {
@@ -487,29 +658,24 @@ fn hash_tree(
   if !meta.is_file() {
     return false;
   }
+  let Ok(canon_file) = path.canonicalize() else {
+    return false;
+  };
   hasher.field(b"file");
   hasher.field(rel.as_os_str().as_bytes());
   if !hash_file(path, hasher) {
     return false;
   }
-  if path.file_name() == Some(OsStr::new("Cargo.toml")) && rel != Path::new("Cargo.toml") {
+  hashed_files.insert(canon_file);
+  if scan_rs && path.extension() == Some(OsStr::new("rs")) {
     let Ok(text) = std::fs::read_to_string(path) else {
       return false;
     };
-    let Some(dir) = path.parent() else {
-      return false;
-    };
-    if has_build_script(dir, &text) || !scan_manifest(&text, dir, canon_config, extra_tops) {
-      return false;
+    if text.contains("include_bytes!") || text.contains("include_str!") || text.contains("include!")
+    {
+      *has_includes = true;
     }
-  } else if path.extension() == Some(OsStr::new("rs")) {
-    let Ok(text) = std::fs::read_to_string(path) else {
-      return false;
-    };
-    let Some(dir) = path.parent() else {
-      return false;
-    };
-    if !scan_rust_source(&text, dir, canon_config, extra_tops, env_vars, has_includes) {
+    if !scan_env_macros(&text, env_vars) {
       return false;
     }
   }
@@ -539,298 +705,44 @@ fn hash_file(path: &Path, hasher: &mut Sha256) -> bool {
   }
 }
 
-/// Checks `include_bytes!`, `include_str!`, `include!`, `#[path = ...]`,
-/// `env!`, and `option_env!` in Rust source so no external file or untracked
-/// environment variable can make a cached binary stale.
-fn scan_rust_source(
-  text: &str,
-  file_dir: &Path,
-  canon_config: &Path,
-  extra_tops: &mut Vec<OsString>,
-  env_vars: &mut Vec<String>,
-  has_includes: &mut bool,
-) -> bool {
-  let code = strip_line_comments(text);
-  for macro_name in ["include_bytes!", "include_str!", "include!"] {
-    for rest in macro_calls(&code, macro_name) {
-      *has_includes = true;
-      let Some((args, _)) = balanced_group(rest) else {
-        return false;
-      };
-      if !check_include_args(args.trim(), file_dir, canon_config, extra_tops) {
-        return false;
-      }
-    }
-  }
-  for macro_name in ["env!", "option_env!"] {
-    for rest in macro_calls(&code, macro_name) {
-      let Some((args, _)) = balanced_group(rest) else {
-        return false;
-      };
-      let Some(var) = first_string_literal(args.trim()) else {
-        return false;
-      };
-      if !var.starts_with("CARGO_") {
-        env_vars.push(var.to_owned());
-      }
-    }
-  }
-  for (at, _) in code.match_indices("#[") {
-    let rest = &code[at + 2..];
-    let Some(end) = rest.find(']') else {
-      continue;
-    };
-    let inner = rest[..end].trim();
-    if let Some(after) = inner.strip_prefix("path") {
-      let after = after.trim_start();
-      if let Some(val) = after.strip_prefix('=') {
-        let Some(rel) = first_string_literal(val.trim()) else {
-          return false;
-        };
-        let Some(top) = contained_top(&file_dir.join(rel), canon_config) else {
-          return false;
-        };
-        if !extra_tops.contains(&top) {
-          extra_tops.push(top);
-        }
-      }
-    }
-  }
-  true
-}
-
-fn check_include_args(
-  args: &str,
-  file_dir: &Path,
-  canon_config: &Path,
-  extra_tops: &mut Vec<OsString>,
-) -> bool {
-  // Plain string literal: `include_bytes!("../assets/font.ttf")`.
-  if let Some(rel) = exact_string_literal(args) {
-    let Some(top) = contained_top(&file_dir.join(rel), canon_config) else {
-      return false;
-    };
-    if !extra_tops.contains(&top) {
-      extra_tops.push(top);
-    }
-    return true;
-  }
-  // `concat!("prefix/", $var)` as used by desktop presets for wallpaper tables.
-  if let Some(rest) = args.strip_prefix("concat!") {
-    let Some((inner, trailing)) = balanced_group(rest.trim_start()) else {
-      return false;
-    };
-    if !trailing.trim().is_empty() {
-      return false;
-    }
-    return check_concat_path(inner.trim(), file_dir, canon_config, extra_tops);
-  }
-  false
-}
-
-fn check_concat_path(
-  inner: &str,
-  file_dir: &Path,
-  canon_config: &Path,
-  extra_tops: &mut Vec<OsString>,
-) -> bool {
-  let parts: Vec<&str> = inner
-    .split(',')
-    .map(str::trim)
-    .filter(|p| !p.is_empty())
-    .collect();
-  if parts.is_empty() {
-    return false;
-  }
-  let (base, rest) = if parts[0] == r#"env!("CARGO_MANIFEST_DIR")"# {
-    (canon_config.to_path_buf(), &parts[1..])
-  } else {
-    (file_dir.to_path_buf(), parts.as_slice())
-  };
-  let Some(first) = rest.first().and_then(|p| exact_string_literal(p)) else {
-    return false;
-  };
-  let first = first.trim_start_matches('/');
-  if parts[0] != r#"env!("CARGO_MANIFEST_DIR")"# && rest[0].starts_with("\"/") {
-    return false;
-  }
-  let mut joined = base.join(first);
-  // Every subsequent part must be a macro variable (`$x`), identifier, or
-  // string literal without `..`.
-  for part in &rest[1..] {
-    if let Some(lit) = exact_string_literal(part) {
-      if lit.contains("..") {
-        return false;
-      }
-      joined.push(lit.trim_start_matches('/'));
-    } else if part.starts_with('$') && part.len() > 1 && part[1..].bytes().all(is_ident) {
-      // Macro metavariable substituted from the same file; cannot escape if the
-      // prefix directory itself is inside `canon_config`.
-    } else {
-      return false;
-    }
-  }
-  let Some(top) = contained_top_normalized(&joined, canon_config) else {
-    return false;
-  };
-  if !extra_tops.contains(&top) {
-    extra_tops.push(top);
-  }
-  true
-}
-
-/// Strips `//` comments outside plain `"..."` string literals so comments don't
-/// trigger false cache bypasses.
-fn strip_line_comments(text: &str) -> String {
-  let mut out = String::with_capacity(text.len());
+/// Collects non-`CARGO_` variable names passed to `env!` / `option_env!`.
+/// Returns `false` if a non-literal argument is used.
+fn scan_env_macros(text: &str, env_vars: &mut Vec<String>) -> bool {
   for line in text.lines() {
-    let bytes = line.as_bytes();
-    let mut i = 0;
-    let mut in_string = false;
-    while i < bytes.len() {
-      if in_string {
-        if bytes[i] == b'\\' && i + 1 < bytes.len() {
-          out.push(bytes[i] as char);
-          out.push(bytes[i + 1] as char);
-          i += 2;
+    if line.trim_start().starts_with("//") {
+      continue;
+    }
+    for name in ["option_env!", "env!"] {
+      for (at, _) in line.match_indices(name) {
+        if at > 0 && is_ident(line.as_bytes()[at - 1]) {
           continue;
         }
-        if bytes[i] == b'"' {
-          in_string = false;
+        let after = line[at + name.len()..].trim_start();
+        let Some(inner) = after.strip_prefix(['(', '[', '{']) else {
+          continue;
+        };
+        let Some((var, rest)) = inner
+          .trim_start()
+          .strip_prefix('"')
+          .and_then(|s| s.split_once('"'))
+        else {
+          return false;
+        };
+        let rest = rest.trim_start();
+        if var.contains('\\') || (!rest.is_empty() && !rest.starts_with([',', ')', ']', '}'])) {
+          return false;
         }
-        out.push(bytes[i] as char);
-        i += 1;
-      } else if bytes[i] == b'"' {
-        in_string = true;
-        out.push('"');
-        i += 1;
-      } else if bytes[i] == b'/' && i + 1 < bytes.len() && bytes[i + 1] == b'/' {
-        break;
-      } else {
-        out.push(bytes[i] as char);
-        i += 1;
+        if !var.starts_with("CARGO_") {
+          env_vars.push(var.to_owned());
+        }
       }
     }
-    out.push('\n');
   }
-  out
-}
-
-fn macro_calls<'a>(code: &'a str, name: &'a str) -> Vec<&'a str> {
-  code
-    .match_indices(name)
-    .filter_map(|(at, _)| {
-      if at > 0 && is_ident(code.as_bytes()[at - 1]) {
-        return None;
-      }
-      Some(code[at + name.len()..].trim_start())
-    })
-    .collect()
-}
-
-fn balanced_group(s: &str) -> Option<(&str, &str)> {
-  let bytes = s.as_bytes();
-  let (open, close) = match *bytes.first()? {
-    b'(' => (b'(', b')'),
-    b'[' => (b'[', b']'),
-    b'{' => (b'{', b'}'),
-    _ => return None,
-  };
-  let mut depth = 0usize;
-  let mut in_string = false;
-  let mut i = 0;
-  while i < bytes.len() {
-    let b = bytes[i];
-    if in_string {
-      if b == b'\\' {
-        i += 2;
-        continue;
-      }
-      if b == b'"' {
-        in_string = false;
-      }
-    } else if b == b'"' {
-      in_string = true;
-    } else if b == open {
-      depth += 1;
-    } else if b == close {
-      depth -= 1;
-      if depth == 0 {
-        return Some((&s[1..i], &s[i + 1..]));
-      }
-    }
-    i += 1;
-  }
-  None
-}
-
-fn exact_string_literal(s: &str) -> Option<&str> {
-  let rest = s.strip_prefix('"')?;
-  let end = find_string_end(rest)?;
-  rest[end + 1..].trim().is_empty().then_some(&rest[..end])
-}
-
-fn first_string_literal(s: &str) -> Option<&str> {
-  let rest = s.strip_prefix('"')?;
-  let end = find_string_end(rest)?;
-  let after = rest[end + 1..].trim_start();
-  (after.is_empty() || after.starts_with(',')).then_some(&rest[..end])
-}
-
-fn find_string_end(s: &str) -> Option<usize> {
-  let bytes = s.as_bytes();
-  let mut i = 0;
-  while i < bytes.len() {
-    if bytes[i] == b'\\' {
-      i += 2;
-      continue;
-    }
-    if bytes[i] == b'"' {
-      return Some(i);
-    }
-    i += 1;
-  }
-  None
+  true
 }
 
 fn is_ident(b: u8) -> bool {
   b.is_ascii_alphanumeric() || b == b'_'
-}
-
-/// Resolves `path` through canonicalize and returns its top-level entry under
-/// `canon_config`, or `None` if it doesn't exist or escapes `canon_config`.
-fn contained_top(path: &Path, canon_config: &Path) -> Option<OsString> {
-  let canon = path.canonicalize().ok()?;
-  let inside = canon.strip_prefix(canon_config).ok()?;
-  inside.components().next().map(|c| c.as_os_str().to_owned())
-}
-
-/// Normalizes lexical `.`/`..` components of `path` (which may be a directory
-/// prefix from `concat!`) and verifies it stays inside `canon_config`.
-fn contained_top_normalized(path: &Path, canon_config: &Path) -> Option<OsString> {
-  let mut norm = PathBuf::new();
-  for comp in path.components() {
-    match comp {
-      Component::CurDir => {}
-      Component::ParentDir => {
-        if !norm.pop() {
-          return None;
-        }
-      }
-      other => norm.push(other),
-    }
-  }
-  let inside = norm.strip_prefix(canon_config).ok()?;
-  let top = inside.components().next()?.as_os_str().to_owned();
-  // Also canonicalize the existing prefix so a symlink can't escape.
-  let top_path = canon_config.join(&top);
-  if top_path.symlink_metadata().is_ok() {
-    let canon = top_path.canonicalize().ok()?;
-    if !canon.starts_with(canon_config) {
-      return None;
-    }
-  }
-  Some(top)
 }
 
 /// Minimal FIPS 180-4 SHA-256 hasher (no external crate needed).
@@ -882,7 +794,6 @@ impl Sha256 {
     }
   }
 
-  /// Hashes a length-prefixed field so adjacent fields can't collide.
   fn field(&mut self, data: &[u8]) {
     self.update(&(data.len() as u64).to_le_bytes());
     self.update(data);

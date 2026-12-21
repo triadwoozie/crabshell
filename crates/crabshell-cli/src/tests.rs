@@ -241,6 +241,7 @@ fn cargos_messages_name_the_one_program_built() {
       fresh: false,
       cached: false,
       key: None,
+      dep_files: Vec::new(),
     })
   );
   assert_eq!(
@@ -250,6 +251,7 @@ fn cargos_messages_name_the_one_program_built() {
       fresh: true,
       cached: false,
       key: None,
+      dep_files: Vec::new(),
     })
   );
   assert_eq!(
@@ -492,29 +494,47 @@ fn the_shell_gets_a_fixed_mmap_threshold_added_to_the_users_tunables() {
 
 #[test]
 fn a_kept_build_keeps_its_name_for_the_state_directory() {
-  use crate::supervise::{keep, matches_last_good, name_file, stamp_file};
+  use crate::supervise::{keep, key_file, matches_last_good, name_file, stamp_file};
 
   let dir = std::env::temp_dir().join(format!("crabshell-cli-keep-{}", std::process::id()));
+  let _ = std::fs::remove_dir_all(&dir);
   std::fs::create_dir_all(&dir).expect("made");
   let program = dir.join("my-shell");
   std::fs::write(&program, "binary").expect("written");
   let last_good = dir.join("last-good");
-  keep(&program, &last_good, Some("my-shell".into())).expect("kept");
+  let key = "a".repeat(64);
+  keep(&program, &last_good, Some("my-shell".into()), Some(&key)).expect("kept");
   assert_eq!(std::fs::read(&last_good).expect("copied"), b"binary");
   assert_eq!(
     std::fs::read(name_file(&last_good)).expect("named"),
     b"my-shell"
   );
-  assert!(matches_last_good(&program, &last_good));
-  // Replacing the program with a new file invalidates the match.
+  assert_eq!(
+    std::fs::read_to_string(key_file(&last_good)).expect("keyed"),
+    key
+  );
+  assert!(matches_last_good(&program, None, &last_good));
+  assert!(matches_last_good(&program, Some(&key), &last_good));
+  // Replacing the program with a new file invalidates the inode match, while
+  // matching the recorded cache key still matches in O(1).
   let replacement = dir.join("my-shell.new");
   std::fs::write(&replacement, "binary").expect("written");
   std::fs::rename(&replacement, &program).expect("replaced");
-  assert!(!matches_last_good(&program, &last_good));
-  // Missing stamp never matches.
-  keep(&program, &last_good, Some("my-shell".into())).expect("kept");
+  assert!(!matches_last_good(&program, None, &last_good));
+  assert!(matches_last_good(&program, Some(&key), &last_good));
+  assert!(!matches_last_good(
+    &program,
+    Some(&"b".repeat(64)),
+    &last_good
+  ));
+  // Missing stamp never matches, even with a matching key.
+  keep(&program, &last_good, Some("my-shell".into()), Some(&key)).expect("kept");
   std::fs::remove_file(stamp_file(&last_good)).expect("removed");
-  assert!(!matches_last_good(&program, &last_good));
+  assert!(!matches_last_good(&program, None, &last_good));
+  assert!(!matches_last_good(&program, Some(&key), &last_good));
+  // Keeping without a key clears any stale last-good.key.
+  keep(&program, &last_good, Some("my-shell".into()), None).expect("kept without key");
+  assert!(!key_file(&last_good).exists());
   let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -1121,14 +1141,15 @@ fn cache_key_tracks_build_inputs_and_ignores_unrelated_files() {
   std::fs::create_dir_all(dir.join("assets")).expect("assets");
   std::fs::write(
     dir.join("Cargo.toml"),
-    "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\
+     [features]\nbuild = []\n",
   )
   .expect("manifest");
   std::fs::write(dir.join("Cargo.lock"), "version = 4\n").expect("lock");
   std::fs::write(dir.join("src/main.rs"), "fn main() {}\n").expect("main");
-  std::fs::write(dir.join("assets/wall.png"), "v1").expect("wall");
+  std::fs::write(dir.join("assets/café.png"), "v1").expect("wall");
 
-  let k0 = cache::key(&dir).expect("cacheable");
+  let k0 = cache::key(&dir).expect("cacheable with [features] build = []");
   assert_eq!(k0.len(), 64);
   assert_eq!(cache::key(&dir), Some(k0.clone()), "deterministic");
 
@@ -1136,46 +1157,27 @@ fn cache_key_tracks_build_inputs_and_ignores_unrelated_files() {
   std::fs::write(dir.join("notes.txt"), "hi").expect("notes");
   std::fs::create_dir(dir.join("src/empty")).expect("empty");
   std::fs::write(dir.join("src/.main.rs.swp"), "swap").expect("swap");
-  std::fs::write(dir.join("assets/wall.png"), "v2").expect("wall v2");
+  std::fs::write(dir.join("assets/café.png"), "v2").expect("wall v2");
   assert_eq!(cache::key(&dir), Some(k0.clone()));
 
   // Editing source or Cargo.lock changes the key.
-  std::fs::write(dir.join("src/main.rs"), "fn main() { /* edit */ }\n").expect("edit");
-  let k1 = cache::key(&dir).expect("cacheable");
+  std::fs::write(dir.join("src/main.rs"), "fn main() { /* café */ }\n").expect("edit");
+  let k1 = cache::key(&dir).expect("cacheable with non-ASCII comment");
   assert_ne!(k1, k0);
   std::fs::write(dir.join("Cargo.lock"), "version = 4\n# changed\n").expect("lock edit");
   let k2 = cache::key(&dir).expect("cacheable");
   assert_ne!(k2, k1);
 
-  // Once src/ embeds an asset (plain literal or concat!), changing assets/ changes the key.
+  // Once src/ embeds an asset (including UTF-8 filenames), changing assets/ changes the key.
   std::fs::write(
     dir.join("src/main.rs"),
-    "const W: &[u8] = include_bytes!(concat!(\"../assets/\", \"wall.png\"));\nfn main() {}\n",
+    "const W: &[u8] = include_bytes!(concat!(\"../assets/\", \"café.png\"));\nfn main() {}\n",
   )
   .expect("include");
-  let k3 = cache::key(&dir).expect("cacheable with concat include");
-  std::fs::write(dir.join("assets/wall.png"), "v3").expect("wall v3");
+  let k3 = cache::key(&dir).expect("cacheable with UTF-8 concat include");
+  std::fs::write(dir.join("assets/café.png"), "v3").expect("wall v3");
   let k4 = cache::key(&dir).expect("cacheable after asset edit");
   assert_ne!(k4, k3);
-
-  // Internal path dependency is hashed too.
-  std::fs::create_dir_all(dir.join("helper/src")).expect("helper");
-  std::fs::write(
-    dir.join("helper/Cargo.toml"),
-    "[package]\nname = \"helper\"\nversion = \"0.1.0\"\n",
-  )
-  .expect("helper manifest");
-  std::fs::write(dir.join("helper/src/lib.rs"), "pub fn x() -> u32 { 1 }\n").expect("lib");
-  std::fs::write(
-    dir.join("Cargo.toml"),
-    "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\
-     [dependencies]\nhelper = { path = \"helper\" }\n",
-  )
-  .expect("manifest with path");
-  let k5 = cache::key(&dir).expect("internal path dep cacheable");
-  std::fs::write(dir.join("helper/src/lib.rs"), "pub fn x() -> u32 { 2 }\n").expect("lib2");
-  let k6 = cache::key(&dir).expect("internal path dep edited");
-  assert_ne!(k6, k5);
 
   let _ = std::fs::remove_dir_all(&dir);
 }
@@ -1203,9 +1205,16 @@ fn cache_key_bypasses_unverifiable_configs() {
   std::fs::remove_file(no_lock.join("Cargo.lock")).expect("rm");
   assert_eq!(cache::key(&no_lock), None);
 
-  // build.rs present unless build = false.
+  // build.rs present unless `[package]` sets `build = false`.
   let with_build_rs = make("build-rs");
   std::fs::write(with_build_rs.join("build.rs"), "fn main() {}").expect("build.rs");
+  assert_eq!(cache::key(&with_build_rs), None);
+  // `[package.metadata] build = false` must NOT hide a real build.rs.
+  std::fs::write(
+    with_build_rs.join("Cargo.toml"),
+    "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n[package.metadata]\nbuild = false\n",
+  )
+  .expect("metadata build = false");
   assert_eq!(cache::key(&with_build_rs), None);
   std::fs::write(
     with_build_rs.join("Cargo.toml"),
@@ -1214,9 +1223,7 @@ fn cache_key_bypasses_unverifiable_configs() {
   .expect("build = false");
   assert!(cache::key(&with_build_rs).is_some());
 
-  // External path dependency.
-  let ext = root.join("external-dep");
-  std::fs::create_dir_all(&ext).expect("ext");
+  // Path dependency in Cargo.toml or Cargo.lock, or `[patch]`.
   let ext_path = make("ext-path");
   std::fs::write(
     ext_path.join("Cargo.toml"),
@@ -1226,30 +1233,37 @@ fn cache_key_bypasses_unverifiable_configs() {
   .expect("ext dep");
   assert_eq!(cache::key(&ext_path), None);
 
-  // External include_bytes!.
-  std::fs::write(root.join("secret.bin"), "x").expect("secret");
-  let ext_inc = make("ext-inc");
+  let lock_path = make("lock-path");
   std::fs::write(
-    ext_inc.join("src/main.rs"),
-    "const X: &[u8] = include_bytes!(\"../../secret.bin\");\nfn main() {}\n",
+    lock_path.join("Cargo.lock"),
+    "version = 4\n\n[[package]]\nname = \"demo\"\nversion = \"0.1.0\"\n\n\
+     [[package]]\nname = \"local-dep\"\nversion = \"0.1.0\"\n",
   )
-  .expect("ext inc");
-  assert_eq!(cache::key(&ext_inc), None);
+  .expect("lock path dep");
+  assert_eq!(cache::key(&lock_path), None);
 
-  // Dynamic include_bytes!.
-  let dyn_inc = make("dyn-inc");
+  let patched = make("patched");
   std::fs::write(
-    dyn_inc.join("src/main.rs"),
-    "const X: &[u8] = include_bytes!(env!(\"OUT_DIR\"));\nfn main() {}\n",
+    patched.join("Cargo.toml"),
+    "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n\
+     [patch.crates-io]\ncrabshell = { git = \"https://example.invalid/r\" }\n",
   )
-  .expect("dyn inc");
-  assert_eq!(cache::key(&dyn_inc), None);
+  .expect("patch");
+  assert_eq!(cache::key(&patched), None);
 
-  // Line comment mentioning include_bytes! does not bypass.
+  // Non-literal env! argument bypasses cache, while commented env! does not.
+  let dyn_env = make("dyn-env");
+  std::fs::write(
+    dyn_env.join("src/main.rs"),
+    "const X: &str = env!(NAME);\nfn main() {}\n",
+  )
+  .expect("dyn env");
+  assert_eq!(cache::key(&dyn_env), None);
+
   let commented = make("commented");
   std::fs::write(
     commented.join("src/main.rs"),
-    "// include_bytes!(\"../../secret.bin\")\nfn main() {}\n",
+    "// env!(NAME)\nfn main() {}\n",
   )
   .expect("comment");
   assert!(cache::key(&commented).is_some());
@@ -1263,7 +1277,7 @@ fn cache_key_bypasses_unverifiable_configs() {
 }
 
 #[test]
-fn cache_store_lookup_and_lru_prune() {
+fn cache_store_verifies_dep_info_and_prunes_lru_and_dead_tmps() {
   use super::cache;
   use std::os::unix::fs::PermissionsExt;
 
@@ -1273,20 +1287,56 @@ fn cache_store_lookup_and_lru_prune() {
   let bins = cache::bins_dir(&target);
   let config = root.join("config");
   std::fs::create_dir_all(config.join("src")).expect("src");
+  std::fs::create_dir_all(config.join("assets")).expect("assets");
   std::fs::write(
     config.join("Cargo.toml"),
     "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n",
   )
   .expect("manifest");
   std::fs::write(config.join("Cargo.lock"), "version = 4\n").expect("lock");
-  std::fs::write(config.join("src/main.rs"), "fn main() {}\n").expect("main");
+  std::fs::write(
+    config.join("src/main.rs"),
+    "const W: &[u8] = include_bytes!(\"../assets/café.png\");\nfn main() {}\n",
+  )
+  .expect("main");
+  std::fs::write(config.join("assets/café.png"), "img").expect("asset");
+  let outside = root.join("outside.bin");
+  std::fs::write(&outside, "secret").expect("outside");
 
   let bin = root.join("demo");
+  let dep = root.join("demo.d");
   std::fs::write(&bin, "#!/bin/sh\necho ok\n").expect("bin");
   std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).expect("mode");
 
+  // Missing `.d` file refuses to store.
+  assert_eq!(cache::store(&config, &target, &bin, &[], false), None);
+
+  // `.d` listing any unhashed file outside the config refuses to store.
+  std::fs::write(
+    &dep,
+    format!(
+      "{}: {} {}\n",
+      bin.display(),
+      config.join("src/main.rs").display(),
+      outside.display()
+    ),
+  )
+  .expect("bad dep");
+  assert_eq!(cache::store(&config, &target, &bin, &[], false), None);
+
+  // `.d` listing only hashed files (including non-ASCII assets) stores with mode 0o500.
+  std::fs::write(
+    &dep,
+    format!(
+      "{}: {} {}\n",
+      bin.display(),
+      config.join("src/main.rs").display(),
+      config.join("assets/café.png").display()
+    ),
+  )
+  .expect("good dep");
   assert_eq!(cache::lookup(&config, &target), None);
-  let key = cache::store(&config, &target, &bin).expect("stored");
+  let key = cache::store(&config, &target, &bin, &[], false).expect("stored");
   let hit = cache::lookup(&config, &target).expect("hit");
   assert_eq!(hit.key, key);
   assert_eq!(
@@ -1299,10 +1349,19 @@ fn cache_store_lookup_and_lru_prune() {
       .permissions()
       .mode()
       & 0o777,
-    0o555
+    0o500
   );
 
-  // Create two older synthetic entries and verify prune keeps the 2 newest.
+  // Deferred store (`require_not_newer = true`) refuses when a source file is newer than `bin`.
+  let future = std::time::SystemTime::now() + Duration::from_secs(60);
+  std::fs::File::open(config.join("src/main.rs"))
+    .and_then(|f| f.set_modified(future))
+    .expect("bump mtime");
+  assert_eq!(cache::store(&config, &target, &bin, &[], true), None);
+
+  // Orphaned dead-PID `.tmp-*` dir is removed and prune keeps the 2 newest entries.
+  let stale_tmp = bins.join(".tmp-99999999-0");
+  std::fs::create_dir_all(&stale_tmp).expect("stale tmp");
   let oldest = bins.join("0".repeat(64));
   let middle = bins.join("1".repeat(64));
   std::fs::create_dir_all(&oldest).expect("oldest");
@@ -1315,6 +1374,7 @@ fn cache_store_lookup_and_lru_prune() {
     .and_then(|f| f.set_modified(now - Duration::from_secs(3600)))
     .expect("age middle");
   cache::prune(&bins, 2);
+  assert!(!stale_tmp.exists(), "dead-PID tmp cleaned");
   assert!(!oldest.exists(), "oldest evicted");
   assert!(middle.exists(), "middle kept");
   assert!(bins.join(&key).exists(), "newest kept");

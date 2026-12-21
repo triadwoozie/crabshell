@@ -551,10 +551,13 @@ Crabshell's own bar draws its first frame within 100 ms, stays under 30 MiB and 
             <tr>
               <td><code>~/.cache/crabshell/bins/</code></td>
               <td>
-                Content-hashed cache of up to 6 recently built config binaries
-                (set by <code>CRABSHELL_BIN_CACHE_MAX</code>), so switching back
-                with <code>crabshell use</code> or <code>--restore</code> skips
-                Cargo. Safe to delete. Follows <code>XDG_CACHE_HOME</code>.
+                Content-hashed cache of up to 6 recently switched or settled
+                config binaries (set by <code>CRABSHELL_BIN_CACHE_MAX</code>),
+                so switching back with <code>crabshell use</code> or
+                <code>--restore</code> skips Cargo. Throwaway live edits stay
+                out of <code>bins/</code> until the shell runs for a minute or
+                you switch away, so editing one theme doesn't evict another.
+                Safe to delete. Follows <code>XDG_CACHE_HOME</code>.
               </td>
             </tr>
             <tr>
