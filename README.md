@@ -10,6 +10,8 @@ in the [phase 0 benchmark](https://github.com/w0x7y/crabshell/blob/v0.16.3/spike
 
 ai agents write the code, tests and most of the docs. other agents review each step against [docs/design.md](docs/design.md). a person sets the direction, makes the design calls, reads the reviews and checks the results on a real desktop.
 
+---
+
 ### get started
 
 needs rust 1.99+, linux 5.3+, a layer-shell compositor, `pkg-config` and dev libraries for fontconfig, libpulse, libxkbcommon and libpam. see [install and run](https://w0x7y.dev/crabshell/docs/install.html#install) for setup and alternate packages.
