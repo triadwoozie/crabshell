@@ -208,11 +208,13 @@
           </li>
           <li>
             If <code>last-good</code> already exists, it starts it right away
-            and runs <code>cargo build</code> in the background, keeping the
-            running shell when the build matches <code>last-good</code> or
-            swapping cleanly when it differs. Otherwise it runs
-            <code>cargo build</code> first in the config directory, with the
-            output in <code>~/.cache/crabshell/target</code> and the
+            and checks the binary cache in
+            <code>~/.cache/crabshell/bins/</code> before running
+            <code>cargo build</code> in the background, keeping the running
+            shell when the build matches <code>last-good</code> or swapping
+            cleanly when it differs. Otherwise it reuses a matching cached
+            binary or runs <code>cargo build</code> in the config directory,
+            with the output in <code>~/.cache/crabshell/target</code> and the
             dependencies optimized (see <a href="#cargo-toml">below</a>), then
             removes from there what no current build uses.
           </li>
@@ -317,6 +319,18 @@
           one of its <a href="desktops.html">base desktops</a>.
         </p>
         <pre><code class="sh">$ crabshell use crabshell/desktops/rime</code></pre>
+        <p>
+          The first time you switch to a config, Cargo compiles it (and rebuilds
+          dependencies if its <code>Cargo.lock</code> or
+          <code>crabshell</code> features differ from the previous config). Once
+          built, the CLI keeps up to 6 recent self-contained binaries in
+          <code>~/.cache/crabshell/bins/</code>, so switching back to a config
+          you already built (or running <code>crabshell use --restore</code>)
+          skips Cargo and reloads in under a second. Keep
+          <code>Cargo.lock</code> committed and on the same
+          <code>crabshell</code> version across configs you switch between to
+          avoid cold dependency rebuilds.
+        </p>
         <ul>
           <li>
             <strong>With a supervisor running.</strong>
@@ -535,6 +549,18 @@ Crabshell's own bar draws its first frame within 100 ms, stays under 30 MiB and 
               </td>
             </tr>
             <tr>
+              <td><code>~/.cache/crabshell/bins/</code></td>
+              <td>
+                Content-hashed cache of up to 6 recently switched or settled
+                config binaries (set by <code>CRABSHELL_BIN_CACHE_MAX</code>),
+                so switching back with <code>crabshell use</code> or
+                <code>--restore</code> skips Cargo. Throwaway live edits stay
+                out of <code>bins/</code> until the shell runs for a minute or
+                you switch away, so editing one theme doesn't evict another.
+                Safe to delete. Follows <code>XDG_CACHE_HOME</code>.
+              </td>
+            </tr>
+            <tr>
               <td><code>~/.cache/crabshell/preview-target/</code></td>
               <td>
                 Where <code>preview</code> and <code>measure</code> build a
@@ -634,6 +660,17 @@ Crabshell's own bar draws its first frame within 100 ms, stays under 30 MiB and 
               </td>
             </tr>
             <tr>
+              <td><code>CRABSHELL_BIN_CACHE_MAX</code></td>
+              <td>
+                Maximum number of recently built config binaries kept in
+                <code>~/.cache/crabshell/bins/</code> (default <code>6</code>).
+                Set to <code>0</code> to disable the binary cache. Configs
+                without a <code>Cargo.lock</code>, with a <code>build.rs</code>,
+                or with external path dependencies bypass the cache
+                automatically.
+              </td>
+            </tr>
+            <tr>
               <td><code>CARGO</code></td>
               <td>
                 The cargo that <code>run</code> and <code>check</code> call,
@@ -720,21 +757,32 @@ crabshell = "1.0"</code></pre>
           It holds no profile. <code>run</code>, <code>check</code>,
           <code>preview</code> and <code>measure</code> build with cargo's dev
           profile and give cargo its settings themselves:
-          <code>opt-level = "s"</code>, <code>codegen-units = 16</code> and
-          <code>debug = "line-tables-only"</code> for both dependencies and your
-          own crate, without debug assertions or overflow checks on
-          dependencies, plus <code>opt-level = 3</code> for the hot CPU
-          rasterization, image-decoding and glyph crates
-          (<code>tiny-skia</code>, <code>png</code>, <code>fdeflate</code>,
-          <code>flate2</code>, <code>zune-jpeg</code>, <code>swash</code>,
+          <code>opt-level = 0</code> for your own crate,
+          <code>opt-level = "s"</code> for dependencies (without debug
+          assertions or overflow checks), <code>codegen-units = 16</code> and
+          <code>debug = "line-tables-only"</code> across the graph, plus
+          <code>opt-level = 3</code> for the hot CPU rasterization,
+          image-decoding and glyph crates (<code>tiny-skia</code>,
+          <code>tiny-skia-path</code>, <code>png</code>, <code>fdeflate</code>,
+          <code>flate2</code>, <code>miniz_oxide</code>, <code>zune-jpeg</code>,
+          <code>image-webp</code>, <code>gif</code>, <code>swash</code>,
           <code>resvg</code>, <code>crabshell-render</code> and
-          <code>vello_encoding</code>). That keeps resident <code>.text</code>
-          and binary size down without slowing down CPU animation or image
-          decoding, while an edit still rebuilds in about a second and
-          backtraces name lines. They beat the same keys in your
-          <code>Cargo.toml</code>; to change one package, name it in
-          <code>[profile.dev.package.NAME]</code>. A plain
-          <code>cargo build</code> of the config doesn't get them.
+          <code>vello_encoding</code>). That keeps cold full-config rebuilds
+          fast (4.5 s vs 14.2 s on a 10.5k-line GPU desktop) and incremental
+          edits around a second, while dependencies stay small and fast and
+          backtraces name lines. These settings beat the same keys in your
+          <code>Cargo.toml</code>; to optimize your own config crate for size
+          once it settles, add <code>[profile.dev.package.NAME]</code> with
+          <code>opt-level = "s"</code>. A plain <code>cargo build</code> of the
+          config doesn't get them.
+        </p>
+        <p>
+          Rust 1.99+ already links with <code>rust-lld</code> by default on
+          <code>x86_64-unknown-linux-gnu</code>. On
+          <code>aarch64-unknown-linux-gnu</code>, or if you want
+          <code>mold</code> for slightly faster links with
+          <code>features = ["gpu"]</code>, you can set a linker in
+          <code>~/.cargo/config.toml</code>.
         </p>
         <p>
           The package name is yours, and so is anything under

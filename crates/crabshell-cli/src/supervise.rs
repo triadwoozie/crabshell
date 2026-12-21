@@ -27,6 +27,7 @@ use calloop::{Dispatcher, EventLoop, Interest, LoopHandle, Mode, PostAction, Reg
 use rustix::process::{Pid, PidfdFlags};
 
 use crate::build::{self, Built};
+use crate::cache;
 use crate::policy::{Binary, Exit, HEALTHY_AFTER, Next, Policy};
 use crate::watch::Watcher;
 use crate::{log, notify};
@@ -119,6 +120,16 @@ struct Supervisor {
   /// The program the config built; `None` if the first build failed and
   /// `last-good` runs instead.
   build: Option<PathBuf>,
+  /// Content hash of the running build, when stored or hit in `bins/`.
+  build_key: Option<String>,
+  /// Extra dep-info `.d` files for the running build (for deferred caching).
+  build_deps: Vec<PathBuf>,
+  /// The running build came from a live-edit Cargo build and hasn't been
+  /// stored in `bins/` yet; cached if it reaches `healthy` or before `use`.
+  build_uncached: bool,
+  /// The previous build failed, so a subsequent matching cache hit still
+  /// reloads (matching Cargo's rebuild after fixing a broken edit).
+  last_build_failed: bool,
   config: PathBuf,
   target: PathBuf,
   last_good: PathBuf,
@@ -237,12 +248,17 @@ pub(crate) fn run(config: &Path, target: &Path) -> Result<(), String> {
   // After the socket, so a session problem shows before a long build.
   let last_good = target.with_file_name("last-good");
   let has_last_good = last_good.is_file();
-  let (build, binary) = if has_last_good {
+  let (build, build_key, build_deps, binary) = if has_last_good {
     log("last-good exists; starting it while the config builds");
-    (None, Binary::LastGood)
+    (None, None, Vec::new(), Binary::LastGood)
   } else {
-    match timed_build(config, target) {
-      Ok(built) => (Some(built.program), Binary::Build),
+    match timed_build(config, target, true) {
+      Ok(built) => (
+        Some(built.program),
+        built.key,
+        built.dep_files,
+        Binary::Build,
+      ),
       Err(problem) => return Err(format!("the config didn't build: {problem}")),
     }
   };
@@ -316,6 +332,10 @@ pub(crate) fn run(config: &Path, target: &Path) -> Result<(), String> {
     scheduler,
     signals,
     build,
+    build_key,
+    build_deps,
+    build_uncached: false,
+    last_build_failed: false,
     config: config.to_owned(),
     target: target.to_owned(),
     last_good,
@@ -447,9 +467,28 @@ impl Supervisor {
   }
 
   /// Starts the first `cargo build` on the loop while `last-good` is
-  /// already running.
+  /// already running, or reuses a cached binary immediately when one matches.
   fn start_initial_build(&mut self) {
     let started = Instant::now();
+    if let Some(hit) = cache::lookup(&self.config, &self.target) {
+      log(&format!(
+        "the build took {:.1} s (from cache)",
+        started.elapsed().as_secs_f64()
+      ));
+      let same = matches_last_good(&hit.program, Some(&hit.key), &self.last_good);
+      self.build = Some(hit.program);
+      self.build_key = Some(hit.key);
+      self.build_deps.clear();
+      self.build_uncached = false;
+      if same {
+        log("the build matches last-good; the running shell stays");
+      } else {
+        self.policy.new_build();
+        self.reload();
+      }
+      self.flush_waiting_reports();
+      return;
+    }
     if let Err(error) = self.signals.as_source_mut().remove_signals(&STOP_SIGNALS) {
       log(&format!("can't unblock signals for cargo: {error}"));
     }
@@ -570,7 +609,7 @@ impl Supervisor {
       return;
     }
     let result = match status {
-      Ok(status) => build::finish(&self.target, status, &running.stdout),
+      Ok(status) => build::finish(&self.config, &self.target, status, &running.stdout, true),
       Err(error) => Err(format!("can't read how cargo ended: {error}")),
     };
     if let Some(asked) = self.pending_rebuild.take() {
@@ -590,12 +629,18 @@ impl Supervisor {
           &format!("{problem}; the last config that worked runs instead"),
         );
       }
-      Ok(built) if matches_last_good(&built.program, &self.last_good) => {
+      Ok(built) if matches_last_good(&built.program, built.key.as_deref(), &self.last_good) => {
         self.build = Some(built.program);
+        self.build_key = built.key;
+        self.build_deps = built.dep_files;
+        self.build_uncached = false;
         log("the build matches last-good; the running shell stays");
       }
       Ok(built) => {
         self.build = Some(built.program);
+        self.build_key = built.key;
+        self.build_deps = built.dep_files;
+        self.build_uncached = false;
         self.policy.new_build();
         self.reload();
       }
@@ -613,22 +658,51 @@ impl Supervisor {
     }
   }
 
+  /// Stores the currently running live-edit build into `bins/` when its
+  /// source files haven't changed since compilation (called before a
+  /// `crabshell use` switch and when a build reaches `healthy`).
+  fn cache_running_build(&mut self, prune_now: bool) {
+    if !self.build_uncached
+      || self.last_build_failed
+      || self.debounce_timer.is_some()
+      || self.shell_binary != Binary::Build
+    {
+      return;
+    }
+    let Some(program) = self.build.as_deref() else {
+      return;
+    };
+    self.build_uncached = false;
+    if let Some(key) = cache::store(&self.config, &self.target, program, &self.build_deps, true) {
+      self.build_key = Some(key);
+      if prune_now {
+        cache::prune(&cache::bins_dir(&self.target), cache::max_entries());
+      }
+    }
+  }
+
   /// The shell has run for [`HEALTHY_AFTER`] since it said `ready`: a
-  /// build is kept as `last-good`.
+  /// build is kept as `last-good` (and cached in `bins/` if not already).
   fn healthy(&mut self) {
     self.healthy_timer = None;
     self.healthy_due = None;
     self.policy.healthy();
-    let Some((child, _)) = &self.shell else {
-      return;
-    };
     if self.shell_binary != Binary::Build {
       return;
     }
+    self.cache_running_build(true);
+    let Some((child, _)) = &self.shell else {
+      return;
+    };
     // The program that ran, which a newer build at the same path may
     // have replaced on disk.
     let ran = PathBuf::from(format!("/proc/{}/exe", child.id()));
-    match keep(&ran, &self.last_good, self.build_name()) {
+    match keep(
+      &ran,
+      &self.last_good,
+      self.build_name(),
+      self.build_key.as_deref(),
+    ) {
       Ok(()) => log(&format!(
         "the shell ran {} s after it said ready, so its build is kept as {}",
         HEALTHY_AFTER.as_secs(),
@@ -1112,8 +1186,14 @@ impl Supervisor {
     } else {
       "the config changed; building it"
     });
-    match timed_build(&self.config, &self.target) {
+    let last_failed = std::mem::replace(&mut self.last_build_failed, false);
+    // Only write a newly built binary to `bins/` on `crabshell use` switches;
+    // normal live edits stay out of `bins/` until `healthy` or the next `use`
+    // so editing one theme never evicts other switched themes.
+    let store_cache = !self.asking.is_empty();
+    match timed_build(&self.config, &self.target, store_cache) {
       Err(problem) => {
+        self.last_build_failed = true;
         log(&format!(
           "the config didn't build: {problem}; the running shell stays"
         ));
@@ -1121,13 +1201,23 @@ impl Supervisor {
         notify::send(&self.handle, &self.scheduler, DIDNT_BUILD, &problem);
       }
       Ok(built)
-        if (built.fresh && self.build.as_ref() == Some(&built.program))
+        if (!last_failed
+          && built.fresh
+          && (self.build.as_ref() == Some(&built.program)
+            || (built.key.is_some() && self.build_key == built.key)))
           || (self.build.is_none()
             && self.shell_binary == Binary::LastGood
-            && matches_last_good(&built.program, &self.last_good)) =>
+            && matches_last_good(&built.program, built.key.as_deref(), &self.last_good)) =>
       {
         let from_last_good = self.build.is_none();
-        self.build = Some(built.program);
+        if from_last_good {
+          self.build = Some(built.program);
+          self.build_deps = built.dep_files;
+          self.build_uncached = !store_cache && !built.cached;
+        }
+        if built.key.is_some() {
+          self.build_key = built.key;
+        }
         if asked {
           log("nothing in the build changed; starting it again");
           self.starting_for.append(&mut self.asking);
@@ -1143,6 +1233,9 @@ impl Supervisor {
       Ok(built) => {
         self.starting_for.append(&mut self.asking);
         self.build = Some(built.program);
+        self.build_key = built.key;
+        self.build_deps = built.dep_files;
+        self.build_uncached = !store_cache && !built.cached;
         self.policy.new_build();
         self.reload();
       }
@@ -1321,13 +1414,16 @@ impl Supervisor {
 
   /// `crabshell use` asked, on `stream`, for the next build's outcome. It
   /// is told at once that it will hear, as an older supervisor never says,
-  /// or once the background first build finishes.
+  /// or once the background first build finishes. Before replying, any
+  /// uncached running build is saved into `bins/` while its files are still
+  /// on disk, so switching back later hits the cache.
   fn wants_report(&mut self, stream: std::io::Result<UnixStream>) {
     match stream {
       Ok(stream) if self.initial_build.is_some() => {
         self.waiting_to_report.push(stream);
       }
       Ok(mut stream) => {
+        self.cache_running_build(false);
         if stream.write_all(b"waiting\n").is_ok() {
           self.asking.push(stream);
         }
@@ -1491,19 +1587,28 @@ fn private_dir(dir: &Path) -> Result<(), String> {
 }
 
 /// Copies `program` to `last_good` through a file beside it, so a crash
-/// mid-copy never leaves half a program there, and keeps its `name` and
-/// source file stamp.
+/// mid-copy never leaves half a program there, and keeps its `name`, source
+/// file stamp, and optional binary-cache `key`.
 pub(crate) fn keep(
   program: &Path,
   last_good: &Path,
   name: Option<OsString>,
+  key: Option<&str>,
 ) -> std::io::Result<()> {
   let stamp = file_stamp(program);
   let partial = last_good.with_file_name("last-good.partial");
+  let _ = std::fs::remove_file(&partial);
   std::fs::copy(program, &partial)?;
   std::fs::rename(&partial, last_good)?;
   if let Some(name) = name {
     std::fs::write(name_file(last_good), name.as_bytes())?;
+  }
+  let key_path = key_file(last_good);
+  match key {
+    Some(key) => std::fs::write(&key_path, key)?,
+    None => {
+      let _ = std::fs::remove_file(&key_path);
+    }
   }
   match stamp {
     Some(stamp) => std::fs::write(stamp_file(last_good), stamp),
@@ -1522,15 +1627,33 @@ pub(crate) fn stamp_file(last_good: &Path) -> PathBuf {
   last_good.with_file_name("last-good.stamp")
 }
 
-/// Whether `program` is the exact file previously saved to `last_good`.
-pub(crate) fn matches_last_good(program: &Path, last_good: &Path) -> bool {
-  let Ok(saved) = std::fs::read_to_string(stamp_file(last_good)) else {
-    return false;
-  };
-  file_stamp(program).is_some_and(|stamp| stamp == saved)
+/// Where the binary-cache key of `last_good` is kept, so a startup cache
+/// hit matches `last_good` in O(1) without reading the binary.
+pub(crate) fn key_file(last_good: &Path) -> PathBuf {
+  last_good.with_file_name("last-good.key")
 }
 
-fn file_stamp(path: &Path) -> Option<String> {
+/// Whether `program` (with optional cache `key`) matches `last-good`, by
+/// inode stamp, by a cached binary's recorded source `.stamp` (for a
+/// `last-good.stamp` written from `target/debug/`), or by `last-good.key`.
+pub(crate) fn matches_last_good(program: &Path, key: Option<&str>, last_good: &Path) -> bool {
+  let Ok(saved_stamp) = std::fs::read_to_string(stamp_file(last_good)) else {
+    return false;
+  };
+  if file_stamp(program).is_some_and(|stamp| stamp == saved_stamp) {
+    return true;
+  }
+  if std::fs::read_to_string(program.with_file_name(".stamp"))
+    .ok()
+    .as_deref()
+    == Some(saved_stamp.as_str())
+  {
+    return true;
+  }
+  key.is_some() && std::fs::read_to_string(key_file(last_good)).ok().as_deref() == key
+}
+
+pub(crate) fn file_stamp(path: &Path) -> Option<String> {
   let meta = std::fs::metadata(path).ok()?;
   Some(format!(
     "{} {} {} {} {}\n",
@@ -1558,11 +1681,16 @@ fn drain_pipe(pipe: &mut ChildStdout, out: &mut Vec<u8>) -> bool {
 }
 
 /// Builds the config, and logs how long it took.
-fn timed_build(config: &Path, target: &Path) -> Result<Built, String> {
+fn timed_build(config: &Path, target: &Path, store_cache: bool) -> Result<Built, String> {
   let started = Instant::now();
-  let built = build::build(config, target);
+  let built = build::build(config, target, store_cache);
+  let suffix = if built.as_ref().is_ok_and(|b| b.cached) {
+    " (from cache)"
+  } else {
+    ""
+  };
   log(&format!(
-    "the build took {:.1} s",
+    "the build took {:.1} s{suffix}",
     started.elapsed().as_secs_f64()
   ));
   built

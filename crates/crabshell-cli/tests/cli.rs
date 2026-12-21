@@ -173,7 +173,7 @@ fn check_without_a_config_says_how_to_make_one() {
 }
 
 /// A config needs no profile of its own: `check`, like every build, asks
-/// cargo for optimized dependencies and a lightly optimized config.
+/// cargo for optimized dependencies and an unoptimized config crate.
 #[test]
 fn check_builds_dependencies_optimized_without_a_profile_in_the_config() {
   let home = Home::new("check-profile");
@@ -194,7 +194,7 @@ fn check_builds_dependencies_optimized_without_a_profile_in_the_config() {
   assert!(done.status.success(), "{}", text(&done.stderr));
   let said = std::fs::read_to_string(&said).expect("cargo ran");
   for setting in [
-    "profile.dev.opt-level=\"s\"",
+    "profile.dev.opt-level=0",
     "profile.dev.codegen-units=16",
     "profile.dev.debug=\"line-tables-only\"",
     "profile.dev.package.\"*\".opt-level=\"s\"",
@@ -579,9 +579,9 @@ impl Home {
     write_program(&path, &script);
   }
 
-  /// Each start: which binary, its process id and when, in ms.
-  fn starts(&self) -> Vec<(String, u32, u128)> {
-    let text = std::fs::read_to_string(self.config().join("starts")).unwrap_or_default();
+  /// Each start in `dir`: which binary, its process id and when, in ms.
+  fn starts_in(&self, dir: &Path) -> Vec<(String, u32, u128)> {
+    let text = std::fs::read_to_string(dir.join("starts")).unwrap_or_default();
     text
       .lines()
       .map(|line| {
@@ -593,6 +593,11 @@ impl Home {
         )
       })
       .collect()
+  }
+
+  /// Each start: which binary, its process id and when, in ms.
+  fn starts(&self) -> Vec<(String, u32, u128)> {
+    self.starts_in(&self.config())
   }
 
   /// When each fake of the build forked, in ms since boot.
@@ -613,16 +618,26 @@ impl Home {
       .collect()
   }
 
-  /// Waits up to `limit` for `count` starts.
-  fn wait_for_starts(&self, count: usize, limit: Duration) -> Vec<(String, u32, u128)> {
+  /// Waits up to `limit` for `count` starts in `dir`.
+  fn wait_for_starts_in(
+    &self,
+    dir: &Path,
+    count: usize,
+    limit: Duration,
+  ) -> Vec<(String, u32, u128)> {
     let deadline = Instant::now() + limit;
     loop {
-      let starts = self.starts();
+      let starts = self.starts_in(dir);
       if starts.len() >= count || Instant::now() > deadline {
         return starts;
       }
       std::thread::sleep(Duration::from_millis(50));
     }
+  }
+
+  /// Waits up to `limit` for `count` starts.
+  fn wait_for_starts(&self, count: usize, limit: Duration) -> Vec<(String, u32, u128)> {
+    self.wait_for_starts_in(&self.config(), count, limit)
   }
 }
 
@@ -2451,4 +2466,279 @@ fn use_waits_for_a_background_first_build_then_switches() {
   supervised.signal("-TERM");
   let (code, log) = supervised.wait(Duration::from_secs(5));
   assert_eq!(code, Some(0), "{log}");
+}
+
+/// Switching back to a previously built config via `crabshell use` reuses
+/// the content-hashed binary cache without invoking Cargo again, and
+/// intermediate live edits do not evict other cached themes.
+#[test]
+fn use_reuses_cached_binary_when_switching_back() {
+  let home = Home::new("use-bin-cache");
+  home.fake_config("stay");
+  let (wrapper, count_file) = cargo_counter(&home);
+  let records = home.0.join("records");
+  std::fs::create_dir(&records).expect("records dir");
+  let config_home = home.0.join("config");
+  let mut run = home.command(&["run"], config_home.to_str().expect("UTF-8"));
+  run
+    .env("CARGO", &wrapper)
+    .env("FAKE_RECORDS", &records)
+    .env("CRABSHELL_BIN_CACHE_MAX", "2");
+  let supervised = home.spawn_supervisor(run);
+  let first = home.wait_for_starts_in(&records, 1, Duration::from_secs(60))[0].1;
+
+  // Build two distinct configs A and B with committed Cargo.lock files.
+  let theme_a = home.0.join("theme-a");
+  let theme_b = home.0.join("theme-b");
+  fake_source(&theme_a, &format!("// theme A\n{FAKE_SHELL}"));
+  fake_source(&theme_b, &format!("// theme B\n{FAKE_SHELL}"));
+
+  // Switch to A (cache miss -> builds once and caches A).
+  let sw_a1 = home.run(&["use", theme_a.to_str().expect("UTF-8")]);
+  assert!(
+    sw_a1.status.success(),
+    "{}\n{}",
+    text(&sw_a1.stderr),
+    supervised.log()
+  );
+  let pid_a1 = home.wait_for_starts_in(&records, 2, Duration::from_secs(60))[1].1;
+  assert!(!alive(first));
+  std::fs::copy(home.config().join("Cargo.lock"), theme_a.join("Cargo.lock")).expect("lock A");
+
+  // Switch to B (cache miss -> builds once and caches B).
+  let sw_b1 = home.run(&["use", theme_b.to_str().expect("UTF-8")]);
+  assert!(
+    sw_b1.status.success(),
+    "{}\n{}",
+    text(&sw_b1.stderr),
+    supervised.log()
+  );
+  let pid_b1 = home.wait_for_starts_in(&records, 3, Duration::from_secs(60))[2].1;
+  assert!(!alive(pid_a1));
+  std::fs::copy(home.config().join("Cargo.lock"), theme_b.join("Cargo.lock")).expect("lock B");
+
+  // Two throwaway live edits on B must NOT evict A from the 2-slot cache.
+  std::fs::write(
+    home.config().join("src/main.rs"),
+    format!("// theme B tweak 1\n{FAKE_SHELL}"),
+  )
+  .expect("edit 1");
+  let pid_b_edit1 = home.wait_for_starts_in(&records, 4, Duration::from_secs(60))[3].1;
+  assert!(!alive(pid_b1));
+  std::fs::write(
+    home.config().join("src/main.rs"),
+    format!("// theme B tweak 2\n{FAKE_SHELL}"),
+  )
+  .expect("edit 2");
+  let pid_b_edit2 = home.wait_for_starts_in(&records, 5, Duration::from_secs(60))[4].1;
+  assert!(!alive(pid_b_edit1));
+
+  let builds_before_cached_switches = count_lines(&count_file);
+
+  // Switch back to A -> MUST still hit binary cache (0 new Cargo invocations)!
+  // Meanwhile, `wants_report` caches the final tweaked B before replacing it.
+  let sw_a2 = home.run(&["use", theme_a.to_str().expect("UTF-8")]);
+  assert!(
+    sw_a2.status.success(),
+    "{}\n{}",
+    text(&sw_a2.stderr),
+    supervised.log()
+  );
+  assert!(
+    text(&sw_a2.stderr).contains("the shell runs it now"),
+    "{}",
+    text(&sw_a2.stderr)
+  );
+  let pid_a2 = home.wait_for_starts_in(&records, 6, Duration::from_secs(10))[5].1;
+  assert!(!alive(pid_b_edit2), "tweaked B replaced by cached theme A");
+
+  // Restore (back to tweaked B) -> MUST also hit binary cache (0 new Cargo invocations)!
+  let sw_b2 = home.run(&["use", "--restore"]);
+  assert!(
+    sw_b2.status.success(),
+    "{}\n{}",
+    text(&sw_b2.stderr),
+    supervised.log()
+  );
+  assert!(
+    text(&sw_b2.stderr).contains("the shell runs it now"),
+    "{}",
+    text(&sw_b2.stderr)
+  );
+  let pid_b2 = home.wait_for_starts_in(&records, 7, Duration::from_secs(10))[6].1;
+  assert!(!alive(pid_a2), "theme A replaced by cached tweaked B");
+
+  assert_eq!(
+    count_lines(&count_file),
+    builds_before_cached_switches,
+    "cached switches should not invoke cargo:\n{}",
+    supervised.log()
+  );
+  assert!(
+    supervised.log().contains("(from cache)"),
+    "log should mention cache hit:\n{}",
+    supervised.log()
+  );
+  assert!(alive(pid_b2));
+
+  supervised.signal("-TERM");
+  let (code, log) = supervised.wait(Duration::from_secs(5));
+  assert_eq!(code, Some(0), "{log}");
+}
+
+/// On startup with `last-good` present, `crabshell run` checks `bins/` before
+/// spawning Cargo: it stays on `last-good` in O(1) when `last-good.key` matches,
+/// and reloads from the cached binary without Cargo when it differs.
+#[test]
+fn run_with_last_good_reuses_cached_binary_on_startup() {
+  let home = Home::new("startup-bin-cache");
+  home.fake_config("stay");
+  let (wrapper, count_file) = cargo_counter(&home);
+  let records = home.0.join("records");
+  std::fs::create_dir(&records).expect("records dir");
+  let config_home = home.0.join("config");
+
+  // First run builds and caches the config in `bins/`.
+  let mut run1 = home.command(&["run"], config_home.to_str().expect("UTF-8"));
+  run1.env("CARGO", &wrapper).env("FAKE_RECORDS", &records);
+  let sup1 = home.spawn_supervisor(run1);
+  home.wait_for_starts_in(&records, 1, Duration::from_secs(60));
+  sup1.signal("-TERM");
+  let (code, log) = sup1.wait(Duration::from_secs(5));
+  assert_eq!(code, Some(0), "{log}");
+
+  // Find the single cached entry in `bins/` and seed `last-good` with its key.
+  let bins = home.0.join("cache/crabshell/bins");
+  let entry = std::fs::read_dir(&bins)
+    .expect("bins")
+    .flatten()
+    .find(|e| e.file_name().len() == 64)
+    .expect("cached entry");
+  let key = entry.file_name().to_string_lossy().into_owned();
+  let cached_bin = entry.path().join("fake-shell");
+  let last_good = home.0.join("cache/crabshell/last-good");
+  std::fs::copy(&cached_bin, &last_good).expect("last-good");
+  std::fs::write(
+    home.0.join("cache/crabshell/last-good.stamp"),
+    "0 0 0 0 0\n",
+  )
+  .expect("stamp");
+  std::fs::write(home.0.join("cache/crabshell/last-good.key"), &key).expect("key");
+
+  let before = count_lines(&count_file);
+
+  // Restart with matching `last-good.key` -> 0 Cargo runs, stays on `last-good`.
+  let mut run2 = home.command(&["run"], config_home.to_str().expect("UTF-8"));
+  run2.env("CARGO", &wrapper).env("FAKE_RECORDS", &records);
+  let sup2 = home.spawn_supervisor(run2);
+  wait_in_log(
+    &sup2,
+    "the build matches last-good; the running shell stays",
+    Duration::from_secs(10),
+  );
+  assert!(sup2.log().contains("(from cache)"), "{}", sup2.log());
+  assert_eq!(count_lines(&count_file), before, "no cargo on matching key");
+  sup2.signal("-TERM");
+  let (code, log) = sup2.wait(Duration::from_secs(5));
+  assert_eq!(code, Some(0), "{log}");
+
+  // Change `last-good.key` to a different key -> 0 Cargo runs, reloads to cached binary.
+  std::fs::write(home.0.join("cache/crabshell/last-good.key"), "0".repeat(64)).expect("other key");
+  let starts_before = home.starts_in(&records).len();
+  let mut run3 = home.command(&["run"], config_home.to_str().expect("UTF-8"));
+  run3.env("CARGO", &wrapper).env("FAKE_RECORDS", &records);
+  let sup3 = home.spawn_supervisor(run3);
+  let starts = home.wait_for_starts_in(&records, starts_before + 2, Duration::from_secs(10));
+  assert_eq!(starts[starts_before].0, "last-good");
+  assert_eq!(starts[starts_before + 1].0, "build");
+  assert!(sup3.log().contains("(from cache)"), "{}", sup3.log());
+  assert_eq!(
+    count_lines(&count_file),
+    before,
+    "no cargo on cached reload"
+  );
+  sup3.signal("-TERM");
+  let (code, log) = sup3.wait(Duration::from_secs(5));
+  assert_eq!(code, Some(0), "{log}");
+}
+
+/// `CRABSHELL_BIN_CACHE_MAX=0` disables the binary cache so switching back
+/// runs Cargo again and writes nothing into `bins/`.
+#[test]
+fn bin_cache_can_be_disabled_with_env_var() {
+  let home = Home::new("use-bin-cache-off");
+  home.fake_config("stay");
+  let (wrapper, count_file) = cargo_counter(&home);
+  let records = home.0.join("records");
+  std::fs::create_dir(&records).expect("records dir");
+  let config_home = home.0.join("config");
+  let mut run = home.command(&["run"], config_home.to_str().expect("UTF-8"));
+  run
+    .env("CARGO", &wrapper)
+    .env("FAKE_RECORDS", &records)
+    .env("CRABSHELL_BIN_CACHE_MAX", "0");
+  let supervised = home.spawn_supervisor(run);
+  home.wait_for_starts_in(&records, 1, Duration::from_secs(60));
+
+  let theme_a = home.0.join("theme-a");
+  let theme_b = home.0.join("theme-b");
+  fake_source(&theme_a, &format!("// theme A\n{FAKE_SHELL}"));
+  fake_source(&theme_b, &format!("// theme B\n{FAKE_SHELL}"));
+  assert!(
+    home
+      .run(&["use", theme_a.to_str().expect("UTF-8")])
+      .status
+      .success()
+  );
+  home.wait_for_starts_in(&records, 2, Duration::from_secs(60));
+  std::fs::copy(home.config().join("Cargo.lock"), theme_a.join("Cargo.lock")).expect("lock A");
+  assert!(
+    home
+      .run(&["use", theme_b.to_str().expect("UTF-8")])
+      .status
+      .success()
+  );
+  home.wait_for_starts_in(&records, 3, Duration::from_secs(60));
+  let before = count_lines(&count_file);
+  assert!(
+    home
+      .run(&["use", theme_a.to_str().expect("UTF-8")])
+      .status
+      .success()
+  );
+  home.wait_for_starts_in(&records, 4, Duration::from_secs(60));
+  assert_eq!(
+    count_lines(&count_file),
+    before + 1,
+    "cargo must run when cache is disabled"
+  );
+  assert!(
+    !home.0.join("cache/crabshell/bins").exists(),
+    "no bins dir created"
+  );
+  supervised.signal("-TERM");
+  let (code, log) = supervised.wait(Duration::from_secs(5));
+  assert_eq!(code, Some(0), "{log}");
+}
+
+fn cargo_counter(home: &Home) -> (std::path::PathBuf, std::path::PathBuf) {
+  let count_file = home.0.join("cargo-count");
+  let real_cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+  let wrapper = home.0.join("cargo-wrapper");
+  write_program(
+    &wrapper,
+    &format!(
+      "#!/bin/sh\nprintf 'x\\n' >> '{}'\nexec '{}' \"$@\"\n",
+      count_file.display(),
+      Path::new(&real_cargo).display()
+    ),
+  );
+  (wrapper, count_file)
+}
+
+fn count_lines(path: &Path) -> usize {
+  std::fs::read_to_string(path)
+    .unwrap_or_default()
+    .lines()
+    .count()
 }
