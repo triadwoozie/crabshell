@@ -27,6 +27,7 @@ use calloop::{Dispatcher, EventLoop, Interest, LoopHandle, Mode, PostAction, Reg
 use rustix::process::{Pid, PidfdFlags};
 
 use crate::build::{self, Built};
+use crate::cache;
 use crate::policy::{Binary, Exit, HEALTHY_AFTER, Next, Policy};
 use crate::watch::Watcher;
 use crate::{log, notify};
@@ -119,6 +120,11 @@ struct Supervisor {
   /// The program the config built; `None` if the first build failed and
   /// `last-good` runs instead.
   build: Option<PathBuf>,
+  /// Content hash of the running build, when cacheable.
+  build_key: Option<String>,
+  /// The previous build failed, so a subsequent matching cache hit still
+  /// reloads (matching Cargo's rebuild after fixing a broken edit).
+  last_build_failed: bool,
   config: PathBuf,
   target: PathBuf,
   last_good: PathBuf,
@@ -237,12 +243,12 @@ pub(crate) fn run(config: &Path, target: &Path) -> Result<(), String> {
   // After the socket, so a session problem shows before a long build.
   let last_good = target.with_file_name("last-good");
   let has_last_good = last_good.is_file();
-  let (build, binary) = if has_last_good {
+  let (build, build_key, binary) = if has_last_good {
     log("last-good exists; starting it while the config builds");
-    (None, Binary::LastGood)
+    (None, None, Binary::LastGood)
   } else {
     match timed_build(config, target) {
-      Ok(built) => (Some(built.program), Binary::Build),
+      Ok(built) => (Some(built.program), built.key, Binary::Build),
       Err(problem) => return Err(format!("the config didn't build: {problem}")),
     }
   };
@@ -316,6 +322,8 @@ pub(crate) fn run(config: &Path, target: &Path) -> Result<(), String> {
     scheduler,
     signals,
     build,
+    build_key,
+    last_build_failed: false,
     config: config.to_owned(),
     target: target.to_owned(),
     last_good,
@@ -447,9 +455,26 @@ impl Supervisor {
   }
 
   /// Starts the first `cargo build` on the loop while `last-good` is
-  /// already running.
+  /// already running, or reuses a cached binary immediately when one matches.
   fn start_initial_build(&mut self) {
     let started = Instant::now();
+    if let Some(hit) = cache::lookup(&self.config, &self.target) {
+      log(&format!(
+        "the build took {:.1} s (from cache)",
+        started.elapsed().as_secs_f64()
+      ));
+      let same = matches_last_good_cached(&hit.program, &self.last_good);
+      self.build = Some(hit.program);
+      self.build_key = Some(hit.key);
+      if same {
+        log("the build matches last-good; the running shell stays");
+      } else {
+        self.policy.new_build();
+        self.reload();
+      }
+      self.flush_waiting_reports();
+      return;
+    }
     if let Err(error) = self.signals.as_source_mut().remove_signals(&STOP_SIGNALS) {
       log(&format!("can't unblock signals for cargo: {error}"));
     }
@@ -570,7 +595,7 @@ impl Supervisor {
       return;
     }
     let result = match status {
-      Ok(status) => build::finish(&self.target, status, &running.stdout),
+      Ok(status) => build::finish(&self.config, &self.target, status, &running.stdout),
       Err(error) => Err(format!("can't read how cargo ended: {error}")),
     };
     if let Some(asked) = self.pending_rebuild.take() {
@@ -592,10 +617,12 @@ impl Supervisor {
       }
       Ok(built) if matches_last_good(&built.program, &self.last_good) => {
         self.build = Some(built.program);
+        self.build_key = built.key;
         log("the build matches last-good; the running shell stays");
       }
       Ok(built) => {
         self.build = Some(built.program);
+        self.build_key = built.key;
         self.policy.new_build();
         self.reload();
       }
@@ -1112,8 +1139,10 @@ impl Supervisor {
     } else {
       "the config changed; building it"
     });
+    let last_failed = std::mem::replace(&mut self.last_build_failed, false);
     match timed_build(&self.config, &self.target) {
       Err(problem) => {
+        self.last_build_failed = true;
         log(&format!(
           "the config didn't build: {problem}; the running shell stays"
         ));
@@ -1121,13 +1150,25 @@ impl Supervisor {
         notify::send(&self.handle, &self.scheduler, DIDNT_BUILD, &problem);
       }
       Ok(built)
-        if (built.fresh && self.build.as_ref() == Some(&built.program))
+        if (!last_failed
+          && built.fresh
+          && (self.build.as_ref() == Some(&built.program)
+            || (built.key.is_some() && self.build_key == built.key)))
           || (self.build.is_none()
             && self.shell_binary == Binary::LastGood
-            && matches_last_good(&built.program, &self.last_good)) =>
+            && if built.cached {
+              matches_last_good_cached(&built.program, &self.last_good)
+            } else {
+              matches_last_good(&built.program, &self.last_good)
+            }) =>
       {
         let from_last_good = self.build.is_none();
-        self.build = Some(built.program);
+        if from_last_good {
+          self.build = Some(built.program);
+        }
+        if built.key.is_some() {
+          self.build_key = built.key;
+        }
         if asked {
           log("nothing in the build changed; starting it again");
           self.starting_for.append(&mut self.asking);
@@ -1143,6 +1184,7 @@ impl Supervisor {
       Ok(built) => {
         self.starting_for.append(&mut self.asking);
         self.build = Some(built.program);
+        self.build_key = built.key;
         self.policy.new_build();
         self.reload();
       }
@@ -1523,11 +1565,59 @@ pub(crate) fn stamp_file(last_good: &Path) -> PathBuf {
 }
 
 /// Whether `program` is the exact file previously saved to `last_good`.
+/// Whether `program` is the exact file previously saved to `last-good`.
 pub(crate) fn matches_last_good(program: &Path, last_good: &Path) -> bool {
   let Ok(saved) = std::fs::read_to_string(stamp_file(last_good)) else {
     return false;
   };
   file_stamp(program).is_some_and(|stamp| stamp == saved)
+}
+
+/// Whether a cached binary `program` matches `last-good` (whose stamp records
+/// the Cargo target inode rather than the cached copy's inode).
+fn matches_last_good_cached(program: &Path, last_good: &Path) -> bool {
+  matches_last_good(program, last_good)
+    || (stamp_file(last_good).is_file() && files_equal(program, last_good))
+}
+
+fn files_equal(a: &Path, b: &Path) -> bool {
+  let (Ok(mut fa), Ok(mut fb)) = (std::fs::File::open(a), std::fs::File::open(b)) else {
+    return false;
+  };
+  let (Ok(ma), Ok(mb)) = (fa.metadata(), fb.metadata()) else {
+    return false;
+  };
+  if !ma.is_file() || !mb.is_file() || ma.len() != mb.len() {
+    return false;
+  }
+  let (mut ba, mut bb) = (vec![0u8; 64 * 1024], vec![0u8; 64 * 1024]);
+  loop {
+    let Ok(na) = read_full(&mut fa, &mut ba) else {
+      return false;
+    };
+    let Ok(nb) = read_full(&mut fb, &mut bb) else {
+      return false;
+    };
+    if na != nb || ba[..na] != bb[..nb] {
+      return false;
+    }
+    if na == 0 {
+      return true;
+    }
+  }
+}
+
+fn read_full(file: &mut std::fs::File, buf: &mut [u8]) -> std::io::Result<usize> {
+  let mut total = 0;
+  while total < buf.len() {
+    match file.read(&mut buf[total..]) {
+      Ok(0) => break,
+      Ok(n) => total += n,
+      Err(error) if error.kind() == ErrorKind::Interrupted => {}
+      Err(error) => return Err(error),
+    }
+  }
+  Ok(total)
 }
 
 fn file_stamp(path: &Path) -> Option<String> {
@@ -1561,8 +1651,13 @@ fn drain_pipe(pipe: &mut ChildStdout, out: &mut Vec<u8>) -> bool {
 fn timed_build(config: &Path, target: &Path) -> Result<Built, String> {
   let started = Instant::now();
   let built = build::build(config, target);
+  let suffix = if built.as_ref().is_ok_and(|b| b.cached) {
+    " (from cache)"
+  } else {
+    ""
+  };
   log(&format!(
-    "the build took {:.1} s",
+    "the build took {:.1} s{suffix}",
     started.elapsed().as_secs_f64()
   ));
   built

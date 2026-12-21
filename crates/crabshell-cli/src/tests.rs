@@ -239,6 +239,8 @@ fn cargos_messages_name_the_one_program_built() {
     Ok(Built {
       program: PathBuf::from("/t/debug/my-shell"),
       fresh: false,
+      cached: false,
+      key: None,
     })
   );
   assert_eq!(
@@ -246,6 +248,8 @@ fn cargos_messages_name_the_one_program_built() {
     Ok(Built {
       program: PathBuf::from("/t/debug/second"),
       fresh: true,
+      cached: false,
+      key: None,
     })
   );
   assert_eq!(
@@ -1074,4 +1078,246 @@ fn preview_prefers_sway_then_labwc_with_wlr_randr() {
   assert_eq!(Compositor::find(&path), found);
   let sway = program(second.join("sway"), 0o755);
   assert_eq!(Compositor::find(&path), Some(Compositor::Sway(sway)));
+}
+
+#[test]
+fn sha256_matches_nist_vectors() {
+  use super::cache::Sha256;
+  let hash = |input: &[u8]| {
+    let mut h = Sha256::new();
+    h.update(input);
+    h.finish_hex()
+  };
+  assert_eq!(
+    hash(b""),
+    "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  );
+  assert_eq!(
+    hash(b"abc"),
+    "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+  );
+  assert_eq!(
+    hash(b"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"),
+    "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1"
+  );
+  // Multi-block streaming check (1,000,000 × 'a').
+  let mut h = Sha256::new();
+  let chunk = [b'a'; 1000];
+  for _ in 0..1000 {
+    h.update(&chunk);
+  }
+  assert_eq!(
+    h.finish_hex(),
+    "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0"
+  );
+}
+
+#[test]
+fn cache_key_tracks_build_inputs_and_ignores_unrelated_files() {
+  use super::cache;
+  let dir = std::env::temp_dir().join(format!("crabshell-cache-key-{}", std::process::id()));
+  let _ = std::fs::remove_dir_all(&dir);
+  std::fs::create_dir_all(dir.join("src")).expect("src");
+  std::fs::create_dir_all(dir.join("assets")).expect("assets");
+  std::fs::write(
+    dir.join("Cargo.toml"),
+    "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+  )
+  .expect("manifest");
+  std::fs::write(dir.join("Cargo.lock"), "version = 4\n").expect("lock");
+  std::fs::write(dir.join("src/main.rs"), "fn main() {}\n").expect("main");
+  std::fs::write(dir.join("assets/wall.png"), "v1").expect("wall");
+
+  let k0 = cache::key(&dir).expect("cacheable");
+  assert_eq!(k0.len(), 64);
+  assert_eq!(cache::key(&dir), Some(k0.clone()), "deterministic");
+
+  // Unrelated files, empty dirs, editor swaps, and un-embedded assets keep the key.
+  std::fs::write(dir.join("notes.txt"), "hi").expect("notes");
+  std::fs::create_dir(dir.join("src/empty")).expect("empty");
+  std::fs::write(dir.join("src/.main.rs.swp"), "swap").expect("swap");
+  std::fs::write(dir.join("assets/wall.png"), "v2").expect("wall v2");
+  assert_eq!(cache::key(&dir), Some(k0.clone()));
+
+  // Editing source or Cargo.lock changes the key.
+  std::fs::write(dir.join("src/main.rs"), "fn main() { /* edit */ }\n").expect("edit");
+  let k1 = cache::key(&dir).expect("cacheable");
+  assert_ne!(k1, k0);
+  std::fs::write(dir.join("Cargo.lock"), "version = 4\n# changed\n").expect("lock edit");
+  let k2 = cache::key(&dir).expect("cacheable");
+  assert_ne!(k2, k1);
+
+  // Once src/ embeds an asset (plain literal or concat!), changing assets/ changes the key.
+  std::fs::write(
+    dir.join("src/main.rs"),
+    "const W: &[u8] = include_bytes!(concat!(\"../assets/\", \"wall.png\"));\nfn main() {}\n",
+  )
+  .expect("include");
+  let k3 = cache::key(&dir).expect("cacheable with concat include");
+  std::fs::write(dir.join("assets/wall.png"), "v3").expect("wall v3");
+  let k4 = cache::key(&dir).expect("cacheable after asset edit");
+  assert_ne!(k4, k3);
+
+  // Internal path dependency is hashed too.
+  std::fs::create_dir_all(dir.join("helper/src")).expect("helper");
+  std::fs::write(
+    dir.join("helper/Cargo.toml"),
+    "[package]\nname = \"helper\"\nversion = \"0.1.0\"\n",
+  )
+  .expect("helper manifest");
+  std::fs::write(dir.join("helper/src/lib.rs"), "pub fn x() -> u32 { 1 }\n").expect("lib");
+  std::fs::write(
+    dir.join("Cargo.toml"),
+    "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\
+     [dependencies]\nhelper = { path = \"helper\" }\n",
+  )
+  .expect("manifest with path");
+  let k5 = cache::key(&dir).expect("internal path dep cacheable");
+  std::fs::write(dir.join("helper/src/lib.rs"), "pub fn x() -> u32 { 2 }\n").expect("lib2");
+  let k6 = cache::key(&dir).expect("internal path dep edited");
+  assert_ne!(k6, k5);
+
+  let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn cache_key_bypasses_unverifiable_configs() {
+  use super::cache;
+  let root = std::env::temp_dir().join(format!("crabshell-cache-bypass-{}", std::process::id()));
+  let _ = std::fs::remove_dir_all(&root);
+  let make = |name: &str| {
+    let dir = root.join(name);
+    std::fs::create_dir_all(dir.join("src")).expect("src");
+    std::fs::write(
+      dir.join("Cargo.toml"),
+      "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    )
+    .expect("manifest");
+    std::fs::write(dir.join("Cargo.lock"), "version = 4\n").expect("lock");
+    std::fs::write(dir.join("src/main.rs"), "fn main() {}\n").expect("main");
+    dir
+  };
+
+  // Missing Cargo.lock.
+  let no_lock = make("no-lock");
+  std::fs::remove_file(no_lock.join("Cargo.lock")).expect("rm");
+  assert_eq!(cache::key(&no_lock), None);
+
+  // build.rs present unless build = false.
+  let with_build_rs = make("build-rs");
+  std::fs::write(with_build_rs.join("build.rs"), "fn main() {}").expect("build.rs");
+  assert_eq!(cache::key(&with_build_rs), None);
+  std::fs::write(
+    with_build_rs.join("Cargo.toml"),
+    "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nbuild = false\n",
+  )
+  .expect("build = false");
+  assert!(cache::key(&with_build_rs).is_some());
+
+  // External path dependency.
+  let ext = root.join("external-dep");
+  std::fs::create_dir_all(&ext).expect("ext");
+  let ext_path = make("ext-path");
+  std::fs::write(
+    ext_path.join("Cargo.toml"),
+    "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n\
+     [dependencies]\ncrabshell = { path = \"../external-dep\" }\n",
+  )
+  .expect("ext dep");
+  assert_eq!(cache::key(&ext_path), None);
+
+  // External include_bytes!.
+  std::fs::write(root.join("secret.bin"), "x").expect("secret");
+  let ext_inc = make("ext-inc");
+  std::fs::write(
+    ext_inc.join("src/main.rs"),
+    "const X: &[u8] = include_bytes!(\"../../secret.bin\");\nfn main() {}\n",
+  )
+  .expect("ext inc");
+  assert_eq!(cache::key(&ext_inc), None);
+
+  // Dynamic include_bytes!.
+  let dyn_inc = make("dyn-inc");
+  std::fs::write(
+    dyn_inc.join("src/main.rs"),
+    "const X: &[u8] = include_bytes!(env!(\"OUT_DIR\"));\nfn main() {}\n",
+  )
+  .expect("dyn inc");
+  assert_eq!(cache::key(&dyn_inc), None);
+
+  // Line comment mentioning include_bytes! does not bypass.
+  let commented = make("commented");
+  std::fs::write(
+    commented.join("src/main.rs"),
+    "// include_bytes!(\"../../secret.bin\")\nfn main() {}\n",
+  )
+  .expect("comment");
+  assert!(cache::key(&commented).is_some());
+
+  // Symlink loop under src/.
+  let sym_loop = make("sym-loop");
+  std::os::unix::fs::symlink(sym_loop.join("src"), sym_loop.join("src/loop")).expect("symlink");
+  assert_eq!(cache::key(&sym_loop), None);
+
+  let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn cache_store_lookup_and_lru_prune() {
+  use super::cache;
+  use std::os::unix::fs::PermissionsExt;
+
+  let root = std::env::temp_dir().join(format!("crabshell-cache-lru-{}", std::process::id()));
+  let _ = std::fs::remove_dir_all(&root);
+  let target = root.join("target");
+  let bins = cache::bins_dir(&target);
+  let config = root.join("config");
+  std::fs::create_dir_all(config.join("src")).expect("src");
+  std::fs::write(
+    config.join("Cargo.toml"),
+    "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n",
+  )
+  .expect("manifest");
+  std::fs::write(config.join("Cargo.lock"), "version = 4\n").expect("lock");
+  std::fs::write(config.join("src/main.rs"), "fn main() {}\n").expect("main");
+
+  let bin = root.join("demo");
+  std::fs::write(&bin, "#!/bin/sh\necho ok\n").expect("bin");
+  std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).expect("mode");
+
+  assert_eq!(cache::lookup(&config, &target), None);
+  let key = cache::store(&config, &target, &bin).expect("stored");
+  let hit = cache::lookup(&config, &target).expect("hit");
+  assert_eq!(hit.key, key);
+  assert_eq!(
+    hit.program.file_name().and_then(|n| n.to_str()),
+    Some("demo")
+  );
+  assert_eq!(
+    std::fs::metadata(&hit.program)
+      .expect("meta")
+      .permissions()
+      .mode()
+      & 0o777,
+    0o555
+  );
+
+  // Create two older synthetic entries and verify prune keeps the 2 newest.
+  let oldest = bins.join("0".repeat(64));
+  let middle = bins.join("1".repeat(64));
+  std::fs::create_dir_all(&oldest).expect("oldest");
+  std::fs::create_dir_all(&middle).expect("middle");
+  let now = std::time::SystemTime::now();
+  std::fs::File::open(&oldest)
+    .and_then(|f| f.set_modified(now - Duration::from_secs(7200)))
+    .expect("age oldest");
+  std::fs::File::open(&middle)
+    .and_then(|f| f.set_modified(now - Duration::from_secs(3600)))
+    .expect("age middle");
+  cache::prune(&bins, 2);
+  assert!(!oldest.exists(), "oldest evicted");
+  assert!(middle.exists(), "middle kept");
+  assert!(bins.join(&key).exists(), "newest kept");
+
+  let _ = std::fs::remove_dir_all(&root);
 }

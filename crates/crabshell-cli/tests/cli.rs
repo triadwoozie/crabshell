@@ -173,7 +173,7 @@ fn check_without_a_config_says_how_to_make_one() {
 }
 
 /// A config needs no profile of its own: `check`, like every build, asks
-/// cargo for optimized dependencies and a lightly optimized config.
+/// cargo for optimized dependencies and an unoptimized config crate.
 #[test]
 fn check_builds_dependencies_optimized_without_a_profile_in_the_config() {
   let home = Home::new("check-profile");
@@ -194,7 +194,7 @@ fn check_builds_dependencies_optimized_without_a_profile_in_the_config() {
   assert!(done.status.success(), "{}", text(&done.stderr));
   let said = std::fs::read_to_string(&said).expect("cargo ran");
   for setting in [
-    "profile.dev.opt-level=\"s\"",
+    "profile.dev.opt-level=0",
     "profile.dev.codegen-units=16",
     "profile.dev.debug=\"line-tables-only\"",
     "profile.dev.package.\"*\".opt-level=\"s\"",
@@ -2451,4 +2451,216 @@ fn use_waits_for_a_background_first_build_then_switches() {
   supervised.signal("-TERM");
   let (code, log) = supervised.wait(Duration::from_secs(5));
   assert_eq!(code, Some(0), "{log}");
+}
+
+/// Switching back to a previously built config via `crabshell use` reuses
+/// the content-hashed binary cache without invoking Cargo again.
+#[test]
+fn use_reuses_cached_binary_when_switching_back() {
+  let home = Home::new("use-bin-cache");
+  home.fake_config("stay");
+  // Wrap cargo to count every real invocation.
+  let count_file = home.0.join("cargo-count");
+  let real_cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+  let wrapper = home.0.join("cargo-wrapper");
+  write_program(
+    &wrapper,
+    &format!(
+      "#!/bin/sh\nprintf 'x\\n' >> '{}'\nexec '{}' \"$@\"\n",
+      count_file.display(),
+      Path::new(&real_cargo).display()
+    ),
+  );
+  let records = home.0.join("records");
+  std::fs::create_dir(&records).expect("records dir");
+  let config_home = home.0.join("config");
+  let mut run = home.command(&["run"], config_home.to_str().expect("UTF-8"));
+  run.env("CARGO", &wrapper).env("FAKE_RECORDS", &records);
+  let supervised = home.spawn_supervisor(run);
+  let first = wait_for_starts_in(&records, 1, Duration::from_secs(60))[0].1;
+
+  // Build two distinct configs A and B with committed Cargo.lock files.
+  let theme_a = home.0.join("theme-a");
+  let theme_b = home.0.join("theme-b");
+  fake_source(&theme_a, &format!("// theme A\n{FAKE_SHELL}"));
+  fake_source(&theme_b, &format!("// theme B\n{FAKE_SHELL}"));
+
+  // Switch to A (cache miss -> builds once and caches A).
+  let sw_a1 = home.run(&["use", theme_a.to_str().expect("UTF-8")]);
+  assert!(
+    sw_a1.status.success(),
+    "{}\n{}",
+    text(&sw_a1.stderr),
+    supervised.log()
+  );
+  let pid_a1 = wait_for_starts_in(&records, 2, Duration::from_secs(60))[1].1;
+  assert!(!alive(first));
+  // Copy the generated Cargo.lock back to theme_a so switching from theme_a
+  // has the lockfile Cargo produced.
+  std::fs::copy(home.config().join("Cargo.lock"), theme_a.join("Cargo.lock")).expect("lock A");
+
+  // Switch to B (cache miss -> builds once and caches B).
+  let sw_b1 = home.run(&["use", theme_b.to_str().expect("UTF-8")]);
+  assert!(
+    sw_b1.status.success(),
+    "{}\n{}",
+    text(&sw_b1.stderr),
+    supervised.log()
+  );
+  let pid_b1 = wait_for_starts_in(&records, 3, Duration::from_secs(60))[2].1;
+  assert!(!alive(pid_a1));
+  std::fs::copy(home.config().join("Cargo.lock"), theme_b.join("Cargo.lock")).expect("lock B");
+
+  let builds_before_cached_switches = std::fs::read_to_string(&count_file)
+    .expect("count")
+    .lines()
+    .count();
+
+  // Switch back to A -> MUST hit binary cache (0 new Cargo invocations) and reload!
+  let sw_a2 = home.run(&["use", theme_a.to_str().expect("UTF-8")]);
+  assert!(
+    sw_a2.status.success(),
+    "{}\n{}",
+    text(&sw_a2.stderr),
+    supervised.log()
+  );
+  assert!(
+    text(&sw_a2.stderr).contains("the shell runs it now"),
+    "{}",
+    text(&sw_a2.stderr)
+  );
+  let pid_a2 = wait_for_starts_in(&records, 4, Duration::from_secs(10))[3].1;
+  assert!(!alive(pid_b1), "theme B replaced by cached theme A");
+
+  // Restore (back to B) -> MUST also hit binary cache (0 new Cargo invocations)!
+  let sw_b2 = home.run(&["use", "--restore"]);
+  assert!(
+    sw_b2.status.success(),
+    "{}\n{}",
+    text(&sw_b2.stderr),
+    supervised.log()
+  );
+  assert!(
+    text(&sw_b2.stderr).contains("the shell runs it now"),
+    "{}",
+    text(&sw_b2.stderr)
+  );
+  let pid_b2 = wait_for_starts_in(&records, 5, Duration::from_secs(10))[4].1;
+  assert!(!alive(pid_a2), "theme A replaced by cached theme B");
+
+  let builds_after_cached_switches = std::fs::read_to_string(&count_file)
+    .expect("count")
+    .lines()
+    .count();
+  assert_eq!(
+    builds_after_cached_switches,
+    builds_before_cached_switches,
+    "cached switches should not invoke cargo:\n{}",
+    supervised.log()
+  );
+  assert!(
+    supervised.log().contains("(from cache)"),
+    "log should mention cache hit:\n{}",
+    supervised.log()
+  );
+  assert!(alive(pid_b2));
+
+  supervised.signal("-TERM");
+  let (code, log) = supervised.wait(Duration::from_secs(5));
+  assert_eq!(code, Some(0), "{log}");
+}
+
+/// `CRABSHELL_BIN_CACHE_MAX=0` disables the binary cache so switching back
+/// runs Cargo again and writes nothing into `bins/`.
+#[test]
+fn bin_cache_can_be_disabled_with_env_var() {
+  let home = Home::new("use-bin-cache-off");
+  home.fake_config("stay");
+  let count_file = home.0.join("cargo-count");
+  let real_cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+  let wrapper = home.0.join("cargo-wrapper");
+  write_program(
+    &wrapper,
+    &format!(
+      "#!/bin/sh\nprintf 'x\\n' >> '{}'\nexec '{}' \"$@\"\n",
+      count_file.display(),
+      Path::new(&real_cargo).display()
+    ),
+  );
+  let records = home.0.join("records");
+  std::fs::create_dir(&records).expect("records dir");
+  let config_home = home.0.join("config");
+  let mut run = home.command(&["run"], config_home.to_str().expect("UTF-8"));
+  run
+    .env("CARGO", &wrapper)
+    .env("FAKE_RECORDS", &records)
+    .env("CRABSHELL_BIN_CACHE_MAX", "0");
+  let supervised = home.spawn_supervisor(run);
+  wait_for_starts_in(&records, 1, Duration::from_secs(60));
+
+  let theme_a = home.0.join("theme-a");
+  let theme_b = home.0.join("theme-b");
+  fake_source(&theme_a, &format!("// theme A\n{FAKE_SHELL}"));
+  fake_source(&theme_b, &format!("// theme B\n{FAKE_SHELL}"));
+  assert!(
+    home
+      .run(&["use", theme_a.to_str().expect("UTF-8")])
+      .status
+      .success()
+  );
+  wait_for_starts_in(&records, 2, Duration::from_secs(60));
+  std::fs::copy(home.config().join("Cargo.lock"), theme_a.join("Cargo.lock")).expect("lock A");
+  assert!(
+    home
+      .run(&["use", theme_b.to_str().expect("UTF-8")])
+      .status
+      .success()
+  );
+  wait_for_starts_in(&records, 3, Duration::from_secs(60));
+  let before = std::fs::read_to_string(&count_file)
+    .expect("count")
+    .lines()
+    .count();
+  assert!(
+    home
+      .run(&["use", theme_a.to_str().expect("UTF-8")])
+      .status
+      .success()
+  );
+  wait_for_starts_in(&records, 4, Duration::from_secs(60));
+  let after = std::fs::read_to_string(&count_file)
+    .expect("count")
+    .lines()
+    .count();
+  assert_eq!(after, before + 1, "cargo must run when cache is disabled");
+  assert!(
+    !home.0.join("cache/crabshell/bins").exists(),
+    "no bins dir created"
+  );
+  supervised.signal("-TERM");
+  let (code, log) = supervised.wait(Duration::from_secs(5));
+  assert_eq!(code, Some(0), "{log}");
+}
+
+fn wait_for_starts_in(dir: &Path, count: usize, limit: Duration) -> Vec<(String, u32)> {
+  let deadline = Instant::now() + limit;
+  loop {
+    let lines: Vec<(String, u32)> = std::fs::read_to_string(dir.join("starts"))
+      .unwrap_or_default()
+      .lines()
+      .filter_map(|line| {
+        let mut parts = line.split_whitespace();
+        Some((parts.next()?.to_owned(), parts.next()?.parse().ok()?))
+      })
+      .collect();
+    if lines.len() >= count {
+      return lines;
+    }
+    assert!(
+      Instant::now() < deadline,
+      "wanted {count} starts in {}, saw {lines:?}",
+      dir.display()
+    );
+    std::thread::sleep(Duration::from_millis(20));
+  }
 }

@@ -9,6 +9,7 @@
 #![forbid(unsafe_code)]
 
 mod build;
+mod cache;
 mod ipc;
 mod measure;
 mod notify;
