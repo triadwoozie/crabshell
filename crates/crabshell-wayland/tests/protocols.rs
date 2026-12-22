@@ -2691,3 +2691,204 @@ fn an_unsupported_capture_paints_its_status_before_sleep() {
   assert!(commits(&mut event_loop) > start);
   cx.owner().dispose();
 }
+
+#[test]
+fn a_lock_surface_acks_a_configure_only_with_a_frame_of_its_size() {
+  // One vblank at the start and then none, so the test answers the frame
+  // callbacks itself.
+  let (fake, mut event_loop) = connect(Globals {
+    session_lock: true,
+    vblank: Some(Duration::from_secs(3600)),
+    ..Globals::default()
+  });
+  let has = |line: &str| fake.log().iter().any(|logged| logged == line);
+  let cx = Cx::new(Runtime::current().new_owner());
+  let on = cx.signal(true);
+  let lock = Lock::new(&cx, SessionLock::new().locked(move || on.get()));
+  event_loop.platform().add_session_lock(lock);
+  wait(&mut event_loop, "the first commit", |_| {
+    has("lock commit 640x480")
+  });
+
+  // The first frame's callback is out, so nothing can draw at 800x600 yet.
+  // 0x0 can't be drawn at all.
+  for (width, height) in [(800, 600), (0, 0)] {
+    fake.run(move |state| state.configure_lock_surface(width, height));
+    // The second sync follows whatever the configure made the client send.
+    for _ in 0..2 {
+      let ticket = event_loop.platform().sync();
+      wait(&mut event_loop, "the configure", |event_loop| {
+        event_loop.platform().synced(ticket)
+      });
+    }
+  }
+  assert!(!has("lock ack 2") && !has("lock ack 3"), "{:?}", fake.log());
+
+  fake.run(|state| state.answer_frames());
+  wait(&mut event_loop, "the resized commit", |_| {
+    has("lock commit 800x600")
+  });
+  let log: Vec<String> = fake.log();
+  let log: Vec<&str> = log
+    .iter()
+    .map(String::as_str)
+    .filter(|line| line.starts_with("lock ack") || line.starts_with("lock commit"))
+    .collect();
+  assert_eq!(
+    log,
+    [
+      "lock ack 1",
+      "lock commit 640x480",
+      "lock ack 2",
+      "lock commit 800x600"
+    ]
+  );
+  cx.owner().dispose();
+}
+
+#[test]
+fn a_stale_unlock_sync_does_not_clear_a_relocked_session() {
+  let (fake, mut event_loop) = connect(Globals {
+    session_lock: true,
+    ..Globals::default()
+  });
+  let cx = Cx::new(Runtime::current().new_owner());
+  let on = cx.signal(true);
+  let lock = Lock::new(&cx, SessionLock::new().locked(move || on.get()));
+  let locked = lock.locked();
+  event_loop.platform().add_session_lock(lock);
+  wait(&mut event_loop, "first lock", |_| locked.get());
+
+  // Pause the fake, so the unlock's sync is answered only after the relock
+  // went out, and leave that relock unanswered.
+  let (go_tx, go_rx) = std::sync::mpsc::channel::<()>();
+  fake.run(move |state| {
+    state.hold_locked = true;
+    let _ = go_rx.recv();
+  });
+  for wanted in [false, true] {
+    on.set(wanted);
+    event_loop
+      .dispatch(Some(Duration::ZERO))
+      .expect("send the lock change");
+  }
+  let ticket = event_loop.platform().sync();
+  go_tx.send(()).expect("resume the fake");
+  wait(&mut event_loop, "the unlock's sync", |event_loop| {
+    event_loop.platform().synced(ticket)
+  });
+  assert!(fake.log().iter().any(|line| line == "lock 2"));
+  assert!(locked.get(), "the old unlock's sync cleared the new lock");
+
+  fake.run(|state| state.answer_lock());
+  let ticket = event_loop.platform().sync();
+  wait(&mut event_loop, "the second lock", |event_loop| {
+    event_loop.platform().synced(ticket)
+  });
+  on.set(false);
+  wait(&mut event_loop, "the last unlock", |event_loop| {
+    !locked.get() && !event_loop.platform().session_locked()
+  });
+  cx.owner().dispose();
+}
+
+#[test]
+fn a_floating_window_resized_before_its_first_configure_attaches_no_buffer() {
+  let (fake, mut event_loop) = connect(Globals::default());
+  let has = |line: &str| fake.log().iter().any(|logged| logged == line);
+  let cx = Cx::new(Runtime::current().new_owner());
+  let width = cx.signal(200_u32);
+  let floating = crabshell_ui::FloatingWindow::new()
+    .width(move || width.get())
+    .height(240_u32);
+  let id = event_loop
+    .platform()
+    .add_window(Window::floating(&cx, floating));
+  wait(&mut event_loop, "the toplevel", |_| has("toplevel created"));
+
+  width.set(320);
+  event_loop
+    .dispatch(Some(Duration::ZERO))
+    .expect("send the resize");
+  let ticket = event_loop.platform().sync();
+  wait(&mut event_loop, "the resize", |event_loop| {
+    event_loop.platform().synced(ticket)
+  });
+  assert!(!has("unconfigured_buffer"));
+
+  // It leaves the size to the window, which takes the newest one.
+  fake.run(|state| state.configure_toplevels());
+  wait(&mut event_loop, "the first buffer", |_| {
+    has("toplevel buffer")
+  });
+  let info = event_loop.platform().window_info(id).expect("the window");
+  assert_eq!(info.size, Some((320, 240)));
+  cx.owner().dispose();
+}
+
+#[test]
+fn a_floating_window_recovers_from_a_first_configure_it_cant_draw() {
+  let (fake, mut event_loop) = connect(Globals::default());
+  let has = |line: &str| fake.log().iter().any(|logged| logged == line);
+  let cx = Cx::new(Runtime::current().new_owner());
+  let width = cx.signal(20_000_u32);
+  let floating = crabshell_ui::FloatingWindow::new().width(move || width.get());
+  event_loop
+    .platform()
+    .add_window(Window::floating(&cx, floating));
+  wait(&mut event_loop, "the toplevel", |_| has("toplevel created"));
+  fake.run(|state| state.configure_toplevels());
+  let ticket = event_loop.platform().sync();
+  wait(&mut event_loop, "the configure", |event_loop| {
+    event_loop.platform().synced(ticket)
+  });
+
+  // The compositor has its answer and sends no other configure.
+  width.set(320);
+  wait(&mut event_loop, "the resized window", |_| {
+    has("toplevel buffer")
+  });
+  cx.owner().dispose();
+}
+
+#[test]
+fn a_panel_and_a_capture_take_the_newest_output_of_a_name() {
+  let (fake, mut event_loop) = connect(Globals {
+    capture_toplevels: true,
+    log_outputs: true,
+    ..Globals::default()
+  });
+  let has = |line: &str| fake.log().iter().any(|logged| logged == line);
+  let cx = Cx::new(Runtime::current().new_owner());
+  let panel = || layer_panel(&cx, "FAKE-1", crabshell_ui::Layer::Top, 30);
+  let old = event_loop.platform().add_window(panel());
+  frames(&mut event_loop, old, 1);
+  assert!(has("layer output 0"));
+
+  // Announced again under its name before the old one's removal.
+  fake.run(|state| state.reannounce_output());
+  wait(&mut event_loop, "the new output", |event_loop| {
+    event_loop.platform().outputs().count() == 2
+  });
+  let new = event_loop.platform().add_window(panel());
+  let hidden = PanelWindow::new(&Output::new("FAKE-1")).visible(false);
+  let hidden = event_loop.platform().add_window(Window::new(&cx, hidden));
+  let _capture = cx.capture(crabshell_ui::CaptureSource::Output("FAKE-1".into()));
+  frames(&mut event_loop, new, 1);
+  wait(&mut event_loop, "the capture", |_| {
+    fake
+      .log()
+      .iter()
+      .any(|line| line.starts_with("capture output"))
+  });
+  assert!(has("layer output 1") && has("capture output 1"));
+
+  fake.run(|state| state.remove_first_output());
+  wait(&mut event_loop, "the old output's removal", |event_loop| {
+    event_loop.platform().outputs().count() == 1
+  });
+  assert!(event_loop.platform().window_info(old).is_none());
+  assert!(event_loop.platform().window_info(new).is_some());
+  assert!(event_loop.platform().window_info(hidden).is_some());
+  cx.owner().dispose();
+}

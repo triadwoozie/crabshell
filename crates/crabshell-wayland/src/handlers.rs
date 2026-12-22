@@ -273,7 +273,9 @@ impl OutputHandler for Platform {
     self.probe_gone(&output);
     self.foreign.output_changed(&output);
     self.windowsets.output_changed(&output);
-    let dropped = self.windows.drop_output(&output, &info.name);
+    let again = self.known.iter().any(|(_, other)| other.name == info.name);
+    let name = (!again).then_some(info.name.as_str());
+    let dropped = self.windows.drop_output(&output, name);
     tracing::info!(name = info.name, windows = dropped, "output removed");
     self.notify(Event::OutputRemoved(info));
   }

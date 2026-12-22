@@ -9,7 +9,9 @@ use wayland_protocols::ext::image_capture_source::v1::server::{
     self as capture_source, ExtForeignToplevelImageCaptureSourceManagerV1,
   },
   ext_image_capture_source_v1::ExtImageCaptureSourceV1,
-  ext_output_image_capture_source_manager_v1::ExtOutputImageCaptureSourceManagerV1,
+  ext_output_image_capture_source_manager_v1::{
+    self as output_capture_source, ExtOutputImageCaptureSourceManagerV1,
+  },
 };
 use wayland_protocols::ext::image_copy_capture::v1::server::{
   ext_image_copy_capture_manager_v1::{self as capture_manager, ExtImageCopyCaptureManagerV1},
@@ -111,10 +113,28 @@ macro_rules! discard {
   )*};
 }
 
+impl Dispatch<ExtOutputImageCaptureSourceManagerV1, ()> for State {
+  fn request(
+    state: &mut State,
+    _: &Client,
+    _: &ExtOutputImageCaptureSourceManagerV1,
+    request: output_capture_source::Request,
+    _: &(),
+    _: &DisplayHandle,
+    init: &mut DataInit<'_, State>,
+  ) {
+    if let output_capture_source::Request::CreateSource { source, output } = request {
+      if let Some(index) = output.data::<usize>() {
+        state.log(format!("capture output {index}"));
+      }
+      init.init(source, ());
+    }
+  }
+}
+
 discard!(
   ExtForeignToplevelListV1 => (),
   ExtForeignToplevelHandleV1 => &'static str,
   ExtImageCaptureSourceV1 => (),
-  ExtImageCopyCaptureSessionV1 => (),
-  ExtOutputImageCaptureSourceManagerV1 => ()
+  ExtImageCopyCaptureSessionV1 => ()
 );

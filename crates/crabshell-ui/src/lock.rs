@@ -190,7 +190,9 @@ impl Lock {
     untrack(|| self.wanted.try_get())
   }
 
-  /// `true` while the compositor says the session is locked.
+  /// `true` while the compositor says the session is locked. If
+  /// [`locked`](SessionLock::locked) turns false and true again before the
+  /// unlock is confirmed, it stays `true` until the new lock is answered.
   pub fn locked(&self) -> ReadSignal<bool> {
     self.locked.read_only()
   }

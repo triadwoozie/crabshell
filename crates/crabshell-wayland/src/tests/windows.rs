@@ -46,7 +46,7 @@ fn a_removed_output_drops_its_windows_and_their_nodes() {
   runtime.flush();
   assert!(runtime.node_count() > nodes);
 
-  assert_eq!(windows.drop_output(&2, "DP-2"), 2);
+  assert_eq!(windows.drop_output(&2, Some("DP-2")), 2);
   runtime.flush();
   assert_eq!(outputs_left(&windows), ["DP-1"]);
   assert_eq!(runtime.node_count(), nodes, "their owners were disposed");
@@ -64,11 +64,11 @@ fn windows_are_dropped_by_the_output_they_were_shown_on_not_its_name() {
   windows.add(window(&cx, "DP-2"));
   show(&mut windows, 1, 3);
   windows.add(window(&cx, "HDMI-A-1"));
-  assert_eq!(windows.drop_output(&2, "DP-2"), 1);
+  assert_eq!(windows.drop_output(&2, Some("DP-2")), 1);
   assert_eq!(windows.entries[0].output, Some(3));
   assert_eq!(outputs_left(&windows), ["DP-2", "HDMI-A-1"]);
   // A window waiting for an output of another name stays too.
-  assert_eq!(windows.drop_output(&3, "DP-2"), 1);
+  assert_eq!(windows.drop_output(&3, Some("DP-2")), 1);
   assert_eq!(outputs_left(&windows), ["HDMI-A-1"]);
 }
 
@@ -82,7 +82,7 @@ fn a_popup_stays_with_its_panel_on_an_output_plugged_back_in() {
   let panel = windows.add(window(&cx, "DP-2"));
   show(&mut windows, 0, 3);
   windows.add_popup(panel, popup(&cx, "DP-2")).expect("held");
-  assert_eq!(windows.drop_output(&2, "DP-2"), 0);
+  assert_eq!(windows.drop_output(&2, Some("DP-2")), 0);
   assert_eq!(windows.entries.len(), 2);
 }
 
@@ -161,7 +161,7 @@ fn a_removed_output_drops_its_popups_topmost_first() {
   let runtime = Runtime::current();
   let cx = Cx::new(runtime.new_owner());
   let (mut windows, _, dropped) = chain(&cx);
-  assert_eq!(windows.drop_output(&1, "DP-1"), 3);
+  assert_eq!(windows.drop_output(&1, Some("DP-1")), 3);
   assert_eq!(*dropped.borrow(), [3, 2, 1]);
 }
 

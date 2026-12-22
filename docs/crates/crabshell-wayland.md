@@ -25,7 +25,7 @@ Rules settled while building `crabshell-wayland` (Phase 2, step 3):
 - A configure side of 0 takes the requested size for that side. If both are 0, the configure is ignored and logged.
 - Each window has its own `SlotPool` with up to three buffers, and reuses the free buffer drawn most recently.
 - A failed draw or attach resets the window's damage history and asks for a redraw, so the next frame repaints whole.
-- <a id="output-lifecycle"></a>Windows are dropped by the output object they were shown on, then `Event::OutputRemoved` is sent. A window whose output isn't announced yet waits, and logs that once.
+- <a id="output-lifecycle"></a>Windows are dropped by the output object they were shown on, then `Event::OutputRemoved` is sent. A window whose output isn't announced yet waits, and logs that once. While two outputs share a name, as when one is announced again before the old one's removal, a new panel or output capture takes the newest, and a panel without a surface stays when the old one goes.
 - `Event::WindowClosed` is sent after the compositor's `closed`. A panic in the `on_event` listener is logged, and the listener is kept.
 - After a layout, the cursor shape is sent again for any pointer over that window if it changed. Without `wp_cursor_shape_v1`, the cursor is never set.
 - Buttons other than left, right and middle were ignored until Phase 15, and so was horizontal scroll. A whole scroll notch counts as 120. Since Phase 15 one scroll frame becomes one `Wheel`, and its `stop` drops a partial scroll step.
@@ -84,9 +84,9 @@ Rules settled while building `crabshell-wayland` (Phase 10):
 Rules settled while building `crabshell-wayland` (Phase 11):
 
 - The lock binds `ext_session_lock_manager_v1` version 1 at startup. Without it, the first lock logs that once and nothing locks.
-- A lock surface is an ordinary window with the path `SessionLock[DP-1]`, made for every output as the session locks and for each output added while locked. Its configure is acked at once, and nothing is committed before it. A widget on a lock surface can't open popups; that is logged once per popup.
+- A lock surface is an ordinary window with the path `SessionLock[DP-1]`, made for every output as the session locks and for each output added while locked. Nothing is committed before its first configure. Each configure is acked by the frame drawn at its size, just before that frame commits: the first commit after an ack must match the acked size, and an `after_frame` probe may commit the old one in between. A configure that can't be drawn is never acked. A widget on a lock surface can't open popups; that is logged once per popup.
 - The platform checks `locked` after each flush, and flushes again if it locked, unlocked or built surfaces. If `locked` turns false before the compositor answers, the answer decides: `unlock_and_destroy` after `locked`, `destroy` after `finished`. `finished` drops the surfaces and is logged, and the lock asks again only once `locked` turns false and true.
-- After `unlock_and_destroy` the signal turns false only when a `wl_display.sync` comes back, so a config that exits on it never leaves the unlock unsent.
+- After `unlock_and_destroy` the signal turns false only when a `wl_display.sync` comes back, so a config that exits on it never leaves the unlock unsent. If the lock was asked for again by then, that sync leaves the signal alone and the new lock's answer sets it.
 - A lock whose context goes while it holds the session keeps its protocol object, so the session stays locked, and after the shell exits too. A surface builder that panics leaves that output showing only the lock's style, and a `locked` binding that panics is disabled, never read as an unlock.
 - On headless Sway, `locked` arrives 3 to 135 ms after the request, a second client is refused with `finished`, and a locker that dies leaves red on every output until another client locks.
 
@@ -178,6 +178,7 @@ Rules settled while building `crabshell-wayland` (0.14):
 Rules settled while building `crabshell-wayland` (0.15):
 
 - A floating window fitted to its content is laid out at its asked size before its toplevel is created, so the first commit carries the fitted size and pinned limits that make Sway and Hyprland float it. After a layout that changes its content's size, its surface takes the new size at once, as a popup's does, so the frame drawn then is already that size, and its limits follow on the next pass. A configure's size on a fitted side is read as 0, leaving that side to the window.
+- A floating window resized before its first configure only sends its new settings. That configure reads the newest size, and nothing draws before it, since a buffer on an unconfigured `xdg_surface` ends the connection.
 - The app id is sent before the first commit and again when it changes.
 
 Rules settled while building `crabshell-wayland` (0.15.1):

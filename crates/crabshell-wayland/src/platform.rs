@@ -1435,7 +1435,9 @@ impl Platform {
         continue;
       }
       let name = entry.window.output().name();
-      let Some((output, info)) = self.known.iter().find(|(_, info)| info.name == name) else {
+      // The newest: one re-announced under its name may come before the old
+      // one's removal.
+      let Some((output, info)) = self.known.iter().rev().find(|(_, info)| info.name == name) else {
         if !entry.waiting {
           entry.waiting = true;
           tracing::debug!(

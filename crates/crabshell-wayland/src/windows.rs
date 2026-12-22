@@ -110,15 +110,16 @@ impl<S, O: PartialEq> Windows<S, O> {
 
   /// Drops the panels of an output that went away, with their popups:
   /// those whose surface was created on `output`, and those without a
-  /// surface that are for an output called `name`. A panel on another
-  /// output of the same name, such as one plugged back in, stays. Returns
-  /// how many windows were dropped.
-  pub(crate) fn drop_output(&mut self, output: &O, name: &str) -> usize {
+  /// surface that are for an output called `name`, which is `None` while
+  /// another output has it. A panel on another output of the same name,
+  /// such as one plugged back in, stays. Returns how many windows were
+  /// dropped.
+  pub(crate) fn drop_output(&mut self, output: &O, name: Option<&str>) -> usize {
     self.remove_where(|entry| {
       entry.opener.is_none()
         && match &entry.output {
           Some(on) => on == output,
-          None => entry.window.output().name() == name,
+          None => Some(&*entry.window.output().name()) == name,
         }
     })
   }

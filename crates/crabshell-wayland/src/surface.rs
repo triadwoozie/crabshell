@@ -293,8 +293,9 @@ pub(crate) struct Surface {
   pub(crate) namespace: String,
   /// A panel's layer-shell settings last sent.
   pub(crate) layer_sent: Option<SurfaceConfig>,
-  /// The size the last configure gave, 0 where it left a side free.
-  pub(crate) given: (u32, u32),
+  /// The size the last configure gave, 0 where it left a side free; `None`
+  /// before the first.
+  pub(crate) given: Option<(u32, u32)>,
   /// A floating window's settings last sent.
   pub(crate) floating: Option<crabshell_ui::FloatingConfig>,
   /// The input mask last sent and the size it was cut to.
@@ -333,7 +334,7 @@ impl Surface {
       buffer_size: None,
       namespace: String::new(),
       layer_sent: None,
-      given: (0, 0),
+      given: None,
       floating: None,
       mask_sent: None,
       blur: None,
@@ -616,11 +617,14 @@ impl Surface {
       hold.active = false;
     }
     // Not `self.wl_surface()`: `frames` is borrowed from `self`.
-    let surface = match &self.role {
+    let surface = match &mut self.role {
       Role::Layer(layer) => layer.wl_surface(),
       Role::Popup(popup) => popup.popup.wl_surface(),
       Role::Toplevel(window) => window.wl_surface(),
-      Role::Lock(lock) => &lock.wl_surface,
+      Role::Lock(lock) => {
+        lock.ack();
+        &lock.wl_surface
+      }
     };
     surface.attach(Some(&slot.buffer.buffer), 0, 0);
     slot.buffer.read.0.store(true, Ordering::Relaxed);

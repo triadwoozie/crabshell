@@ -539,7 +539,9 @@ impl Platform {
   fn target(&mut self, source: &CaptureSource) -> Option<Target> {
     match source {
       CaptureSource::Output(name) => {
-        let (output, _) = self.known.iter().find(|(_, info)| info.name == *name)?;
+        // The newest, as for a panel.
+        let mut newest = self.known.iter().rev();
+        let (output, _) = newest.find(|(_, info)| info.name == *name)?;
         Some(Target::Output(output.clone()))
       }
       CaptureSource::Toplevel(id) => self.toplevel_handle(*id).map(Target::Toplevel),

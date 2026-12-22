@@ -80,7 +80,19 @@ enum State {
 /// A lock surface and its `wl_surface`, destroyed in that order.
 pub(crate) struct LockRole {
   role: ExtSessionLockSurfaceV1,
+  /// The serial of the last configure, until a frame of its size commits.
+  unacked: Option<u32>,
   pub(crate) wl_surface: WlSurface,
+}
+
+impl LockRole {
+  /// Acks the last configure. The next commit must match its size, so call
+  /// this only with that buffer about to be committed.
+  pub(crate) fn ack(&mut self) {
+    if let Some(serial) = self.unacked.take() {
+      self.role.ack_configure(serial);
+    }
+  }
 }
 
 impl Drop for LockRole {
@@ -247,7 +259,11 @@ impl Platform {
       .entries
       .last_mut()
       .expect("invariant: the window just added is the last");
-    let role = Role::Lock(LockRole { role, wl_surface });
+    let role = Role::Lock(LockRole {
+      role,
+      unacked: None,
+      wl_surface,
+    });
     entry.surface = Some(Surface::new(role, fractional, scale));
     entry.output = Some(output.clone());
     self.locks.held[index].surfaces.push(id);
@@ -325,10 +341,11 @@ impl Dispatch<ExtSessionLockV1, u64> for Platform {
 }
 
 impl Dispatch<ExtSessionLockSurfaceV1, WindowId> for Platform {
-  /// The size is the output's, and exact: the next commit must match it.
+  /// The size is the output's, and exact: the commit after the ack must
+  /// match it, so the frame drawn at that size sends the ack.
   fn event(
     platform: &mut Platform,
-    surface: &ExtSessionLockSurfaceV1,
+    _: &ExtSessionLockSurfaceV1,
     event: ext_session_lock_surface_v1::Event,
     id: &WindowId,
     _: &Connection,
@@ -342,7 +359,6 @@ impl Dispatch<ExtSessionLockSurfaceV1, WindowId> for Platform {
     else {
       return;
     };
-    surface.ack_configure(serial);
     let Some(entry) = platform
       .windows
       .entries
@@ -355,9 +371,14 @@ impl Dispatch<ExtSessionLockSurfaceV1, WindowId> for Platform {
       return;
     };
     match ours.configure((width, height), &SurfaceConfig::default()) {
-      Some((width, height)) => entry
-        .window
-        .set_size(Size::new(width as f32, height as f32)),
+      Some((width, height)) => {
+        if let Role::Lock(lock) = &mut ours.role {
+          lock.unacked = Some(serial);
+        }
+        entry
+          .window
+          .set_size(Size::new(width as f32, height as f32));
+      }
       None => tracing::warn!(
         width,
         height,
@@ -387,6 +408,8 @@ impl Dispatch<WlCallback, Unlocked> for Platform {
         .held
         .iter()
         .find(|held| held.id == unlocked.0)
+        // Asked to lock again since: only that lock's answer counts.
+        && matches!(held.state, State::Unlocked { .. })
         && let Some(lock) = &held.lock
       {
         lock.set_locked(false);

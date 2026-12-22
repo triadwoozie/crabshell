@@ -26,6 +26,11 @@ use wayland_protocols::ext::background_effect::v1::server::{
   ext_background_effect_manager_v1::{self, Capability, ExtBackgroundEffectManagerV1},
   ext_background_effect_surface_v1::{self, ExtBackgroundEffectSurfaceV1},
 };
+use wayland_protocols::ext::session_lock::v1::server::{
+  ext_session_lock_manager_v1::{self, ExtSessionLockManagerV1},
+  ext_session_lock_surface_v1::{self, ExtSessionLockSurfaceV1},
+  ext_session_lock_v1::{self, ExtSessionLockV1},
+};
 use wayland_protocols::ext::workspace::v1::server::{
   ext_workspace_group_handle_v1::{ExtWorkspaceGroupHandleV1, GroupCapabilities},
   ext_workspace_handle_v1::{self, ExtWorkspaceHandleV1, WorkspaceCapabilities},
@@ -43,13 +48,14 @@ use wayland_protocols::xdg::shell::server::{
   xdg_popup::XdgPopup,
   xdg_positioner::{self, XdgPositioner},
   xdg_surface::{self, XdgSurface},
+  xdg_toplevel::XdgToplevel,
   xdg_wm_base::{self, XdgWmBase},
 };
 use wayland_protocols_wlr::layer_shell::v1::server::{
   zwlr_layer_shell_v1::{self, ZwlrLayerShellV1},
   zwlr_layer_surface_v1::{self, ZwlrLayerSurfaceV1},
 };
-use wayland_server::backend::{ClientData, ClientId, DisconnectReason};
+use wayland_server::backend::{ClientData, ClientId, DisconnectReason, GlobalId};
 use wayland_server::protocol::{
   wl_buffer::WlBuffer,
   wl_callback::WlCallback,
@@ -114,6 +120,11 @@ pub struct Globals {
   /// callback then logs `frame <n>`, `n` the vblank whose answer it drew
   /// from.
   pub vblank: Option<Duration>,
+  /// `ext_session_lock_manager_v1`, logging lock requests, acks and
+  /// lock-surface commits.
+  pub session_lock: bool,
+  /// Log `layer output <index>` on each `get_layer_surface`.
+  pub log_outputs: bool,
 }
 
 /// Something the test runs on the fake's thread, with its state.
@@ -141,10 +152,17 @@ impl Fake {
       held: Vec::new(),
       answered: None,
       globals,
+      display: None,
+      output_globals: Vec::new(),
+      next_output_id: 0,
       outputs: Vec::new(),
       late: Vec::new(),
       surfaces: Vec::new(),
       popups: Vec::new(),
+      toplevels: Vec::new(),
+      locks: Vec::new(),
+      hold_locked: false,
+      lock_surfaces: Vec::new(),
       touches: Vec::new(),
       pointers: Vec::new(),
       pinches: Vec::new(),
@@ -203,14 +221,20 @@ impl Drop for Fake {
 fn serve(stream: UnixStream, mut state: State, commands: Receiver<Command>) {
   let mut display: Display<State> = Display::new().expect("a display");
   let mut handle = display.handle();
+  state.display = Some(handle.clone());
   let scale = state.globals.scale.max(1);
   handle.create_global::<State, WlCompositor, ()>(4, ());
   handle.create_global::<State, WlShm, ()>(1, ());
   handle.create_global::<State, XdgWmBase, ()>(1, ());
   handle.create_global::<State, ZwlrLayerShellV1, ()>(4, ());
-  handle.create_global::<State, WlOutput, (i32, bool)>(4, (scale, false));
+  let first_output = handle.create_global::<State, WlOutput, (i32, bool)>(4, (scale, false));
+  state.output_globals.push(first_output);
   if state.globals.late_output {
-    handle.create_global::<State, WlOutput, (i32, bool)>(4, (scale, true));
+    let late = handle.create_global::<State, WlOutput, (i32, bool)>(4, (scale, true));
+    state.output_globals.push(late);
+  }
+  if state.globals.session_lock {
+    handle.create_global::<State, ExtSessionLockManagerV1, ()>(1, ());
   }
   if state.globals.touch || state.globals.pointer {
     handle.create_global::<State, WlSeat, ()>(7, ());
@@ -297,12 +321,20 @@ pub struct State {
   /// The last vblank that answered a callback.
   answered: Option<usize>,
   globals: Globals,
+  display: Option<DisplayHandle>,
+  output_globals: Vec<GlobalId>,
+  next_output_id: usize,
   outputs: Vec<WlOutput>,
   /// `FAKE-2`, bound and not described yet.
   late: Vec<WlOutput>,
   /// Every surface, in the order made.
   surfaces: Vec<WlSurface>,
   popups: Vec<(XdgSurface, XdgPopup, (i32, i32))>,
+  toplevels: Vec<(XdgSurface, XdgToplevel)>,
+  locks: Vec<ExtSessionLockV1>,
+  /// Leave new locks unanswered until `answer_lock`.
+  pub hold_locked: bool,
+  lock_surfaces: Vec<ExtSessionLockSurfaceV1>,
   touches: Vec<WlTouch>,
   pointers: Vec<WlPointer>,
   pinches: Vec<ZwpPointerGesturePinchV1>,
@@ -446,15 +478,75 @@ impl State {
       xdg_surface.configure(serial);
     }
   }
+
+  /// Answers the frame callbacks held for the next vblank.
+  pub fn answer_frames(&mut self) {
+    for callback in self.held.drain(..) {
+      callback.done(0);
+    }
+  }
+
+  /// Sends a configure event on the latest lock surface.
+  pub fn configure_lock_surface(&mut self, width: u32, height: u32) {
+    let lock_surface = self.lock_surfaces.last().expect("a lock surface").clone();
+    let serial = self.serial();
+    lock_surface.configure(serial, width, height);
+  }
+
+  /// Sends the `locked` that `hold_locked` held back.
+  pub fn answer_lock(&mut self) {
+    self.locks.last().expect("a lock").locked();
+  }
+
+  /// Configures every pending toplevel with size (0, 0), leaving the size
+  /// to the client.
+  pub fn configure_toplevels(&mut self) {
+    let pending = std::mem::take(&mut self.toplevels);
+    for (xdg_surface, toplevel) in pending {
+      if let Some(wl_surface) = xdg_surface.data::<WlSurface>() {
+        wl_surface
+          .data::<Mutex<Surface>>()
+          .expect("a surface's data")
+          .lock()
+          .expect("a surface")
+          .configured = true;
+      }
+      toplevel.configure(0, 0, Vec::new());
+      let serial = self.serial();
+      xdg_surface.configure(serial);
+    }
+  }
+
+  /// Announces a new `FAKE-1` output global while keeping the previous one.
+  pub fn reannounce_output(&mut self) {
+    let scale = self.globals.scale.max(1);
+    let handle = self.display.as_ref().expect("display handle");
+    let id = handle.create_global::<State, WlOutput, (i32, bool)>(4, (scale, false));
+    self.output_globals.push(id);
+  }
+
+  /// Removes the oldest announced output global.
+  pub fn remove_first_output(&mut self) {
+    let id = self.output_globals.remove(0);
+    self
+      .display
+      .as_ref()
+      .expect("display handle")
+      .remove_global::<State>(id);
+  }
 }
 
 /// What a surface holds between commits.
 #[derive(Default)]
 struct Surface {
   buffer: Option<WlBuffer>,
+  buffer_size: Option<(i32, i32)>,
   shown: Option<WlBuffer>,
+  shown_size: Option<(i32, i32)>,
   callbacks: Vec<WlCallback>,
   layer: Option<ZwlrLayerSurfaceV1>,
+  toplevel: Option<XdgToplevel>,
+  lock: bool,
   configured: bool,
 }
 
@@ -478,9 +570,10 @@ macro_rules! ignore {
 
 ignore!(
   WlCallback: (),
-  WlBuffer: (),
+  WlBuffer: (i32, i32),
   XdgPopup: (),
-  WlOutput: (),
+  XdgToplevel: (),
+  WlOutput: usize,
   WlTouch: (),
   WlPointer: (),
   ZwpPointerGesturePinchV1: (),
@@ -501,8 +594,8 @@ impl Dispatch<XdgWmBase, ()> for State {
       xdg_wm_base::Request::CreatePositioner { id } => {
         init.init(id, Mutex::new((1_i32, 1_i32)));
       }
-      xdg_wm_base::Request::GetXdgSurface { id, .. } => {
-        init.init(id, ());
+      xdg_wm_base::Request::GetXdgSurface { id, surface } => {
+        init.init(id, surface);
       }
       _ => {}
     }
@@ -525,24 +618,38 @@ impl Dispatch<XdgPositioner, Mutex<(i32, i32)>> for State {
   }
 }
 
-impl Dispatch<XdgSurface, ()> for State {
+impl Dispatch<XdgSurface, WlSurface> for State {
   fn request(
     state: &mut State,
     _: &Client,
     xdg_surface: &XdgSurface,
     request: xdg_surface::Request,
-    _: &(),
+    wl_surface: &WlSurface,
     _: &DisplayHandle,
     init: &mut DataInit<'_, State>,
   ) {
-    if let xdg_surface::Request::GetPopup { id, positioner, .. } = request {
-      let popup = init.init(id, ());
-      let size = positioner
-        .data::<Mutex<(i32, i32)>>()
-        .map(|s| *s.lock().expect("a size"))
-        .unwrap_or((1, 1));
-      state.popups.push((xdg_surface.clone(), popup, size));
-      state.log(String::from("popup"));
+    match request {
+      xdg_surface::Request::GetPopup { id, positioner, .. } => {
+        let popup = init.init(id, ());
+        let size = positioner
+          .data::<Mutex<(i32, i32)>>()
+          .map(|s| *s.lock().expect("a size"))
+          .unwrap_or((1, 1));
+        state.popups.push((xdg_surface.clone(), popup, size));
+        state.log(String::from("popup"));
+      }
+      xdg_surface::Request::GetToplevel { id } => {
+        let toplevel = init.init(id, ());
+        wl_surface
+          .data::<Mutex<Surface>>()
+          .expect("a surface's data")
+          .lock()
+          .expect("a surface")
+          .toplevel = Some(toplevel.clone());
+        state.toplevels.push((xdg_surface.clone(), toplevel));
+        state.log(String::from("toplevel created"));
+      }
+      _ => {}
     }
   }
 }
@@ -571,8 +678,65 @@ plain_global!(
   ZwlrLayerShellV1,
   XdgActivationV1,
   WlDataDeviceManager,
-  ZwpPointerGesturesV1
+  ZwpPointerGesturesV1,
+  ExtSessionLockManagerV1
 );
+
+impl Dispatch<ExtSessionLockManagerV1, ()> for State {
+  fn request(
+    state: &mut State,
+    _: &Client,
+    _: &ExtSessionLockManagerV1,
+    request: ext_session_lock_manager_v1::Request,
+    _: &(),
+    _: &DisplayHandle,
+    init: &mut DataInit<'_, State>,
+  ) {
+    if let ext_session_lock_manager_v1::Request::Lock { id } = request {
+      let lock = init.init(id, ());
+      state.locks.push(lock.clone());
+      state.log(format!("lock {}", state.locks.len()));
+      if !state.hold_locked {
+        lock.locked();
+      }
+    }
+  }
+}
+
+impl Dispatch<ExtSessionLockV1, ()> for State {
+  fn request(
+    state: &mut State,
+    _: &Client,
+    _: &ExtSessionLockV1,
+    request: ext_session_lock_v1::Request,
+    _: &(),
+    _: &DisplayHandle,
+    init: &mut DataInit<'_, State>,
+  ) {
+    if let ext_session_lock_v1::Request::GetLockSurface { id, surface, .. } = request {
+      let data = surface.data::<Mutex<Surface>>().expect("a surface's data");
+      data.lock().expect("a surface").lock = true;
+      state.lock_surfaces.push(init.init(id, ()));
+      state.configure_lock_surface(OUTPUT.0 as u32, OUTPUT.1 as u32);
+    }
+  }
+}
+
+impl Dispatch<ExtSessionLockSurfaceV1, ()> for State {
+  fn request(
+    state: &mut State,
+    _: &Client,
+    _: &ExtSessionLockSurfaceV1,
+    request: ext_session_lock_surface_v1::Request,
+    _: &(),
+    _: &DisplayHandle,
+    _: &mut DataInit<'_, State>,
+  ) {
+    if let ext_session_lock_surface_v1::Request::AckConfigure { serial } = request {
+      state.log(format!("lock ack {serial}"));
+    }
+  }
+}
 
 mod capture;
 mod foreign;
@@ -620,8 +784,11 @@ impl Dispatch<WlShmPool, ()> for State {
     _: &DisplayHandle,
     init: &mut DataInit<'_, State>,
   ) {
-    if let wl_shm_pool::Request::CreateBuffer { id, .. } = request {
-      init.init(id, ());
+    if let wl_shm_pool::Request::CreateBuffer {
+      id, width, height, ..
+    } = request
+    {
+      init.init(id, (width, height));
     }
   }
 }
@@ -636,7 +803,9 @@ impl GlobalDispatch<WlOutput, (i32, bool)> for State {
     &(scale, late): &(i32, bool),
     init: &mut DataInit<'_, State>,
   ) {
-    let output = init.init(resource, ());
+    let index = state.next_output_id;
+    state.next_output_id += 1;
+    let output = init.init(resource, index);
     if late {
       state.late.push(output);
     } else {
@@ -727,7 +896,12 @@ impl Dispatch<WlSurface, Mutex<Surface>> for State {
   ) {
     let mut ours = data.lock().expect("a surface");
     match request {
-      wl_surface::Request::Attach { buffer, .. } => ours.buffer = buffer,
+      wl_surface::Request::Attach { buffer, .. } => {
+        ours.buffer_size = buffer
+          .as_ref()
+          .and_then(|buffer| buffer.data::<(i32, i32)>().copied());
+        ours.buffer = buffer;
+      }
       wl_surface::Request::SetInputRegion { region } if state.globals.toplevels => {
         let line = match region {
           None => String::from("input all"),
@@ -747,6 +921,21 @@ impl Dispatch<WlSurface, Mutex<Surface>> for State {
         if state.globals.toplevels && ours.layer.is_some() {
           state.log(String::from("layer commit"));
         }
+        if ours.toplevel.is_some() && ours.buffer.is_some() {
+          if ours.configured {
+            state.log(String::from("toplevel buffer"));
+          } else {
+            state.log(String::from("unconfigured_buffer"));
+          }
+        }
+        if ours.lock {
+          let size = ours.buffer_size.or(ours.shown_size);
+          let label = match size {
+            Some((width, height)) => format!("{width}x{height}"),
+            None => String::from("null"),
+          };
+          state.log(format!("lock commit {label}"));
+        }
         if let Some(layer) = ours.layer.clone()
           && !std::mem::replace(&mut ours.configured, true)
         {
@@ -762,10 +951,11 @@ impl Dispatch<WlSurface, Mutex<Surface>> for State {
           }
           layer.configure(state.serial(), width, height);
         }
-        if let Some(buffer) = ours.buffer.take()
-          && let Some(old) = ours.shown.replace(buffer)
-        {
-          old.release();
+        if let Some(buffer) = ours.buffer.take() {
+          ours.shown_size = ours.buffer_size.take();
+          if let Some(old) = ours.shown.replace(buffer) {
+            old.release();
+          }
         }
         if state.copying
           && let Some(copied) = ours.shown.take()
@@ -790,7 +980,7 @@ impl Dispatch<WlSurface, Mutex<Surface>> for State {
 
 impl Dispatch<ZwlrLayerShellV1, ()> for State {
   fn request(
-    _: &mut State,
+    state: &mut State,
     _: &Client,
     _: &ZwlrLayerShellV1,
     request: zwlr_layer_shell_v1::Request,
@@ -798,7 +988,18 @@ impl Dispatch<ZwlrLayerShellV1, ()> for State {
     _: &DisplayHandle,
     init: &mut DataInit<'_, State>,
   ) {
-    if let zwlr_layer_shell_v1::Request::GetLayerSurface { id, surface, .. } = request {
+    if let zwlr_layer_shell_v1::Request::GetLayerSurface {
+      id,
+      surface,
+      output,
+      ..
+    } = request
+    {
+      if state.globals.log_outputs
+        && let Some(index) = output.as_ref().and_then(|output| output.data::<usize>())
+      {
+        state.log(format!("layer output {index}"));
+      }
       let layer = init.init(id, Mutex::new((0_u32, 0_u32)));
       let data = surface.data::<Mutex<Surface>>().expect("a surface's data");
       data.lock().expect("a surface").layer = Some(layer);
