@@ -47,6 +47,10 @@ const MAX_FRAME_PIXELS: u64 = 4 * 1024 * 1024;
 /// The most bytes of `ffmpeg`'s standard error read for logging.
 const MAX_STDERR: usize = 4 * 1024;
 
+/// The most bytes drained from `ffmpeg`'s standard error in one event-loop
+/// dispatch, so a runaway decoder cannot starve the loop.
+const MAX_STDERR_DRAIN: usize = 256 * 1024;
+
 type SharedProp<T> = Rc<dyn Fn() -> T>;
 
 /// What every [`Video`] widget shares with the shell: the event loop, the
@@ -87,10 +91,11 @@ pub(crate) fn stop_all(cx: &Cx) {
 /// process.
 ///
 /// The widget draws nothing until the first frame arrives. Setting
-/// [`playing`](Self::playing) or [`visible`](Self::visible) to `false` stops
-/// `ffmpeg` immediately (zero wakeups while paused or hidden) and keeps the
-/// last decoded frame until playback resumes or the source changes. Setting
-/// the source to an empty path stops `ffmpeg` and clears the frame.
+/// [`playing`](Self::playing) or [`visible`](Self::visible) to `false`, or
+/// hiding the panel inside `cx.per_output`, stops `ffmpeg` immediately (zero
+/// wakeups while paused or off screen) and keeps the last decoded frame until
+/// playback resumes or the source changes. Setting the source to an empty path
+/// stops `ffmpeg` and clears the frame.
 ///
 /// If `ffmpeg` is not installed or cannot decode the file, the failure is
 /// logged once and the shell keeps running.
@@ -325,6 +330,7 @@ impl Widget for Video {
         });
         let _keep = cx.signal(Keep(Rc::clone(&inner)));
 
+        let on_screen = cx.on_screen();
         let desired: Memo<Desired> = {
           let source = Rc::clone(&source);
           let fit = Rc::clone(&fit);
@@ -339,6 +345,9 @@ impl Widget for Video {
             };
             if path.as_os_str().is_empty() {
               return Desired::Empty;
+            }
+            if !on_screen.get() {
+              return Desired::Paused;
             }
             if let Some(visible) = &visible
               && !eval_prop(at, "visible", || visible()).unwrap_or(false)
@@ -551,7 +560,9 @@ struct Run {
   buf: Vec<u8>,
   child: Option<Child>,
   out: Option<(PipeReader, RegistrationToken)>,
-  err: PipeReader,
+  err: Option<(PipeReader, RegistrationToken)>,
+  /// First [`MAX_STDERR`] bytes of `ffmpeg`'s stderr for error reporting.
+  stderr: Vec<u8>,
   exit: Option<RegistrationToken>,
   on_error: Option<Box<dyn FnOnce(String)>>,
 }
@@ -631,7 +642,8 @@ fn start_playback(
     buf: Vec::with_capacity(frame_len),
     child: Some(child),
     out: None,
-    err,
+    err: None,
+    stderr: Vec::new(),
     exit: None,
     on_error: Some(Box::new(on_error)),
   }));
@@ -647,6 +659,11 @@ fn start_playback(
   let token = fd
     .ok()
     .and_then(|fd| event_loop.insert_fd(fd, Interest::READ, Box::new(move || on_output(&reader))));
+  let err_fd = err.as_fd().try_clone_to_owned();
+  let err_reader = Rc::clone(&run);
+  let err_token = err_fd.ok().and_then(|fd| {
+    event_loop.insert_fd(fd, Interest::READ, Box::new(move || on_stderr(&err_reader)))
+  });
   let ended = Rc::clone(&run);
   let exit = pidfd
     .ok()
@@ -654,8 +671,9 @@ fn start_playback(
 
   let mut state = run.borrow_mut();
   state.out = token.map(|token| (out, token));
+  state.err = err_token.map(|token| (err, token));
   state.exit = exit;
-  let followed = state.out.is_some() && state.exit.is_some();
+  let followed = state.out.is_some() && state.err.is_some() && state.exit.is_some();
   drop(state);
   if !followed {
     return Err(String::from("couldn't follow ffmpeg in the event loop"));
@@ -677,6 +695,15 @@ fn on_output(run: &Rc<RefCell<Run>>) {
   }
 }
 
+fn on_stderr(run: &Rc<RefCell<Run>>) {
+  let mut state = run.borrow_mut();
+  if state.drain_stderr()
+    && let Some((_, token)) = state.err.take()
+  {
+    state.remove(token);
+  }
+}
+
 fn on_exit(run: &Rc<RefCell<Run>>) {
   let (capture, frame, error, on_error) = {
     let mut state = run.borrow_mut();
@@ -687,12 +714,9 @@ fn on_exit(run: &Rc<RefCell<Run>>) {
     };
     state.child = None;
     let (frame, _) = state.drain_frames();
-    let mut stderr = Vec::new();
-    let _ = (&state.err)
-      .take(MAX_STDERR as u64)
-      .read_to_end(&mut stderr);
+    state.drain_stderr();
+    let error = failure_message(status, &String::from_utf8_lossy(&state.stderr));
     state.stop();
-    let error = failure_message(status, &String::from_utf8_lossy(&stderr));
     let on_error = state.on_error.take();
     (state.capture, frame, error, on_error)
   };
@@ -781,6 +805,34 @@ impl Run {
     (frame, eof)
   }
 
+  /// Drains non-blocking chunks from `ffmpeg`'s stderr, keeping up to
+  /// [`MAX_STDERR`] bytes for error reporting and discarding the rest so
+  /// `ffmpeg` can never block on a full pipe. Returns whether EOF was reached.
+  fn drain_stderr(&mut self) -> bool {
+    let Some((err, _)) = self.err.as_mut() else {
+      return true;
+    };
+    let mut chunk = [0u8; 4096];
+    let mut total_read = 0usize;
+    while total_read < MAX_STDERR_DRAIN {
+      match err.read(&mut chunk) {
+        Ok(0) => return true,
+        Ok(read) => {
+          total_read += read;
+          let room = MAX_STDERR.saturating_sub(self.stderr.len());
+          if room > 0 {
+            let keep = read.min(room);
+            self.stderr.extend_from_slice(&chunk[..keep]);
+          }
+        }
+        Err(error) if error.kind() == ErrorKind::Interrupted => {}
+        Err(error) if error.kind() == ErrorKind::WouldBlock => return false,
+        Err(_) => return true,
+      }
+    }
+    false
+  }
+
   fn remove(&self, token: RegistrationToken) {
     if let Some(event_loop) = self.shared.event_loop() {
       event_loop.remove(token);
@@ -788,7 +840,11 @@ impl Run {
   }
 
   fn stop(&mut self) {
-    let tokens = [self.exit.take(), self.out.take().map(|(_, token)| token)];
+    let tokens = [
+      self.exit.take(),
+      self.out.take().map(|(_, token)| token),
+      self.err.take().map(|(_, token)| token),
+    ];
     for token in tokens.into_iter().flatten() {
       self.remove(token);
     }

@@ -862,9 +862,11 @@ Wallpaper::new(move || wall.get())
             <tr>
               <td><code>visible(bool)</code>, <code>mask_region(...)</code></td>
               <td>
-                Hiding the widget also stops <code>ffmpeg</code> until it is
-                shown again. Rounded corners in <code>style</code> clip the
-                frame automatically.
+                Hiding the widget, or hiding its panel inside
+                <code>cx.per_output</code>, also stops <code>ffmpeg</code> until
+                it is shown again, keeping the last frame and waking nothing.
+                Rounded corners in <code>style</code> clip the frame
+                automatically.
               </td>
             </tr>
           </tbody>

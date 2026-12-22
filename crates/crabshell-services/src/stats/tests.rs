@@ -1013,3 +1013,283 @@ fn each_unreadable_file_is_logged_once() {
     "{logs}"
   );
 }
+
+fn panel_scope(
+  cx: &crabshell_ui::Cx,
+) -> (
+  crabshell_ui::Cx,
+  crabshell_ui::Window,
+  crabshell_reactive::Signal<bool>,
+) {
+  let scope = cx.counting_windows();
+  let window = crabshell_ui::Window::new(
+    &scope,
+    crabshell_ui::PanelWindow::new(&crabshell_ui::Output::new("DP-1")),
+  );
+  let shown = window.shown_signal().expect("every panel has one");
+  (scope, window, shown)
+}
+
+#[test]
+fn system_stats_pauses_while_off_screen_and_resumes_when_shown() {
+  let dir = TempDir::new();
+  let mut shell = Harness::new(fake(&dir));
+  let nodes = Runtime::current().node_count();
+  let service = shell.cx.service::<Service>().expect("the stats service");
+
+  {
+    let (scope, _window, shown) = panel_scope(&shell.cx);
+    let stats = scope.system_stats(Duration::from_millis(250));
+    Runtime::current().flush();
+
+    // Off screen: no timer, no worker, no samples, zero wakeups.
+    assert_eq!(run(&mut shell, 400), 1, "off-screen stats wake nothing");
+    assert_eq!(requests(&shell), 0);
+    assert!(!stats.get_untracked().sampled);
+    assert!(service.worker.borrow().is_none());
+
+    // Shown: samples immediately and ticks on its period.
+    shown.set(true);
+    Runtime::current().flush();
+    shell.wait_until("first sample arrived", || {
+      stats.get_untracked().memory_total == 2048
+    });
+    write(&dir.path().join("proc"), "meminfo", "MemTotal: 3 kB\n");
+    shell.wait_until("periodic sample arrived", || {
+      stats.get_untracked().memory_total == 3072
+    });
+
+    // Hidden again: stops timer and worker, wakes nothing.
+    shown.set(false);
+    Runtime::current().flush();
+    assert!(service.worker.borrow().is_none());
+    let paused_requests = requests(&shell);
+    assert_eq!(run(&mut shell, 500), 1, "hidden stats wake nothing");
+    assert_eq!(requests(&shell), paused_requests);
+
+    // Resumed: samples immediately with updated values.
+    write(&dir.path().join("proc"), "meminfo", "MemTotal: 4 kB\n");
+    shown.set(true);
+    Runtime::current().flush();
+    shell.wait_until("resumed sample arrived", || {
+      stats.get_untracked().memory_total == 4096
+    });
+
+    scope.owner().dispose();
+    Runtime::current().flush();
+  }
+  assert_eq!(Runtime::current().node_count(), nodes);
+  assert_eq!(run(&mut shell, 400), 1);
+}
+
+#[test]
+fn system_stats_pausing_mid_read_keeps_sampler_for_resume_and_stops_worker() {
+  let dir = TempDir::new();
+  let mut shell = Harness::new(slow(&dir, Duration::from_millis(200)));
+  let service = shell.cx.service::<Service>().expect("the stats service");
+  let (scope, _window, shown) = panel_scope(&shell.cx);
+  let stats = scope.system_stats(Duration::from_millis(250));
+  Runtime::current().flush();
+
+  // Kick off a slow read, then hide the panel before the read completes.
+  shown.set(true);
+  Runtime::current().flush();
+  run(&mut shell, 50);
+  assert_eq!(requests(&shell), 1);
+
+  shown.set(false);
+  Runtime::current().flush();
+  // Once the in-flight read returns, the worker stops and nothing else wakes.
+  shell.wait_until("worker stops after in-flight read", || {
+    service.worker.borrow().is_none()
+  });
+  let paused_requests = requests(&shell);
+  assert_eq!(
+    run(&mut shell, 400),
+    1,
+    "idle after in-flight read finishes"
+  );
+  assert_eq!(requests(&shell), paused_requests);
+
+  // Showing again must still have its sampler and read fresh values.
+  write(&dir.path().join("proc"), "meminfo", "MemTotal: 5 kB\n");
+  shown.set(true);
+  Runtime::current().flush();
+  shell.wait_until("resumed sample after mid-read pause", || {
+    stats.get_untracked().memory_total == 5120
+  });
+}
+
+#[test]
+fn rapid_hide_and_show_mid_read_drops_stale_sample_and_resamples_at_once() {
+  let dir = TempDir::new();
+  let mut shell = Harness::new(slow(&dir, Duration::from_millis(200)));
+  let (scope, _window, shown) = panel_scope(&shell.cx);
+  // Long period so only the immediate resample after the in-flight read can
+  // deliver the updated reading within the wait.
+  let stats = scope.system_stats(Duration::from_secs(60));
+  let seen: Rc<RefCell<Vec<u64>>> = Rc::default();
+  let seen_in = Rc::clone(&seen);
+  scope.effect(move || {
+    let mem = stats.get().memory_total;
+    if mem != 0 {
+      seen_in.borrow_mut().push(mem);
+    }
+  });
+  Runtime::current().flush();
+
+  // Start read #1 (2 kB), then rapidly hide and show before it returns.
+  shown.set(true);
+  Runtime::current().flush();
+  run(&mut shell, 40);
+  assert_eq!(requests(&shell), 1);
+
+  shown.set(false);
+  Runtime::current().flush();
+  write(&dir.path().join("proc"), "meminfo", "MemTotal: 6 kB\n");
+  shown.set(true);
+  Runtime::current().flush();
+
+  shell.wait_until("fresh post-resume sample arrived", || {
+    stats.get_untracked().memory_total == 6144
+  });
+  Runtime::current().flush();
+  assert_eq!(
+    *seen.borrow(),
+    [6144],
+    "pre-hide 2 kB read must not be published after hide/show"
+  );
+  assert_eq!(requests(&shell), 2);
+}
+
+#[test]
+fn gpu_stats_pauses_nvidia_smi_while_off_screen_and_resumes_when_shown() {
+  let dir = TempDir::new();
+  nvidia_card(&dir);
+  let line = "00000000:01:00.0, NVIDIA GeForce RTX 3080 Ti, 7, 1234, 12288, 45";
+  let config = Config {
+    nvidia_smi: fake_nvidia_smi(&dir, line),
+    ..fake(&dir)
+  };
+  let mut shell = Harness::new(config);
+  let (scope, _window, shown) = panel_scope(&shell.cx);
+  let gpus = scope.gpu_stats(Duration::from_millis(300));
+  Runtime::current().flush();
+
+  // Off screen: nvidia-smi is never spawned and nothing wakes.
+  assert_eq!(
+    run(&mut shell, 350),
+    1,
+    "off-screen gpu_stats wakes nothing"
+  );
+  assert!(!dir.path().join("args").exists());
+
+  // Shown: nvidia-smi spawns and produces readings.
+  shown.set(true);
+  Runtime::current().flush();
+  shell.wait_until("nvidia-smi readings arrived", || {
+    gpus
+      .get_untracked()
+      .first()
+      .and_then(|gpu| gpu.load)
+      .is_some()
+  });
+  let first_pid: u32 = std::fs::read_to_string(dir.path().join("pid"))
+    .unwrap()
+    .trim()
+    .parse()
+    .unwrap();
+
+  // Off screen: nvidia-smi is killed and reaped, and nothing wakes.
+  shown.set(false);
+  Runtime::current().flush();
+  shell.wait_until("nvidia-smi stopped when off screen", || {
+    !Path::new(&format!("/proc/{first_pid}")).exists()
+  });
+  assert_eq!(run(&mut shell, 400), 1, "hidden gpu_stats wakes nothing");
+
+  // Shown again: a fresh nvidia-smi starts and delivers readings.
+  let _ = std::fs::remove_file(dir.path().join("pid"));
+  shown.set(true);
+  Runtime::current().flush();
+  shell.wait_until("fresh nvidia-smi started", || {
+    dir.path().join("pid").exists()
+  });
+  let second_pid: u32 = std::fs::read_to_string(dir.path().join("pid"))
+    .unwrap()
+    .trim()
+    .parse()
+    .unwrap();
+  assert_ne!(second_pid, first_pid);
+}
+
+#[test]
+fn nvidia_smi_is_reaped_when_it_exits_on_its_own() {
+  let dir = TempDir::new();
+  nvidia_card(&dir);
+  let exiting = dir.path().join("exiting-nvidia-smi");
+  let notes = dir.path().display();
+  crate::testing::write_program(
+    &exiting,
+    &format!("#!/bin/sh\necho $$ > {notes}/pid\nexit 1\n"),
+  );
+  let mut shell = Harness::new(Config {
+    nvidia_smi: exiting,
+    ..fake(&dir)
+  });
+  let _gpus = shell.cx.gpu_stats(Duration::from_secs(60));
+  shell.wait_until("exiting nvidia-smi wrote pid", || {
+    dir.path().join("pid").exists()
+  });
+  let pid: u32 = std::fs::read_to_string(dir.path().join("pid"))
+    .unwrap()
+    .trim()
+    .parse()
+    .unwrap();
+  // `/proc/<pid>` stays while a child is a zombie; it disappears once reaped.
+  let deadline = Instant::now() + Duration::from_secs(5);
+  while Path::new(&format!("/proc/{pid}")).exists() {
+    assert!(
+      Instant::now() < deadline,
+      "exited nvidia-smi stayed a zombie while gpu_stats lived"
+    );
+    run(&mut shell, 20);
+  }
+  assert_eq!(
+    run(&mut shell, 300),
+    1,
+    "reaped nvidia-smi wakes nothing and does not restart"
+  );
+}
+
+#[test]
+fn stop_programs_stops_nvidia_smi() {
+  let dir = TempDir::new();
+  nvidia_card(&dir);
+  let line = "00000000:01:00.0, NVIDIA GeForce RTX 3080 Ti, 7, 1234, 12288, 45";
+  let mut shell = Harness::new(Config {
+    nvidia_smi: fake_nvidia_smi(&dir, line),
+    ..fake(&dir)
+  });
+  let _gpus = shell.cx.gpu_stats(Duration::from_secs(60));
+  shell.wait_until("running nvidia-smi wrote pid", || {
+    dir.path().join("pid").exists()
+  });
+  let pid: u32 = std::fs::read_to_string(dir.path().join("pid"))
+    .unwrap()
+    .trim()
+    .parse()
+    .unwrap();
+  assert!(Path::new(&format!("/proc/{pid}")).exists());
+  // `stop_programs` sends SIGTERM to the process group and schedules async
+  // pidfd reaping (during actual shell exit the loop ends right after SIGTERM).
+  crate::stop_programs(&shell.cx);
+  let deadline = Instant::now() + Duration::from_secs(5);
+  while Path::new(&format!("/proc/{pid}")).exists() {
+    assert!(
+      Instant::now() < deadline,
+      "stop_programs did not stop nvidia-smi"
+    );
+    run(&mut shell, 20);
+  }
+}

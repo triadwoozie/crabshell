@@ -564,3 +564,171 @@ fn a_second_style_call_lays_its_fields_over_the_first() {
   assert_eq!(style.background, Some(blue));
   assert_eq!((style.width, style.height), (Some(30.0), Some(20.0)));
 }
+
+#[test]
+fn off_screen_video_stops_ffmpeg_and_wakes_nothing() {
+  let dir = TempDir::new();
+  let pid_file = dir.path().join("pid");
+  let fake = write_fake_ffmpeg(dir.path(), &pid_file);
+  let clip = dir.path().join("dummy.mp4");
+  fs::write(&clip, b"").expect("dummy file");
+
+  let mut shell = Harness::new(Config {
+    ffmpeg: fake,
+    ..offline()
+  });
+  let before_nodes = Runtime::current().node_count();
+  {
+    let scope = shell.cx.counting_windows();
+    let window = Window::new(
+      &scope,
+      PanelWindow::new(&Output::new("DP-1")).child(
+        Video::new(clip)
+          .decode_size(Some((4, 4)))
+          .width(40)
+          .height(40),
+      ),
+    );
+    let shown = window.shown_signal().expect("every panel has one");
+    window.set_size(Size::new(200.0, 200.0));
+    let mut text = TextSystem::new();
+    Runtime::current().flush();
+    window.layout(&mut text);
+    Runtime::current().flush();
+
+    // Hidden before first frame: ffmpeg never starts and nothing wakes.
+    let wakeups = shell.run_until(Instant::now() + Duration::from_millis(200));
+    assert_eq!(wakeups, 1, "off-screen video wakes nothing");
+    assert!(
+      read_pid(&pid_file).is_none(),
+      "ffmpeg must not start while off-screen"
+    );
+
+    // Shown on screen: ffmpeg starts and produces a frame.
+    shown.set(true);
+    Runtime::current().flush();
+    shell.wait_until("frame arrived once on screen", || {
+      find_frame(window.view().root()).is_some()
+    });
+    let first_pid = read_pid(&pid_file).expect("first pid written");
+    assert!(proc_exists(first_pid), "decoder is running");
+
+    // Going off screen stops ffmpeg, keeps the last frame, and wakes nothing.
+    shown.set(false);
+    Runtime::current().flush();
+    shell.wait_until("ffmpeg stopped when off screen", || !proc_exists(first_pid));
+    assert!(
+      find_frame(window.view().root()).is_some(),
+      "last frame stays shown while off screen"
+    );
+    shell.settle();
+    let wakeups = shell.run_until(Instant::now() + Duration::from_millis(250));
+    assert_eq!(wakeups, 1, "off-screen video wakes nothing after hiding");
+
+    // Showing again starts a fresh ffmpeg.
+    let _ = fs::remove_file(&pid_file);
+    shown.set(true);
+    Runtime::current().flush();
+    shell.wait_until("resumed ffmpeg started", || read_pid(&pid_file).is_some());
+    let second_pid = read_pid(&pid_file).expect("second pid written");
+    assert_ne!(second_pid, first_pid);
+
+    drop(window);
+    scope.owner().dispose();
+    shell.wait_until("disposed ffmpeg reaped", || !proc_exists(second_pid));
+  }
+  assert_eq!(
+    Runtime::current().node_count(),
+    before_nodes,
+    "all reactive nodes freed with scope"
+  );
+}
+
+#[test]
+fn heavy_stderr_output_never_deadlocks_ffmpeg() {
+  let dir = TempDir::new();
+  let clip = dir.path().join("dummy.mp4");
+  fs::write(&clip, b"").expect("dummy file");
+
+  // Writes 128 KiB (>64 KiB pipe buffer) to stderr before writing one 4x4
+  // frame to stdout, then sleeps until stopped.
+  let spammy = write_script(
+    dir.path(),
+    "spammy-ffmpeg",
+    "#!/bin/sh\n\
+     dd if=/dev/zero bs=4096 count=32 2>/dev/null | tr '\\0' 'E' >&2\n\
+     i=0\n\
+     while [ $i -lt 16 ]; do\n\
+       printf '\\000\\377\\000\\377'\n\
+       i=$((i + 1))\n\
+     done\n\
+     exec sleep 30\n",
+  );
+  let mut shell = Harness::new(Config {
+    ffmpeg: spammy,
+    ..offline()
+  });
+  let window = mount(
+    &shell,
+    Video::new(clip.clone())
+      .decode_size(Some((4, 4)))
+      .width(40)
+      .height(40),
+  );
+  // Bounded deadline so a deadlock fails fast instead of hanging 60 s.
+  let deadline = Instant::now() + Duration::from_secs(5);
+  let frame = loop {
+    if let Some(frame) = find_frame(window.view().root()) {
+      break frame;
+    }
+    assert!(
+      Instant::now() < deadline,
+      "ffmpeg deadlocked on full stderr pipe"
+    );
+    shell.run_until(Instant::now() + Duration::from_millis(20));
+  };
+  assert_eq!((frame.width, frame.height), (4, 4));
+  assert_eq!(&frame.rgba[0..4], &[0, 255, 0, 255]);
+  drop(window);
+
+  // Also check that a failing ffmpeg writing >128 KiB to stderr still logs
+  // its initial error message and exits without deadlocking.
+  let failing_spam = write_script(
+    dir.path(),
+    "failing-spam-ffmpeg",
+    "#!/bin/sh\n\
+     echo 'first fatal line' >&2\n\
+     dd if=/dev/zero bs=4096 count=32 2>/dev/null | tr '\\0' 'E' >&2\n\
+     exit 1\n",
+  );
+  let mut shell = Harness::new(Config {
+    ffmpeg: failing_spam,
+    ..offline()
+  });
+  let logs = watch_logs(|logs| {
+    let _window = mount(
+      &shell,
+      Video::new(clip)
+        .decode_size(Some((4, 4)))
+        .looping(false)
+        .width(40)
+        .height(40),
+    );
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !logs().contains("first fatal line") {
+      assert!(
+        Instant::now() < deadline,
+        "failing spammy ffmpeg deadlocked on stderr: {}",
+        logs()
+      );
+      shell.run_until(Instant::now() + Duration::from_millis(20));
+    }
+  });
+  assert!(
+    logs.contains("ffmpeg failed: first fatal line"),
+    "initial stderr preserved: {logs}"
+  );
+  shell.settle();
+  let wakeups = shell.run_until(Instant::now() + Duration::from_millis(200));
+  assert_eq!(wakeups, 1, "idle after failing spammy ffmpeg exits");
+}

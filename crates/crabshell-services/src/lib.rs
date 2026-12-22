@@ -196,12 +196,13 @@ pub fn provide_launch_counts(
   }
 }
 
-/// Stops every program a config started with `cx.process` and every curl
-/// `cx.http_get` and `cx.cover_art` run, and starts every program still
-/// waiting for its activation token, without it. The
-/// shell calls this before it exits, since `std::process::exit` skips the
-/// drops that would stop them, each program has a process group of its
-/// own, and no token or timer comes after the exit.
+/// Stops every program a config started with `cx.process`, every `curl`
+/// `cx.http_get` and `cx.cover_art` run, every `ffmpeg` [`Video`] runs, and
+/// `nvidia-smi` for `cx.gpu_stats`, and starts every program still waiting
+/// for its activation token without it. The shell calls this before it exits,
+/// since `std::process::exit` skips the drops that would stop them, each
+/// program has a process group of its own, and no token or timer comes after
+/// the exit.
 #[doc(hidden)]
 pub fn stop_programs(cx: &Cx) {
   if let Some(processes) = cx.service::<process::Processes>() {
@@ -210,6 +211,7 @@ pub fn stop_programs(cx: &Cx) {
   process::stop_all(cx);
   http::stop_all(cx);
   video::stop_all(cx);
+  stats::stop_all(cx);
 }
 
 /// What the services keep across a reload, for the shell to save: the
@@ -481,22 +483,23 @@ pub trait ServicesExt {
 
   /// CPU, memory, temperature, network throughput and disk stats,
   /// sampled at once and then every `period`, at least 250 ms. Each
-  /// call samples on its own timer, which goes with this context, so
-  /// stats wake the shell only while a context that shows them lives.
-  /// Call it once, above `per_output`, and share the signal. The signal
-  /// starts empty and fills when the first sample, asked for at once,
-  /// comes back from the thread the reads run on, so a slow sensor never
-  /// holds up a frame. A tick while a read still runs is skipped. Each
-  /// sample wakes the shell twice: at the tick and when the answer comes.
+  /// call samples on its own timer, which goes with this context and pauses
+  /// while none of its `per_output` windows is on screen, so stats wake the
+  /// shell only while shown. Call it once, above `per_output`, and share
+  /// the signal if every output shows it. The signal starts empty and fills
+  /// when the first sample, asked for at once, comes back from the thread
+  /// the reads run on, so a slow sensor never holds up a frame. A tick while
+  /// a read still runs is skipped. Each sample wakes the shell twice: at the
+  /// tick and when the answer comes.
   fn system_stats(&self, period: Duration) -> ReadSignal<SystemStats>;
 
   /// Each DRM card's model, load, VRAM and temperature, sampled every
   /// `period` as [`system_stats`](Self::system_stats) samples, on the same
-  /// thread, while this context lives. A sleeping card's sysfs readings
-  /// are left unread. With NVIDIA's driver, the readings come from one
-  /// `nvidia-smi` the shell runs while any `gpu_stats` lives, which can
-  /// keep the card awake. Its first reading shows as soon as it prints
-  /// one; later ones wait for each sample.
+  /// thread, while this context lives and is on screen. A sleeping card's
+  /// sysfs readings are left unread. With NVIDIA's driver, the readings come
+  /// from one `nvidia-smi` the shell runs while any on-screen `gpu_stats`
+  /// lives, which can keep the card awake. Its first reading shows as soon
+  /// as it prints one; later ones wait for each sample.
   fn gpu_stats(&self, period: Duration) -> ReadSignal<Vec<GpuStats>>;
 
   /// What a fetch-style card shows about the machine: the OS, kernel,

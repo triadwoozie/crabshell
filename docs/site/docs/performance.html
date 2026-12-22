@@ -381,8 +381,13 @@
             <tr>
               <td>
                 <a href="services.html#stats"><code>cx.system_stats</code></a>
+                and
+                <a href="services.html#gpus"><code>cx.gpu_stats</code></a>
               </td>
-              <td>Every period you pass, at least 250 ms</td>
+              <td>
+                Every period you pass, at least 250 ms; pauses while off screen
+                inside <code>cx.per_output</code>
+              </td>
             </tr>
             <tr>
               <td>

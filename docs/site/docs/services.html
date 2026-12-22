@@ -86,8 +86,9 @@ Text::new(move || clock.get().strftime("%a %d %b  %H:%M").to_string())</code></p
           one of that output's windows is on the screen. A panel hidden with
           <code>visible(false)</code>, or on an output that went away, stops its
           ticks, and its clock shows the right time again the moment it is
-          shown. Level meters, the visualizer and
-          <code>cx.mpris().position</code>
+          shown. Level meters, the visualizer, <code>cx.mpris().position</code>,
+          <code>cx.system_stats</code>, <code>cx.gpu_stats</code> and
+          <a href="drawing.html#video"><code>Video</code></a>
           pause the same way. Asked from the root context, they never pause. No
           Wayland protocol says when another window covers a panel, so a covered
           panel keeps ticking.
@@ -1011,9 +1012,11 @@ Text::new(move || format!("{:.0}%", stats.get().cpu * 100.0))</code></pre>
           <code>cpus</code> from 0 to 1, <code>memory_total</code>,
           <code>memory_available</code>, <code>swap_total</code>,
           <code>swap_free</code> and <code>temperatures</code>. It samples only
-          while the context that asked lives, so ask inside the popup that shows
-          it, once. The reads run on a thread of their own, so the first value
-          shows a moment after the bar.
+          while the context that asked lives, and inside
+          <code>cx.per_output</code> it pauses while none of that scope's
+          windows is on screen, so ask inside the popup or panel that shows it,
+          once. The reads run on a thread of their own, so the first value shows
+          a moment after the bar.
         </p>
         <p>
           <code>cpu_temp</code> is the CPU's own temperature in °C, whichever
@@ -1057,15 +1060,16 @@ Text::new(move || {
           <code>load</code> from 0 to 1, <code>vram_used</code> and
           <code>vram_total</code> in bytes, and <code>temperature</code> in °C.
           It samples apart from <code>cx.system_stats</code>, only while the
-          context that asked lives. A missing reading is <code>None</code>, as
-          for a sleeping GPU, which is never woken, or a driver that doesn't
-          publish it in sysfs. On NVIDIA's driver, the shell runs one
-          <code>nvidia-smi</code> while any <code>cx.gpu_stats</code> lives and
-          reads load, VRAM and temperature from it, the first as soon as it
-          prints one rather than a period later; it can keep the card awake, so
-          ask for GPU stats only in the context that shows them. The model comes
-          from NVIDIA's driver, amdgpu's <code>product_name</code>, or else the
-          PCI id database, which names the chip, such as
+          context that asked lives and is on screen. A missing reading is
+          <code>None</code>, as for a sleeping GPU, which is never woken, or a
+          driver that doesn't publish it in sysfs. On NVIDIA's driver, the shell
+          runs one <code>nvidia-smi</code> while any on-screen
+          <code>cx.gpu_stats</code> lives and reads load, VRAM and temperature
+          from it, the first as soon as it prints one rather than a period
+          later; it can keep the card awake, so ask for GPU stats only in the
+          context that shows them. The model comes from NVIDIA's driver,
+          amdgpu's <code>product_name</code>, or else the PCI id database, which
+          names the chip, such as
           <code>Navi 21 [Radeon RX 6800/6800 XT / 6900 XT]</code>.
         </p>
         <p>

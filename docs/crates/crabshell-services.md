@@ -206,3 +206,9 @@ Rules settled while building `crabshell-services` (1.3, D-Bus and sound caps):
 - Tray: at most 64 items are kept in registration order; registrations past 64 are logged and skipped, and object paths over 4 KiB are refused. Item strings (`app_id`, `title`, `icon_name`, `attention_icon_name`, `tooltip`) and menu entry labels are cut to 4 KiB at a UTF-8 character boundary; `icon_theme_path` and `menu` paths over 4 KiB are dropped.
 - MPRIS, BlueZ and NetworkManager: unread D-Bus properties are dropped on `GetAll`/`GetManagedObjects`, `InterfacesAdded` and `PropertiesChanged` instead of being kept in memory. MPRIS parses and caps its retained fields (dropping extra `Metadata` keys and `mpris:trackid` paths over 4 KiB) and ignores `PropertiesChanged` signals that touch only unread properties.
 - Sound: at most 8 `Audio::play_sound` playback streams run at once (checked before reading the file and in `Pulse::play`), in addition to the 4-sound pre-connect queue.
+
+Rules settled while building `crabshell-services` (1.3, off-screen gating and process cleanup):
+
+- `Video`, `cx.system_stats`, and `cx.gpu_stats` follow `cx.on_screen()`: inside a `per_output` scope with no shown window, `Video` stops `ffmpeg` while keeping the last frame, and stats remove their timer, stop `nvidia-smi` when no active GPU sampler remains, and stop the stats worker once no active sampler or in-flight read remains.
+- `Video` drains `ffmpeg`'s non-blocking stderr pipe on the event loop (up to 256 KiB per dispatch), retaining the first 4 KiB for error reporting and discarding the rest so verbose stderr output cannot fill the pipe buffer and deadlock `ffmpeg`.
+- `nvidia-smi` is watched with a non-blocking pidfd so an unexpected exit is reaped immediately instead of staying a zombie, and `stop_programs` sends `SIGTERM` to `nvidia-smi`'s process group before shell exit.
