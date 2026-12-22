@@ -9,7 +9,7 @@ mod tests;
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
-use std::io::{ErrorKind, Read, Write};
+use std::io::{ErrorKind, Read};
 use std::os::fd::AsFd;
 use std::os::unix::net::UnixStream;
 use std::rc::Rc;
@@ -22,6 +22,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::Shared;
+use crate::unix::{Outbox, open, zero};
 
 /// The largest message read from greetd; a larger one drops the
 /// connection.
@@ -186,11 +187,9 @@ struct Inner {
 struct Connection {
   stream: UnixStream,
   reader: RegistrationToken,
-  writer: Option<RegistrationToken>,
   inbox: Vec<u8>,
-  /// The request being written, zeroed once all of it went.
-  outbox: Vec<u8>,
-  sent: usize,
+  /// The request being written.
+  outbox: Outbox,
 }
 
 /// What a request was, to read its answer.
@@ -318,7 +317,7 @@ impl Service {
       return;
     }
     let mut inner = self.inner.borrow_mut();
-    let Some((kind, mut bytes)) = inner.queue.pop_front() else {
+    let Some((kind, bytes)) = inner.queue.pop_front() else {
       return;
     };
     inner.asked = Some(kind);
@@ -326,13 +325,7 @@ impl Service {
       .connection
       .as_mut()
       .expect("invariant: connected above");
-    if connection.outbox.is_empty() {
-      connection.outbox = bytes;
-      connection.sent = 0;
-    } else {
-      connection.outbox.extend_from_slice(&bytes);
-      zero(&mut bytes);
-    }
+    connection.outbox.push(bytes);
     drop(inner);
     self.flush();
   }
@@ -348,8 +341,7 @@ impl Service {
       .as_ref()
       .ok_or_else(|| std::io::Error::other("GREETD_SOCK isn't set"))
       .and_then(|path| {
-        let stream = UnixStream::connect(path)?;
-        stream.set_nonblocking(true)?;
+        let stream = open(path)?;
         let fd = stream.as_fd().try_clone_to_owned()?;
         Ok((stream, fd))
       });
@@ -371,16 +363,13 @@ impl Service {
     self.inner.borrow_mut().connection = Some(Connection {
       stream,
       reader,
-      writer: None,
       inbox: Vec::new(),
-      outbox: Vec::new(),
-      sent: 0,
+      outbox: Outbox::default(),
     });
     true
   }
 
-  /// Writes what the socket takes, zeroing what went, and waits for room
-  /// for the rest.
+  /// Writes what the socket takes, and waits for room for the rest.
   fn flush(self: &Rc<Self>) {
     let Some(event_loop) = self.shared.event_loop() else {
       return;
@@ -389,45 +378,19 @@ impl Service {
     let Some(connection) = inner.connection.as_mut() else {
       return;
     };
-    let mut broken = None;
-    while connection.sent < connection.outbox.len() {
-      match connection
-        .stream
-        .write(&connection.outbox[connection.sent..])
-      {
-        Ok(written) => connection.sent += written,
-        Err(error) if error.kind() == ErrorKind::Interrupted => {}
-        Err(error) if error.kind() == ErrorKind::WouldBlock => break,
-        Err(error) => {
-          broken = Some(error.to_string());
-          break;
-        }
-      }
-    }
-    if connection.sent == connection.outbox.len() {
-      zero(&mut connection.outbox);
-      connection.outbox.clear();
-      connection.sent = 0;
-    }
-    if broken.is_none() {
-      if connection.outbox.is_empty() {
-        if let Some(writer) = connection.writer.take() {
-          event_loop.remove(writer);
-        }
-      } else if connection.writer.is_none() {
-        match connection.stream.as_fd().try_clone_to_owned() {
-          Ok(fd) => {
-            let service = Rc::clone(self);
-            let write = Box::new(move || service.flush());
-            connection.writer = event_loop.insert_fd(fd, Interest::WRITE, write);
-          }
-          Err(error) => broken = Some(error.to_string()),
-        }
-      }
-    }
+    let service = Rc::clone(self);
+    let written = connection
+      .outbox
+      .write_to(&mut connection.stream)
+      .and_then(|()| {
+        let ready = move || service.flush();
+        connection
+          .outbox
+          .watch(&connection.stream, &*event_loop, ready)
+      });
     drop(inner);
-    if let Some(why) = broken {
-      self.lost(&why);
+    if let Err(error) = written {
+      self.lost(&error.to_string());
     }
   }
 
@@ -582,10 +545,7 @@ impl Service {
     let connection = self.inner.borrow_mut().connection.take();
     if let (Some(mut connection), Some(event_loop)) = (connection, self.shared.event_loop()) {
       event_loop.remove(connection.reader);
-      if let Some(writer) = connection.writer {
-        event_loop.remove(writer);
-      }
-      zero(&mut connection.outbox);
+      connection.outbox.unwatch(&*event_loop);
     }
     self.fail(format!("lost greetd: {why}"), false);
   }
@@ -620,14 +580,6 @@ fn answer_frame(answer: Option<&str>) -> Vec<u8> {
   let length = u32::try_from(bytes.len() - 4).unwrap_or(u32::MAX);
   bytes[..4].copy_from_slice(&length.to_ne_bytes());
   bytes
-}
-
-/// Overwrites `bytes` with zeros, as for an answer once sent.
-fn zero(bytes: &mut [u8]) {
-  for byte in bytes.iter_mut() {
-    *byte = 0;
-  }
-  std::hint::black_box(bytes);
 }
 
 /// `text` cut to [`MAX_TEXT`] bytes at a character.

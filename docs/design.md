@@ -640,7 +640,7 @@ v0.1 had four services in `crabshell-services`, and Phase 9 added six; the phase
 
 - Write the IPC framing in-house. Each message is a 14-byte header (`i3-ipc`, a length, a type) plus JSON, about 150 lines of code, and owning it avoids pulling in another async runtime.
 - On start, send `SUBSCRIBE` to `workspace` events, then `GET_WORKSPACES`, so no change between the two goes unseen. On every event, send `GET_WORKSPACES` again and replace the whole list. That is simpler than applying each event's changes and costs one small JSON reply.
-- If the socket closes, set the list to empty and reconnect every 2 s. A first connect that fails, as with a stale `SWAYSOCK` under another compositor, logs once and never retries, so it never wakes the bar.
+- If the socket closes, set the list to empty and reconnect every 2 s. A first connect that fails, as with a stale `SWAYSOCK` under another compositor, logs once and never retries, so it never wakes the bar. Only a Sway too busy to take the connection is tried again.
 - Other wlroots compositors don't speak Sway IPC. Phase 12 added `ext-workspace-v1` through `cx.window_manager()`, and Hyprland's own IPC.
 
 ### Tray

@@ -9,7 +9,7 @@ mod tests;
 
 use std::cell::{RefCell, RefMut};
 use std::collections::{HashSet, VecDeque};
-use std::io::{ErrorKind, Read, Write};
+use std::io::{ErrorKind, Read};
 use std::net::Shutdown;
 use std::os::fd::AsFd;
 use std::os::unix::net::UnixStream;
@@ -29,6 +29,7 @@ use serde::{Deserialize, Deserializer};
 use crate::Shared;
 use crate::dbus::set_changed;
 use crate::lines::{Lines, panic_message};
+use crate::unix::{open, send};
 
 /// The largest reply read from one request; a larger one is dropped.
 pub(crate) const MAX_REPLY: usize = 8 * 1024 * 1024;
@@ -974,9 +975,7 @@ impl Service {
     let command = command.as_bytes();
     let opened = open(&path).and_then(|mut stream| {
       // One write: Hyprland takes what has arrived as the whole request.
-      if stream.write(command)? < command.len() {
-        return Err(std::io::Error::other("the request didn't fit the socket"));
-      }
+      send(&mut stream, command)?;
       // Hyprland 0.56 and older read until a short read or the end.
       stream.shutdown(Shutdown::Write)?;
       let fd = stream.as_fd().try_clone_to_owned()?;
@@ -1715,21 +1714,6 @@ fn keyboard_layouts(reply: &[u8]) -> Result<Option<HyprlandKeyboardLayouts>, Str
     current_idx,
     current_name: keyboard.active_keymap,
   }))
-}
-
-/// A non-blocking connection to the Unix socket at `path`, made without
-/// waiting: a listen backlog that is full is `WouldBlock`.
-pub(crate) fn open(path: &Path) -> std::io::Result<UnixStream> {
-  use rustix::net::{AddressFamily, SocketAddrUnix, SocketFlags, SocketType};
-  let flags = SocketFlags::NONBLOCK | SocketFlags::CLOEXEC;
-  let fd = rustix::net::socket_with(AddressFamily::UNIX, SocketType::STREAM, flags, None)?;
-  match rustix::net::connect(&fd, &SocketAddrUnix::new(path)?) {
-    Ok(()) => Ok(UnixStream::from(fd)),
-    // A Unix socket never connects in the background; were one to, it
-    // would be as full.
-    Err(rustix::io::Errno::INPROGRESS) => Err(ErrorKind::WouldBlock.into()),
-    Err(errno) => Err(errno.into()),
-  }
 }
 
 /// `text` cut to [`MAX_TEXT`] bytes at a character.

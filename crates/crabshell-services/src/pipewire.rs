@@ -9,7 +9,7 @@ mod tests;
 
 use std::cell::{OnceCell, RefCell, RefMut};
 use std::collections::{BTreeMap, HashMap};
-use std::io::{ErrorKind, Read, Write};
+use std::io::{ErrorKind, Read};
 use std::os::fd::AsFd;
 use std::os::unix::net::UnixStream;
 use std::panic::{self, AssertUnwindSafe, Location};
@@ -23,8 +23,9 @@ use crabshell_ui::{Cx, IntoProp};
 
 use crate::Shared;
 use crate::dbus::set_changed;
-use crate::hyprland::{cut, open};
+use crate::hyprland::cut;
 use crate::lines::panic_message;
+use crate::unix::{Outbox, open};
 use pod::{Bad, Builder, Entry, Fields, HEADER, MAX_MESSAGE};
 
 /// The most nodes and links kept together; the rest are left out.
@@ -261,11 +262,9 @@ struct State {
 struct Connection {
   stream: UnixStream,
   reader: RegistrationToken,
-  /// Waits for room in the socket while it holds back part of `outbox`.
-  writer: Option<RegistrationToken>,
   /// What was read past the last whole message.
   inbox: Vec<u8>,
-  outbox: Vec<u8>,
+  outbox: Outbox,
   /// The next message's sequence number.
   seq: u32,
   /// The next proxy id never used, and those PipeWire gave back. PipeWire
@@ -382,9 +381,8 @@ impl Service {
     let mut connection = Connection {
       stream,
       reader,
-      writer: None,
       inbox: Vec::new(),
-      outbox: Vec::new(),
+      outbox: Outbox::default(),
       seq: 0,
       next_id: REGISTRY + 1,
       free_ids: Vec::new(),
@@ -483,35 +481,21 @@ impl Service {
     else {
       return;
     };
-    while !connection.outbox.is_empty() {
-      match connection.stream.write(&connection.outbox) {
-        Ok(written) => {
-          connection.outbox.drain(..written);
-        }
-        Err(error) if error.kind() == ErrorKind::Interrupted => {}
-        Err(error) if error.kind() == ErrorKind::WouldBlock => break,
-        Err(error) => {
-          // PipeWire went; reading sees it end, and decides what follows.
-          tracing::debug!(%error, "can't write to PipeWire");
-          connection.outbox.clear();
-        }
-      }
+    if let Err(error) = connection.outbox.write_to(&mut connection.stream) {
+      // PipeWire went; reading sees it end, and decides what follows.
+      tracing::debug!(%error, "can't write to PipeWire");
+      connection.outbox.clear();
     }
     if connection.outbox.len() > MAX_MESSAGE {
       return self.lost(state, "PipeWire reads nothing the shell sends");
     }
-    if connection.outbox.is_empty() {
-      if let Some(writer) = connection.writer.take() {
-        event_loop.remove(writer);
-      }
-    } else if connection.writer.is_none() {
-      let fd = match connection.stream.as_fd().try_clone_to_owned() {
-        Ok(fd) => fd,
-        Err(error) => return self.lost(state, &error.to_string()),
-      };
-      let service = Rc::clone(self);
-      let write = Box::new(move || service.flush());
-      connection.writer = event_loop.insert_fd(fd, Interest::WRITE, write);
+    let service = Rc::clone(self);
+    let ready = move || service.flush();
+    let watched = connection
+      .outbox
+      .watch(&connection.stream, &*event_loop, ready);
+    if let Err(error) = watched {
+      self.lost(state, &error.to_string());
     }
   }
 
@@ -553,20 +537,19 @@ impl Service {
   }
 
   fn drop_connection(&self, state: &mut State) {
-    if let (Some(connection), Some(event_loop)) =
+    if let (Some(mut connection), Some(event_loop)) =
       (state.connection.take(), self.shared.event_loop())
     {
       event_loop.remove(connection.reader);
-      if let Some(writer) = connection.writer {
-        event_loop.remove(writer);
-      }
+      connection.outbox.unwatch(&*event_loop);
     }
   }
 }
 
 impl Connection {
   fn send(&mut self, id: u32, opcode: u8, fields: Builder) {
-    pod::message(&mut self.outbox, id, opcode, self.seq, &fields.finish());
+    let body = fields.finish();
+    pod::message(self.outbox.buffer(), id, opcode, self.seq, &body);
     self.seq = self.seq.wrapping_add(1);
   }
 

@@ -608,7 +608,9 @@ socket.write("status\n");</code></pre>
           It has <code>connected()</code>, a signal, plus <code>on_line</code>,
           <code>on_split</code>, <code>write</code>,
           <code>reconnect()</code> and <code>close()</code>. It closes when its
-          context goes.
+          context goes. If nothing listens at the path, or the program there has
+          no room for another connection, <code>connected()</code> stays
+          <code>false</code> until you call <code>reconnect()</code>.
         </p>
         <p>
           <code>cx.socket_server(path)</code> listens instead. Each client

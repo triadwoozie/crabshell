@@ -6,7 +6,7 @@ mod tests;
 
 use std::cell::RefCell;
 use std::ffi::OsStr;
-use std::io::{ErrorKind, PipeReader, PipeWriter, Read, Write};
+use std::io::{ErrorKind, PipeReader, PipeWriter, Read};
 use std::os::fd::AsFd;
 use std::os::unix::process::CommandExt;
 use std::panic::{self, AssertUnwindSafe, Location};
@@ -22,6 +22,7 @@ use crabshell_ui::Cx;
 use rustix::process::{Pid, PidfdFlags, Signal as Kill, kill_process_group, pidfd_open};
 
 use crate::lines::{Lines, decode, panic_message};
+use crate::unix::Outbox;
 use crate::{Shared, activation, spawn};
 
 /// The most of each output kept in [`Process::stdout`] and
@@ -162,8 +163,7 @@ struct Run {
   out: Output,
   err: Output,
   stdin: Option<PipeWriter>,
-  outbox: Vec<u8>,
-  writer: Option<RegistrationToken>,
+  outbox: Outbox,
 }
 
 /// One of a program's outputs, read as it comes.
@@ -502,9 +502,9 @@ impl Inner {
       out: Output::default(),
       err: Output::default(),
       stdin,
-      outbox: input,
-      writer: None,
+      outbox: Outbox::default(),
     };
+    run.outbox.push(input);
     self.state.borrow_mut().lines.reset();
     for (which, stream) in [(Which::Out, out), (Which::Err, err)] {
       let Ok(fd) = stream.as_fd().try_clone_to_owned() else {
@@ -700,7 +700,7 @@ impl Inner {
     // Not started yet, so kept for the start.
     let waiting = state.keep_stdin && state.run.is_none() && !state.ran;
     match state.run.as_mut() {
-      Some(run) if run.stdin.is_some() => run.outbox.extend_from_slice(data),
+      Some(run) if run.stdin.is_some() => run.outbox.buffer().extend_from_slice(data),
       _ if waiting => {
         if state.input.len() + data.len() > MAX_INPUT {
           return tracing::warn!("over 4 MiB written before the program started; dropped");
@@ -727,62 +727,45 @@ impl Inner {
     let Some(stdin) = run.stdin.as_mut() else {
       return;
     };
-    let mut broken = false;
-    while !run.outbox.is_empty() {
-      match stdin.write(&run.outbox) {
-        Ok(written) => {
-          run.outbox.drain(..written);
-        }
-        Err(error) if error.kind() == ErrorKind::Interrupted => {}
-        Err(error) if error.kind() == ErrorKind::WouldBlock => break,
-        Err(_) => {
-          broken = true;
-          break;
-        }
-      }
-    }
+    // An error is a program that closed its input, as any may.
+    let mut broken = run.outbox.write_to(stdin).is_err();
+    let program = &run.program;
     if run.outbox.len() > MAX_INPUT {
-      let program = &run.program;
       tracing::warn!(
         program,
         "the program reads nothing it is sent; closing its input"
       );
       broken = true;
     }
+    if !broken {
+      let inner = Rc::clone(self);
+      let ready = move || inner.flush();
+      if let Err(error) = run.outbox.watch(stdin, &*event_loop, ready) {
+        tracing::warn!(program, %error, "can't write the rest of a program's input; closing it");
+        broken = true;
+      }
+    }
     if broken {
       drop(state);
       return self.drop_stdin();
     }
-    if run.outbox.is_empty() {
-      if let Some(writer) = run.writer.take() {
-        event_loop.remove(writer);
-      }
-      if closing {
-        // All sent: the program reads the end.
-        run.stdin = None;
-      }
-    } else if run.writer.is_none()
-      && let Ok(fd) = stdin.as_fd().try_clone_to_owned()
-    {
-      let inner = Rc::clone(self);
-      run.writer = event_loop.insert_fd(fd, Interest::WRITE, Box::new(move || inner.flush()));
+    if closing && run.outbox.is_empty() {
+      // All sent: the program reads the end.
+      run.stdin = None;
     }
   }
 
   /// Closes the program's input now, dropping what wasn't sent.
   fn drop_stdin(&self) {
-    let writer = {
-      let mut state = self.state.borrow_mut();
-      state.input.clear();
-      let Some(run) = state.run.as_mut() else {
-        return;
-      };
-      run.stdin = None;
-      run.outbox.clear();
-      run.writer.take()
+    let mut state = self.state.borrow_mut();
+    state.input.clear();
+    let Some(run) = state.run.as_mut() else {
+      return;
     };
-    if let (Some(writer), Some(event_loop)) = (writer, self.event_loop()) {
-      event_loop.remove(writer);
+    run.stdin = None;
+    run.outbox.clear();
+    if let Some(event_loop) = self.event_loop() {
+      run.outbox.unwatch(&*event_loop);
     }
   }
 
@@ -849,12 +832,12 @@ impl Inner {
   fn remove_sources(&self, run: &mut Run) {
     let tokens = [
       run.exit.take(),
-      run.writer.take(),
       run.out.stream.take().map(|(_, token)| token),
       run.err.stream.take().map(|(_, token)| token),
     ];
     run.stdin = None;
     if let Some(event_loop) = self.event_loop() {
+      run.outbox.unwatch(&*event_loop);
       for token in tokens.into_iter().flatten() {
         event_loop.remove(token);
       }

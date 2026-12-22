@@ -12,7 +12,10 @@ use super::{
   Hyprland, HyprlandEvent, HyprlandKeyboardLayouts, HyprlandMonitor, HyprlandToplevel,
   HyprlandWorkspace, MAX_LIST, MAX_REPLY, MAX_REQUEST, MAX_TEXT,
 };
-use crate::testing::{GIVE_UP, Harness, TempDir, capture_logs, offline, watch_logs};
+use crate::testing::{
+  GIVE_UP, Harness, TempDir, capture_logs, listen_with_room_for_one, offline, watch_logs,
+  without_waiting,
+};
 use crate::{Config, ServicesExt};
 
 /// A stand-in for Hyprland: its two sockets in a short temporary
@@ -1553,42 +1556,6 @@ fn a_shown_special_workspace_hyprland_0_57_names_by_address_is_marked() {
     special.map(|workspace| (workspace.active, workspace.focused)),
     Some((true, true))
   );
-}
-
-/// A listening socket at `path` whose backlog holds one connection that
-/// isn't accepted yet, as Hyprland's holds ten.
-fn listen_with_room_for_one(path: &std::path::Path) -> UnixListener {
-  use rustix::net::{AddressFamily, SocketAddrUnix, SocketFlags, SocketType};
-  let flags = SocketFlags::NONBLOCK | SocketFlags::CLOEXEC;
-  let fd = rustix::net::socket_with(AddressFamily::UNIX, SocketType::STREAM, flags, None)
-    .expect("a socket");
-  let address = SocketAddrUnix::new(path).expect("a socket path");
-  rustix::net::bind(&fd, &address).expect("bound");
-  rustix::net::listen(&fd, 0).expect("listening");
-  UnixListener::from(fd)
-}
-
-/// Runs `f`, and ends the test binary if it takes over 10 s, as a connect
-/// that waits for a full backlog would.
-fn without_waiting<R>(f: impl FnOnce() -> R) -> R {
-  use std::sync::Arc;
-  use std::sync::atomic::AtomicBool;
-  let done = Arc::new(AtomicBool::new(false));
-  let flag = Arc::clone(&done);
-  let watchdog = std::thread::spawn(move || {
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while !flag.load(Ordering::Relaxed) {
-      if Instant::now() > deadline {
-        eprintln!("the shell waited for a full backlog");
-        std::process::abort();
-      }
-      std::thread::sleep(Duration::from_millis(20));
-    }
-  });
-  let result = f();
-  done.store(true, Ordering::Relaxed);
-  watchdog.join().expect("the watchdog");
-  result
 }
 
 #[test]

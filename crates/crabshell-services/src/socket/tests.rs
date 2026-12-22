@@ -11,7 +11,9 @@ use crabshell_reactive::Runtime;
 use super::{MAX_OUTBOX, Socket};
 use crate::ServicesExt;
 use crate::lines::MAX_LINE;
-use crate::testing::{Harness, capture_logs, offline};
+use crate::testing::{
+  Harness, TempDir, capture_logs, listen_with_room_for_one, offline, without_waiting,
+};
 
 /// A listening socket in a short temporary directory, since socket paths
 /// are capped at 108 bytes. The directory goes on drop.
@@ -177,6 +179,23 @@ fn a_missing_socket_is_logged_and_reconnect_tries_again() {
   let mut got = [0; 5];
   peer.read_exact(&mut got).unwrap();
   assert_eq!(&got, b"back\n");
+}
+
+#[test]
+fn a_full_backlog_never_holds_up_the_shell_and_reconnect_tries_again() {
+  let dir = TempDir::new();
+  let path = dir.path().join("s");
+  let listener = listen_with_room_for_one(&path);
+  let _other = UnixStream::connect(&path).expect("another program");
+  let shell = Harness::new(offline());
+  let mut opened = None;
+  let logs = capture_logs(|| opened = Some(without_waiting(|| open(&shell, path).0)));
+  let socket = opened.expect("opened above");
+  assert!(!socket.connected().get_untracked());
+  assert!(logs.contains("no room for another connection"), "{logs}");
+  listener.accept().expect("the other program");
+  socket.reconnect();
+  assert!(socket.connected().get_untracked());
 }
 
 #[test]

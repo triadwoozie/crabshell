@@ -18,6 +18,7 @@ use calloop::RegistrationToken;
 
 use super::{MAX_TEXT, cut};
 use crate::lines::Lines;
+use crate::unix::{open, send};
 use crate::{Shared, spawn};
 
 /// A response on its way to the helper. It has no `Debug`, so it can't be
@@ -164,7 +165,7 @@ impl Helper {
 /// A connection to polkit's helper on `socket`, told `user`. `None` when
 /// there is no socket, or, logged, when it can't be used.
 fn connect(socket: &Path, user: &str) -> Option<UnixStream> {
-  let mut stream = match UnixStream::connect(socket) {
+  let mut stream = match open(socket) {
     Ok(stream) => stream,
     Err(error) if error.kind() == ErrorKind::NotFound => return None,
     Err(error) => {
@@ -173,10 +174,7 @@ fn connect(socket: &Path, user: &str) -> Option<UnixStream> {
       return None;
     }
   };
-  let told = stream
-    .write_all(user.as_bytes())
-    .and_then(|()| stream.write_all(b"\n"));
-  told
+  send(&mut stream, format!("{user}\n").as_bytes())
     .inspect_err(|error| tracing::warn!(%error, "couldn't tell polkit's helper the user"))
     .ok()
     .map(|()| stream)

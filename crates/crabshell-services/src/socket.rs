@@ -5,7 +5,7 @@
 mod tests;
 
 use std::cell::RefCell;
-use std::io::{ErrorKind, Read, Write};
+use std::io::{ErrorKind, Read};
 use std::os::fd::AsFd;
 use std::os::unix::net::UnixStream;
 use std::panic::{self, AssertUnwindSafe, Location};
@@ -21,6 +21,7 @@ use crabshell_ui::Cx;
 
 use crate::Shared;
 use crate::lines::{Lines, panic_message};
+use crate::unix::{Outbox, open};
 
 /// The most bytes left to write before the socket is closed, so a program
 /// that reads nothing can't grow the shell without end.
@@ -45,7 +46,8 @@ pub(crate) struct Sockets(pub(crate) Rc<Shared>);
 /// It closes when the context that opened it goes. When the other end
 /// closes it, [`connected`](Self::connected) turns `false` and it stays
 /// closed until [`reconnect`](Self::reconnect): nothing retries on its
-/// own, so a socket that isn't there never wakes the shell.
+/// own, so a socket that isn't there never wakes the shell. A program with
+/// no room for another connection counts as not there.
 ///
 /// A [`SocketServer`](crate::SocketServer) hands each connection it
 /// accepts over as a `Socket` too, which can't reconnect.
@@ -87,10 +89,7 @@ struct Connection {
   stream: UnixStream,
   /// The loop source that waits for something to read.
   reader: RegistrationToken,
-  /// The loop source that waits for room to write, while the socket
-  /// holds back part of `outbox`.
-  writer: Option<RegistrationToken>,
-  outbox: Vec<u8>,
+  outbox: Outbox,
   /// Why writing failed, after which only reading goes on.
   write_failed: Option<String>,
   /// A server's client stopped sending but may read a reply: reading is
@@ -243,7 +242,7 @@ impl Inner {
     if event_loop.is_none() || !self.alive() {
       return;
     }
-    if let Err(error) = UnixStream::connect(&self.path).and_then(|stream| self.attach(stream)) {
+    if let Err(error) = open(&self.path).and_then(|stream| self.attach(stream)) {
       let path = self.path.display();
       tracing::warn!(%path, %error, "can't connect to the socket");
     }
@@ -268,8 +267,7 @@ impl Inner {
     state.connection = Some(Connection {
       stream,
       reader,
-      writer: None,
-      outbox: Vec::new(),
+      outbox: Outbox::default(),
       write_failed: None,
       half_open: None,
     });
@@ -431,7 +429,7 @@ impl Inner {
       let path = self.path.display();
       return tracing::warn!(%path, "the socket takes no writes now, so a write was dropped");
     };
-    connection.outbox.extend_from_slice(data);
+    connection.outbox.buffer().extend_from_slice(data);
     drop(state);
     self.flush();
   }
@@ -446,46 +444,28 @@ impl Inner {
       return;
     };
     let mut broken = None;
-    while !connection.outbox.is_empty() {
-      match connection.stream.write(&connection.outbox) {
-        Ok(written) => {
-          connection.outbox.drain(..written);
-        }
-        Err(error) if error.kind() == ErrorKind::Interrupted => {}
-        Err(error) if error.kind() == ErrorKind::WouldBlock => break,
-        Err(error) => {
-          // The other end may still have sent something: stop writing
-          // and read on to its end.
-          let path = self.path.display();
-          tracing::info!(%path, %error, "the socket takes no more writes");
-          connection.write_failed = Some(error.to_string());
-          connection.outbox = Vec::new();
-          // Unless reading is over too, as for a half-open connection.
-          if connection.half_open.is_some() {
-            broken = Some(error.to_string());
-          }
-          break;
-        }
+    if let Err(error) = connection.outbox.write_to(&mut connection.stream) {
+      // The other end may still have sent something: stop writing and
+      // read on to its end.
+      let path = self.path.display();
+      tracing::info!(%path, %error, "the socket takes no more writes");
+      connection.write_failed = Some(error.to_string());
+      connection.outbox.clear();
+      // Unless reading is over too, as for a half-open connection.
+      if connection.half_open.is_some() {
+        broken = Some(error.to_string());
       }
     }
     if connection.outbox.len() > MAX_OUTBOX {
       broken = Some(String::from("the other end reads nothing it is sent"));
     }
-    if broken.is_none() && connection.outbox.is_empty() {
-      // A big write's room isn't kept.
-      connection.outbox.shrink_to(64 * 1024);
-      if let Some(writer) = connection.writer.take() {
-        event_loop.remove(writer);
-      }
-    } else if broken.is_none() && connection.writer.is_none() {
-      match connection.stream.as_fd().try_clone_to_owned() {
-        Ok(fd) => {
-          let inner = Rc::clone(self);
-          let write = Box::new(move || inner.flush());
-          connection.writer = event_loop.insert_fd(fd, Interest::WRITE, write);
-        }
-        Err(error) => broken = Some(error.to_string()),
-      }
+    if broken.is_none() {
+      let inner = Rc::clone(self);
+      let ready = move || inner.flush();
+      let watched = connection
+        .outbox
+        .watch(&connection.stream, &*event_loop, ready);
+      broken = watched.err().map(|error| error.to_string());
     }
     drop(state);
     if let Some(why) = broken {
@@ -516,16 +496,14 @@ impl Inner {
       }
       state.connection.take()
     };
-    if let (Some(connection), Some(event_loop)) = (
+    if let (Some(mut connection), Some(event_loop)) = (
       connection,
       self.shared.as_ref().and_then(|shared| shared.event_loop()),
     ) {
       event_loop.remove(connection.reader);
-      for token in [connection.writer, connection.half_open]
-        .into_iter()
-        .flatten()
-      {
-        event_loop.remove(token);
+      connection.outbox.unwatch(&*event_loop);
+      if let Some(half_open) = connection.half_open {
+        event_loop.remove(half_open);
       }
       // A server's connection never connects again, so its context goes,
       // on the next turn: a handler that closed it may still use it.

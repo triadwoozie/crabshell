@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 use super::{GreetMessage, GreetState, Greetd, MAX_MESSAGE, MAX_MESSAGES};
-use crate::testing::{Harness, capture_logs, offline};
+use crate::testing::{Harness, capture_logs, listen_with_room_for_one, offline, without_waiting};
 use crate::{Config, ServicesExt};
 
 /// A stand-in for greetd: a socket in a short temporary directory.
@@ -458,6 +458,29 @@ fn a_lost_connection_is_made_again_only_for_the_next_request() {
   let mut peer = greetd_.accept();
   assert_eq!(
     peer.request(),
+    json!({"type": "create_session", "username": "me"})
+  );
+}
+
+#[test]
+fn a_full_backlog_fails_the_attempt_at_once_and_the_next_one_goes() {
+  let mut greetd_ = FakeGreetd::new();
+  let path = greetd_.dir.join("sock");
+  std::fs::remove_file(&path).expect("the socket");
+  greetd_.listener = listen_with_room_for_one(&path);
+  let other = UnixStream::connect(&path).expect("another program");
+  let shell = Harness::new(greetd_.config());
+  let greetd = shell.cx.greetd();
+  capture_logs(|| without_waiting(|| greetd.create_session("me")));
+  assert!(matches!(
+    state(&greetd),
+    GreetState::Failed { auth: false, .. }
+  ));
+  greetd_.listener.accept().expect("the other program");
+  drop(other);
+  greetd.create_session("me");
+  assert_eq!(
+    greetd_.accept().request(),
     json!({"type": "create_session", "username": "me"})
   );
 }

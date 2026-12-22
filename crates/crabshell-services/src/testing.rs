@@ -6,7 +6,7 @@ use std::io::{self, BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::rc::Rc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -132,6 +132,40 @@ impl Harness {
       self.run_until(Instant::now() + Duration::from_millis(10));
     }
   }
+}
+
+/// A listening socket at `path` whose backlog holds one connection that
+/// isn't accepted yet, as a busy program's is full.
+pub(crate) fn listen_with_room_for_one(path: &Path) -> std::os::unix::net::UnixListener {
+  use rustix::net::{AddressFamily, SocketAddrUnix, SocketFlags, SocketType};
+  let flags = SocketFlags::NONBLOCK | SocketFlags::CLOEXEC;
+  let fd = rustix::net::socket_with(AddressFamily::UNIX, SocketType::STREAM, flags, None)
+    .expect("a socket");
+  let address = SocketAddrUnix::new(path).expect("a socket path");
+  rustix::net::bind(&fd, &address).expect("bound");
+  rustix::net::listen(&fd, 0).expect("listening");
+  std::os::unix::net::UnixListener::from(fd)
+}
+
+/// Runs `f`, and ends the test binary past [`GIVE_UP`], as a connect
+/// that waits for a full backlog would.
+pub(crate) fn without_waiting<R>(f: impl FnOnce() -> R) -> R {
+  let done = Arc::new(AtomicBool::new(false));
+  let flag = Arc::clone(&done);
+  let watchdog = std::thread::spawn(move || {
+    let deadline = Instant::now() + GIVE_UP;
+    while !flag.load(Ordering::Relaxed) {
+      if Instant::now() > deadline {
+        eprintln!("the shell waited for a full backlog");
+        std::process::abort();
+      }
+      std::thread::sleep(Duration::from_millis(20));
+    }
+  });
+  let result = f();
+  done.store(true, Ordering::Relaxed);
+  watchdog.join().expect("the watchdog");
+  result
 }
 
 /// A config with no system parts: the system zone through jiff, and no

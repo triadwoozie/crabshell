@@ -155,7 +155,8 @@ Row::new().gap(4).children_keyed(
         <p>
           The service connects to the socket in <code>$SWAYSOCK</code>. If that
           is unset or the first connection fails, the lists stay empty. A
-          working connection that drops is retried every 2 s.
+          working connection that drops, or a Sway too busy to answer the first
+          one, is retried every 2 s.
         </p>
         <p>
           <code>occupied_workspaces()</code> names the workspaces that hold a

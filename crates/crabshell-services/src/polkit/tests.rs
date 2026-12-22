@@ -12,8 +12,8 @@ use super::{
   helper_path, subject,
 };
 use crate::testing::{
-  FakeService, GIVE_UP, Harness, PrivateBus, TempDir, capture_logs, capture_logs_from, offline,
-  reply, write_program,
+  FakeService, GIVE_UP, Harness, PrivateBus, TempDir, capture_logs, capture_logs_from,
+  listen_with_room_for_one, offline, reply, without_waiting, write_program,
 };
 use crate::{Config, ServicesExt};
 
@@ -755,6 +755,28 @@ fn a_socket_nothing_listens_on_falls_back_to_the_spawned_helper() {
     assert_eq!(polkit.answered(&answer), Ok(()));
   });
   assert!(logs.contains("spawning it instead"), "{logs}");
+  assert_eq!(polkit.runs(), ["root cookie-1"]);
+}
+
+#[test]
+fn a_full_backlog_on_polkits_socket_falls_back_to_the_spawned_helper() {
+  let dir = TempDir::new();
+  let socket = dir.path().join("agent-helper.socket");
+  let _listener = listen_with_room_for_one(&socket);
+  let _other = std::os::unix::net::UnixStream::connect(&socket).expect("another program");
+  let mut polkit = Polkit::with(PASSWORD, |config| Config {
+    polkit_socket: socket,
+    ..config
+  });
+  let (agent, name) = polkit.agent();
+  capture_logs(|| {
+    without_waiting(|| {
+      let answer = polkit.begin(&name, "cookie-1", &[0]);
+      polkit.wait_state(&agent, asking);
+      agent.respond("hunter2");
+      assert_eq!(polkit.answered(&answer), Ok(()));
+    });
+  });
   assert_eq!(polkit.runs(), ["root cookie-1"]);
 }
 

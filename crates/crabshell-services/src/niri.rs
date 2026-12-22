@@ -8,7 +8,7 @@ mod tests;
 
 use std::cell::{RefCell, RefMut};
 use std::collections::BTreeMap;
-use std::io::{ErrorKind, Read, Write};
+use std::io::{ErrorKind, Read};
 use std::net::Shutdown;
 use std::os::fd::AsFd;
 use std::os::unix::net::UnixStream;
@@ -26,8 +26,9 @@ use serde_json::Value;
 
 use crate::Shared;
 use crate::dbus::set_changed;
-use crate::hyprland::{cut, open};
+use crate::hyprland::cut;
 use crate::lines::{MAX_LINE, panic_message};
+use crate::unix::{open, send};
 
 /// The most workspaces, windows or layout names kept; the rest are left
 /// out.
@@ -912,14 +913,6 @@ fn refusal(reply: &[u8]) -> Option<String> {
       String::from_utf8_lossy(reply)
     ))),
   }
-}
-
-/// Writes `request` in one write: the socket is new, so it has room.
-fn send(stream: &mut UnixStream, request: &[u8]) -> std::io::Result<()> {
-  if stream.write(request)? < request.len() {
-    return Err(std::io::Error::other("the request didn't fit the socket"));
-  }
-  Ok(())
 }
 
 fn some_text<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<String>, D::Error> {
