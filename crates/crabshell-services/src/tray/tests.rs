@@ -1053,9 +1053,7 @@ fn disposing_the_root_frees_the_tray() {
   wait_for(&mut shell, "the item", || !items.get_untracked().is_empty());
   shell.cx.owner().dispose();
   assert_eq!(runtime.node_count(), before);
-  // A message after that finds the list gone, and nothing panics.
-  app.emit(&mut shell, "NewTitle");
-  shell.run_until(Instant::now() + Duration::from_millis(100));
+  bus.wait_left(&mut shell, WATCHER);
 }
 
 fn member_of(header: &zbus::message::Header<'_>) -> String {

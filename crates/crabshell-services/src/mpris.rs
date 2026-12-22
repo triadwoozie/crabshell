@@ -17,9 +17,7 @@
 mod tests;
 
 use std::cell::{Cell, RefCell};
-use std::future::poll_fn;
 use std::panic::Location;
-use std::pin::Pin;
 use std::rc::Rc;
 use std::sync::Once;
 use std::time::{Duration, Instant};
@@ -28,14 +26,11 @@ use calloop::RegistrationToken;
 use calloop::timer::TimeoutAction;
 use crabshell_reactive::{Owner, ReadSignal, Signal};
 use crabshell_ui::{Cx, IntoProp, OnScreen};
-use zbus::export::futures_core::Stream;
 use zbus::message::Type as Kind;
-use zbus::{
-  Connection, DynamicType, Message, MessageStream, OwnedObjectPath, OwnedVariant, Variant,
-};
+use zbus::{Connection, DynamicType, Message, OwnedObjectPath, OwnedVariant, Variant};
 
 use crate::Shared;
-use crate::dbus::{self, BUS, BUS_PATH, CALL_TIMEOUT, PROPERTIES, Props, set_changed};
+use crate::dbus::{self, BUS, BUS_PATH, CALL_TIMEOUT, Messages, PROPERTIES, Props, set_changed};
 
 /// What every player's bus name starts with.
 const PREFIX: &str = "org.mpris.MediaPlayer2.";
@@ -1197,7 +1192,7 @@ async fn run(service: Rc<Service>, address: zbus::Address) {
     }
   };
   // Made before anything is asked, so no signal is missed.
-  let mut messages = MessageStream::from(&connection);
+  let mut messages = Messages::new(&service.shared, &connection);
   if let Some(state) = service.state.borrow_mut().as_mut() {
     state.connection = Some(connection.clone());
   }
@@ -1205,7 +1200,7 @@ async fn run(service: Rc<Service>, address: zbus::Address) {
     return tracing::warn!(%error, "couldn't follow the media players on the session bus");
   }
   loop {
-    let next = poll_fn(|cx| Pin::new(&mut messages).poll_next(cx)).await;
+    let next = messages.next().await;
     if !service.alive() {
       return service.clear();
     }

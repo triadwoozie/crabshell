@@ -342,6 +342,38 @@ impl PrivateBus {
         .expect("a connection to the private bus")
     }
   }
+
+  /// Runs the shell until nobody owns `name` on the bus, as when the
+  /// connection that had it hangs up.
+  pub(crate) fn wait_left(&self, shell: &mut Harness, name: &str) {
+    let asking = shell.block_on(self.connect(&[]));
+    let give_up = Instant::now() + GIVE_UP;
+    loop {
+      let (asking, name) = (asking.clone(), name.to_owned());
+      let owner = shell.block_on(async move { crate::dbus::owner(&asking, &name).await });
+      if owner.is_none() {
+        return;
+      }
+      assert!(Instant::now() < give_up, "still on the bus: {owner:?}");
+    }
+  }
+}
+
+/// Sends `to` 200 calls it answers with nothing, more than the 64 messages
+/// zbus queues, then waits for them to reach it with the loop held up, so
+/// what comes next is behind them all.
+pub(crate) async fn flood(from: &zbus::Connection, to: &str) {
+  for _ in 0..200 {
+    let call = zbus::Message::method_call("/", "Nothing")
+      .destination(to)
+      .with_flags(zbus::message::Flags::NO_REPLY_EXPECTED)
+      .build(&());
+    from
+      .send(&call.expect("a call"))
+      .await
+      .expect("the call sent");
+  }
+  std::thread::sleep(Duration::from_millis(200));
 }
 
 impl Drop for PrivateBus {
@@ -562,7 +594,7 @@ pub(crate) struct FakeService {
   pub(crate) calls: Rc<RefCell<Vec<String>>>,
   /// While `Some`, replies are built as calls come but sent only at
   /// [`release`](Self::release), as from a slow daemon.
-  held: Rc<RefCell<Option<Vec<zbus::Message>>>>,
+  pub(crate) held: Rc<RefCell<Option<Vec<zbus::Message>>>>,
 }
 
 impl FakeService {

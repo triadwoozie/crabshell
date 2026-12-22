@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 use zbus::{Connection, Message, ObjectPath};
 
 use super::{AGENT, AGENT_PATH, BLUEZ, BluetoothAgent, CANCELED, PairingKind, REJECTED};
-use crate::testing::{FakeService, Harness, PrivateBus, capture_logs, offline, reply};
+use crate::testing::{FakeService, Harness, PrivateBus, capture_logs, flood, offline, reply};
 use crate::{Config, ServicesExt};
 
 const HEADSET: &str = "/org/bluez/hci0/dev_AA_BB_CC_DD_EE_01";
@@ -531,4 +531,51 @@ fn a_bus_activated_bluez_keeps_its_registration() {
   let done = Rc::clone(&answer);
   shell.wait_until("the agent's answer", || done.borrow().is_some());
   assert!(answer.borrow_mut().take().expect("answered").is_ok());
+}
+
+/// Asks for the agent, and waits for its registration while BlueZ holds the
+/// reply. Returns it and its name.
+fn registering(bluez: &mut Bluez) -> (BluetoothAgent, String) {
+  bluez.fake.hold();
+  let agent = bluez.shell.cx.bluetooth_agent();
+  let registrations = Rc::clone(&bluez.registrations);
+  bluez.wait("the call to BlueZ", move || {
+    registrations.borrow().len() == 1
+  });
+  let name = bluez.registrations.borrow()[0].0.clone();
+  (agent, name)
+}
+
+/// zbus stops reading at 64 unread messages, so a loop that waited for
+/// BlueZ's reply would never see one behind a burst of calls.
+#[test]
+fn a_burst_while_registering_doesnt_hold_up_bluezs_reply() {
+  let mut bluez = Bluez::start();
+  let (agent, name) = registering(&mut bluez);
+  let from = bluez.fake.connection.clone();
+  bluez
+    .shell
+    .block_on(async move { flood(&from, &name).await });
+  bluez.fake.release(&mut bluez.shell);
+  let service = Rc::clone(agent.service.as_ref().expect("the shell's agent"));
+  bluez.wait("the registration", move || service.connection().is_some());
+}
+
+/// With the agent refused, nothing on the bus wakes the loop.
+#[test]
+fn disposing_the_root_hangs_up_on_a_bluez_that_refused() {
+  let mut bluez = Bluez::start();
+  bluez.fake.on("RegisterAgent", |_| None);
+  let agent = bluez.shell.cx.bluetooth_agent();
+  let calls = Rc::clone(&bluez.fake.calls);
+  bluez.wait("the call to BlueZ", move || !calls.borrow().is_empty());
+  bluez.shell.settle();
+  let service = agent.service.as_ref().expect("the shell's agent");
+  let name = service.state.borrow().as_ref().and_then(|state| {
+    let connection = state.connection.as_ref()?;
+    Some(connection.unique_name()?.to_string())
+  });
+  let name = name.expect("the shell's name on the bus");
+  bluez.shell.cx.owner().dispose();
+  bluez.bus.wait_left(&mut bluez.shell, &name);
 }

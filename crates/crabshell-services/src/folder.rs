@@ -5,6 +5,9 @@
 mod tests;
 
 use std::cell::{Cell, RefCell};
+use std::collections::BTreeSet;
+use std::ffi::OsString;
+use std::io;
 use std::os::unix::fs::MetadataExt;
 use std::panic::{self, AssertUnwindSafe, Location};
 use std::path::PathBuf;
@@ -24,6 +27,10 @@ use crate::watch::{self, Watch};
 
 /// The most entries a folder view lists; the rest are dropped, logged.
 const MAX_ENTRIES: usize = 10_000;
+
+/// The most names read from the folder to find them, so one with millions
+/// doesn't hold up the loop.
+const MAX_NAMES: usize = 100_000;
 
 /// How long after a change the folder is read, so a burst of changes,
 /// or a program writing steadily, reads it at most 20 times a second.
@@ -60,7 +67,8 @@ pub struct FolderEntry {
 
 impl FolderView {
   /// The folder's entries, one level, hidden ones too, sorted by name
-  /// regardless of case, then byte by byte. Empty while the folder can't
+  /// regardless of case, then byte by byte, at most 10,000 of the first
+  /// 100,000 the system names. Empty while the folder can't
   /// be read; [`error`](Self::error) says why.
   pub fn entries(&self) -> ReadSignal<Vec<FolderEntry>> {
     self.entries.read_only()
@@ -241,34 +249,9 @@ impl Folder {
 
   /// The folder's entries, sorted, the first [`MAX_ENTRIES`] of them.
   fn list(&self) -> Result<Vec<FolderEntry>, FileError> {
-    let mut names = Vec::new();
-    for entry in std::fs::read_dir(&self.path)? {
-      let entry = match entry {
-        Ok(entry) => entry,
-        Err(error) => {
-          let path = self.path.display();
-          tracing::debug!(%path, %error, "can't read an entry in the folder");
-          continue;
-        }
-      };
-      let Ok(name) = entry.file_name().into_string() else {
-        if !self.logged_names.replace(true) {
-          let path = self.path.display();
-          tracing::info!(%path, "a name in the folder isn't UTF-8, so it is left out");
-        }
-        continue;
-      };
-      names.push(name);
-    }
-    names.sort_by_cached_key(|name| (name.to_lowercase(), name.clone()));
-    if names.len() > MAX_ENTRIES {
-      names.truncate(MAX_ENTRIES);
-      if !self.logged_cap.replace(true) {
-        let path = self.path.display();
-        tracing::info!(%path, "the folder holds over 10000 entries; the rest are left out");
-      }
-    }
-    let entries = names.into_iter().map(|name| {
+    let read = std::fs::read_dir(&self.path)?;
+    let names = self.first_names(read.map(|entry| Ok(entry?.file_name())));
+    let entries = names.into_iter().map(|(_, name)| {
       let path = self.path.join(&name);
       // A link counts as what it names, and as itself when that's gone.
       let meta = std::fs::metadata(&path)
@@ -283,6 +266,48 @@ impl Folder {
       }
     });
     Ok(entries.collect())
+  }
+
+  /// The first [`MAX_ENTRIES`] of `found`'s first [`MAX_NAMES`] names, each
+  /// behind its lowercase form, which sorts it. Never holds more than it
+  /// returns.
+  fn first_names(
+    &self,
+    found: impl Iterator<Item = io::Result<OsString>>,
+  ) -> BTreeSet<(String, String)> {
+    let mut names = BTreeSet::new();
+    let mut cut = false;
+    for (at, name) in found.enumerate() {
+      if at == MAX_NAMES {
+        cut = true;
+        break;
+      }
+      let name = match name {
+        Ok(name) => name,
+        Err(error) => {
+          let path = self.path.display();
+          tracing::debug!(%path, %error, "can't read an entry in the folder");
+          continue;
+        }
+      };
+      let Ok(name) = name.into_string() else {
+        if !self.logged_names.replace(true) {
+          let path = self.path.display();
+          tracing::info!(%path, "a name in the folder isn't UTF-8, so it is left out");
+        }
+        continue;
+      };
+      names.insert((name.to_lowercase(), name));
+      if names.len() > MAX_ENTRIES {
+        names.pop_last();
+        cut = true;
+      }
+    }
+    if cut && !self.logged_cap.replace(true) {
+      let path = self.path.display();
+      tracing::info!(%path, "the folder holds over 10000 entries; the rest are left out");
+    }
+    names
   }
 }
 

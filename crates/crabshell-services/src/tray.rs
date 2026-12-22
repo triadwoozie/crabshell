@@ -19,22 +19,19 @@ mod widget;
 mod tests;
 
 use std::cell::RefCell;
-use std::future::poll_fn;
 use std::path::{Path, PathBuf};
-use std::pin::Pin;
 use std::rc::Rc;
 use std::sync::Once;
 
 use crabshell_reactive::{ReadSignal, Signal};
 use crabshell_ui::{Cx, IconPixels, IconSource};
-use zbus::export::futures_core::Stream;
 use zbus::fdo::{RequestNameFlags, RequestNameReply};
 use zbus::message::Type as Kind;
 use zbus::names::BusName;
-use zbus::{Connection, DeserializeDict, DynamicType, Message, MessageStream, ObjectPath, Type};
+use zbus::{Connection, DeserializeDict, DynamicType, Message, ObjectPath, Type};
 
 use crate::Shared;
-use crate::dbus::{BUS, BUS_PATH, CALL_TIMEOUT, PROPERTIES, bus_call, owner_rule};
+use crate::dbus::{BUS, BUS_PATH, CALL_TIMEOUT, Messages, PROPERTIES, bus_call, owner_rule};
 use menu::{DBUSMENU, OpenMenu};
 pub use menu::{MenuEntry, MenuToggle, TrayMenu};
 pub use widget::Tray;
@@ -746,7 +743,7 @@ async fn run(service: Rc<Service>, address: zbus::Address) {
     }
   };
   // Made before anything is asked, so no reply or signal is missed.
-  let mut messages = MessageStream::from(&connection);
+  let mut messages = Messages::new(&service.shared, &connection);
   if let Some(state) = service.state.borrow_mut().as_mut() {
     state.connection = Some(connection.clone());
   }
@@ -754,7 +751,7 @@ async fn run(service: Rc<Service>, address: zbus::Address) {
     return tracing::warn!(%error, "couldn't join the tray on the session bus");
   }
   loop {
-    let next = poll_fn(|cx| Pin::new(&mut messages).poll_next(cx)).await;
+    let next = messages.next().await;
     if !service.alive() {
       return service.clear();
     }

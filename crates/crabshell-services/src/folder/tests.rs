@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use crabshell_reactive::Runtime;
 
-use super::{FolderView, READS};
+use super::{Folder, FolderView, READS};
 use crate::ServicesExt;
 use crate::file::{FileErrorKind, Files};
 use crate::testing::{Harness, TempDir, capture_logs, offline};
@@ -119,6 +119,29 @@ fn a_folder_view_lists_at_most_10000_entries() {
     assert_eq!(view.entries().get_untracked().len(), 10_000);
   });
   assert_eq!(logs.matches("over 10000 entries").count(), 1, "{logs}");
+}
+
+/// More names than a folder view reads never keep the loop: it stops at
+/// 100,000 and lists the first 10,000 of those by name.
+#[test]
+fn a_folder_view_reads_at_most_100000_names() {
+  let shell = Harness::new(offline());
+  let dir = TempDir::new();
+  let view = shell.cx.folder_view(dir.path());
+  let folder = Folder::new(None, dir.path().to_owned(), view);
+  let mut read = 0;
+  let endless = std::iter::from_fn(|| {
+    read += 1;
+    Some(Ok(format!("{:07}", 1_000_000 - read).into()))
+  });
+  let names = folder.first_names(endless);
+  assert_eq!(names.len(), 10_000);
+  assert_eq!(
+    names.first().map(|(_, name)| name.as_str()),
+    Some("0900000")
+  );
+  assert_eq!(names.last().map(|(_, name)| name.as_str()), Some("0909999"));
+  assert_eq!(read, 100_001, "one past the cap, to know it was cut");
 }
 
 #[test]

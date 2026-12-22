@@ -382,8 +382,9 @@ let pictures = cx.memo(move || {
         <p>
           Each <code>FolderEntry</code> has <code>path</code>,
           <code>name</code>, <code>is_dir</code>, <code>size</code> and
-          <code>modified</code>. Hidden files are included, at most 10,000
-          entries are kept, and a change is read 50 ms later.
+          <code>modified</code>. Hidden files are included, and a change is read
+          50 ms later. At most 10,000 entries are kept, picked by name from the
+          first 100,000 the system lists.
         </p>
         <h2 id="http">Fetch from the web</h2>
         <p>

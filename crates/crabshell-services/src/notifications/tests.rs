@@ -16,7 +16,7 @@ use super::{
   CloseReason, MAX_KEPT, NOTIFICATIONS, NOTIFICATIONS_PATH, Notification, Notifications, Service,
   Timeout, Urgency, keep_pixels_within,
 };
-use crate::testing::{GIVE_UP, Harness, PrivateBus, capture_logs, offline};
+use crate::testing::{GIVE_UP, Harness, PrivateBus, capture_logs, flood, offline};
 use crate::{Config, ServicesExt};
 
 fn online(bus: &PrivateBus) -> Config {
@@ -892,6 +892,7 @@ fn disposing_the_root_frees_the_server_and_its_timer() {
   let server = service(&notifications);
   shell.cx.owner().dispose();
   assert_eq!(runtime.node_count(), before);
+  bus.wait_left(&mut shell, NOTIFICATIONS);
   // The timer finds the history gone and doesn't come back.
   shell.run_until(Instant::now() + Duration::from_millis(300));
   assert!(
@@ -1219,6 +1220,40 @@ fn notifications_sent_through_a_reload_all_reach_the_new_shell() {
   let sent = app.join().expect("the app ran");
   assert!(sent.len() < MAX_KEPT, "{} sent", sent.len());
   assert_eq!(list_ids(&new_notes), sent);
+}
+
+/// zbus stops reading at 64 unread messages, so a loop that waited for the
+/// bus to say who asks would never hear it behind a burst of calls.
+#[test]
+fn a_burst_behind_take_doesnt_hold_up_the_handover() {
+  let bus = PrivateBus::start();
+  let (mut shell, notifications, _) = serve(&bus, online(&bus));
+  let server = service(&notifications);
+  let saved = crate::save_state(&shell.cx).expect("something to keep");
+  let unique = saved["notifications"]["owner"].as_str();
+  let unique = unique.expect("the shell's name on the bus").to_owned();
+  let taker = shell.block_on(bus.connect(&[]));
+  let asked = taker.clone();
+  shell
+    .block_on(async move {
+      let flags = zbus::fdo::RequestNameFlags::REPLACE_EXISTING;
+      asked.request_name_with_flags(NOTIFICATIONS, flags).await
+    })
+    .expect("the name");
+  wait_for(&mut shell, "the shell to step back", || !server.serving());
+  let (burst, to) = (taker.clone(), unique.clone());
+  let taken = Rc::new(RefCell::new(None));
+  let sink = Rc::clone(&taken);
+  shell.spawn(async move {
+    let to = Some(unique.as_str());
+    let handoff = Some(super::HANDOFF);
+    let call = taker.call_method(to, NOTIFICATIONS_PATH, handoff, "Take", &());
+    *sink.borrow_mut() = Some(call.await.map(drop));
+  });
+  shell.spawn(async move { flood(&burst, &to).await });
+  wait_for(&mut shell, "the answer", || taken.borrow().is_some());
+  let taken = taken.take().expect("waited for");
+  assert!(taken.is_ok(), "{taken:?}");
 }
 
 #[test]

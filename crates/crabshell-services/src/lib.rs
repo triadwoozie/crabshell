@@ -830,6 +830,26 @@ impl Shared {
     }
   }
 
+  /// Waits until the shell runs alone.
+  async fn alone(&self) {
+    let waker: Rc<Cell<Option<Waker>>> = Rc::default();
+    let woken = Rc::clone(&waker);
+    self.when_alone(move || {
+      if let Some(waker) = woken.take() {
+        waker.wake();
+      }
+    });
+    poll_fn(|cx| {
+      waker.set(Some(cx.waker().clone()));
+      if self.alone.get() {
+        Poll::Ready(())
+      } else {
+        Poll::Pending
+      }
+    })
+    .await;
+  }
+
   /// The event loop, while it is still there.
   fn event_loop(&self) -> Option<Box<dyn EventLoop>> {
     (self.event_loop)()

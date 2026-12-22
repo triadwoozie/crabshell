@@ -39,6 +39,11 @@ pub(crate) struct Change {
   pub(crate) mask: EventMask,
 }
 
+/// The most 4 KiB reads in one turn of the loop, at least 240 changes. The
+/// rest wakes the loop again, so a program that never stops changing files
+/// can't keep it from drawing.
+const MAX_READS: usize = 16;
+
 type Listener = Rc<dyn Fn(&Change)>;
 
 /// The shell's inotify instance, while any watch is alive.
@@ -174,7 +179,7 @@ fn dispatch(shared: &Shared) {
       return;
     };
     let mut buffer = [0_u8; 4096];
-    loop {
+    for _ in 0..MAX_READS {
       let events = match instance.inotify.read_events(&mut buffer) {
         Ok(events) => events,
         Err(error) if error.kind() == io::ErrorKind::WouldBlock => break,
@@ -281,6 +286,26 @@ mod tests {
     std::fs::write(dir.path().join("b.desktop"), "x").expect("a file");
     assert_eq!(run(&mut shell, 100), 1);
     assert!(heard.borrow().is_empty(), "{:?}", heard.borrow());
+  }
+
+  /// A program that changes files faster than the shell reads would
+  /// otherwise keep the loop in one turn.
+  #[test]
+  fn a_flood_of_changes_is_read_over_several_turns() {
+    let mut shell = Harness::new(offline());
+    let shared = shared(&shell);
+    let dir = TempDir::new();
+    let (heard, listener) = heard();
+    let _watch = watch(&shared, dir.path(), DIRECTORY, listener).expect("a watch");
+    // About 220 bytes a change, so 440 KiB in all.
+    let long = "x".repeat(200);
+    for n in 0..2000 {
+      std::fs::create_dir(dir.path().join(format!("{n:04}{long}"))).expect("a directory");
+    }
+    assert_eq!(run(&mut shell, 0), 1);
+    let first = heard.borrow().len();
+    assert!((1..1000).contains(&first), "{first} in one turn");
+    shell.wait_until("the rest", || heard.borrow().len() == 2000);
   }
 
   #[test]

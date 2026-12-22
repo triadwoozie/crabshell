@@ -20,7 +20,7 @@ mod tests;
 use std::cell::{Cell, RefCell};
 use std::future::poll_fn;
 use std::panic::{self, AssertUnwindSafe, Location};
-use std::pin::{Pin, pin};
+use std::pin::pin;
 use std::rc::Rc;
 use std::sync::Once;
 use std::task::Poll;
@@ -31,14 +31,12 @@ use calloop::timer::TimeoutAction;
 use crabshell_reactive::{Owner, ReadSignal, Signal, untrack};
 use crabshell_ui::{Cx, IconSource};
 use serde::{Deserialize, Serialize};
-use zbus::export::futures_core::Stream;
 use zbus::fdo::{RequestNameFlags, RequestNameReply};
 use zbus::message::Type as Kind;
-use zbus::{Connection, Message, MessageStream};
+use zbus::{Connection, Message};
 
 use crate::Shared;
-use crate::dbus::set_changed;
-use crate::dbus::{BUS, BUS_PATH};
+use crate::dbus::{BUS, BUS_PATH, Messages, set_changed};
 use crate::lines::panic_message;
 
 const NOTIFICATIONS: &str = "org.freedesktop.Notifications";
@@ -1233,7 +1231,7 @@ async fn run(service: Rc<Service>, address: zbus::Address) {
     }
   };
   // Made before anything is asked, so no call or NameAcquired is missed.
-  let mut messages = MessageStream::from(&connection);
+  let mut messages = Messages::new(&service.shared, &connection);
   if let Some(state) = service.state.borrow_mut().as_mut() {
     state.connection = Some(connection.clone());
   }
@@ -1264,7 +1262,7 @@ async fn run(service: Rc<Service>, address: zbus::Address) {
     let mut take = pin!(service.take_over(&connection, &from));
     poll_fn(|cx| {
       while held.len() < MAX_HELD
-        && let Poll::Ready(Some(message)) = Pin::new(&mut messages).poll_next(cx)
+        && let Poll::Ready(Some(message)) = messages.poll_next(cx)
       {
         held.push(message);
       }
@@ -1287,17 +1285,15 @@ async fn run(service: Rc<Service>, address: zbus::Address) {
     Err(error) => return tracing::warn!(%error, "couldn't ask for the notifications name"),
   }
   loop {
-    let next = poll_fn(|cx| Pin::new(&mut messages).poll_next(cx)).await;
-    if !service.alive() {
-      return;
-    }
-    match next {
+    match messages.next().await {
       Some(Ok(message)) => service.on_message(&connection, &message).await,
       Some(Err(error)) => tracing::warn!(%error, "a bad message on the session bus"),
       None => break,
     }
   }
-  tracing::warn!("the session bus closed, so no more notifications arrive");
+  if service.alive() {
+    tracing::warn!("the session bus closed, so no more notifications arrive");
+  }
   if let Some(state) = service.state.borrow_mut().as_mut() {
     state.serving = false;
     state.connection = None;

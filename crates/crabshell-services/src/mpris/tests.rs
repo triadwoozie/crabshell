@@ -912,16 +912,19 @@ fn disposing_the_root_frees_the_players() {
   let before = runtime.node_count();
   let bus = PrivateBus::start();
   let mut shell = Harness::new(online(&bus));
-  let vlc = fake_player(&mut shell, &bus, VLC, "VLC");
+  let _vlc = fake_player(&mut shell, &bus, VLC, "VLC");
   let players = shell.cx.mpris().players();
   wait_for(&mut shell, "the player", || {
     !players.get_untracked().is_empty()
   });
+  let service = shell.cx.service::<super::Service>().expect("the service");
+  let name = service.state.borrow().as_ref().and_then(|state| {
+    let connection = state.connection.as_ref()?;
+    Some(connection.unique_name()?.to_string())
+  });
   shell.cx.owner().dispose();
   assert_eq!(runtime.node_count(), before);
-  // A signal after that finds the list gone, and nothing panics.
-  vlc.emit(&mut shell, PATH, PLAYER, "Seeked", 1i64);
-  shell.run_until(Instant::now() + Duration::from_millis(100));
+  bus.wait_left(&mut shell, &name.expect("the shell's name on the bus"));
 }
 
 #[test]

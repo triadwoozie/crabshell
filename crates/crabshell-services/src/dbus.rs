@@ -7,10 +7,10 @@ use std::collections::HashMap;
 use std::future::poll_fn;
 use std::pin::Pin;
 use std::rc::Rc;
-use std::task::{Poll, Waker};
+use std::task::{Context, Poll, Waker};
 use std::time::Duration;
 
-use crabshell_reactive::{Signal, untrack};
+use crabshell_reactive::{Owner, Signal, untrack};
 use zbus::export::futures_core::Stream;
 use zbus::message::Type as Kind;
 use zbus::{Connection, Message, MessageStream, OwnedVariant};
@@ -248,6 +248,75 @@ impl Drop for WakeOnDispose {
   }
 }
 
+/// Every message on one connection, read until the bus closes or the root
+/// owner goes. zbus stops reading the connection while 64 wait here, so a
+/// loop over them must never await a reply.
+pub(crate) struct Messages {
+  stream: MessageStream,
+  root: Owner,
+  waker: Rc<Cell<Option<Waker>>>,
+  /// The one [`hold`](Self::hold) put back.
+  held: Option<Message>,
+}
+
+impl Messages {
+  pub(crate) fn new(shared: &Shared, connection: &Connection) -> Messages {
+    let waker = Rc::default();
+    if !shared.root.is_disposed() {
+      shared.root.signal(WakeOnDispose(Rc::clone(&waker)));
+    }
+    Messages {
+      stream: MessageStream::from(connection),
+      root: shared.root,
+      waker,
+      held: None,
+    }
+  }
+
+  /// The next message, or `None` once the bus closed or the root went.
+  pub(crate) async fn next(&mut self) -> Option<zbus::Result<Message>> {
+    poll_fn(|cx| self.poll_next(cx)).await
+  }
+
+  pub(crate) fn poll_next(&mut self, cx: &mut Context<'_>) -> Poll<Option<zbus::Result<Message>>> {
+    if self.root.is_disposed() {
+      return Poll::Ready(None);
+    }
+    self.waker.set(Some(cx.waker().clone()));
+    Pin::new(&mut self.stream).poll_next(cx)
+  }
+
+  /// The next message, with `call` running meanwhile, taken out once
+  /// done. zbus completes a call before it queues its reply here, so what
+  /// `call` does with it is done before any later message is returned.
+  pub(crate) async fn next_beside(
+    &mut self,
+    call: &mut Option<Pin<Box<impl Future>>>,
+  ) -> Option<zbus::Result<Message>> {
+    poll_fn(|cx| {
+      if call
+        .as_mut()
+        .is_some_and(|call| call.as_mut().poll(cx).is_ready())
+      {
+        *call = None;
+      }
+      if call.is_none()
+        && let Some(message) = self.held.take()
+      {
+        return Poll::Ready(Some(Ok(message)));
+      }
+      self.poll_next(cx)
+    })
+    .await
+  }
+
+  /// Puts `message` back until [`next_beside`](Self::next_beside)'s call
+  /// is done, in place of one held before.
+  pub(crate) fn hold(&mut self, message: Message) {
+    self.held = Some(message);
+  }
+}
+
 /// Follows `daemon` on the bus at `address`, until the bus closes or the
 /// root owner, with the service's signals, is disposed. While the daemon
 /// isn't running, this waits on the bus and never wakes the shell.
@@ -256,14 +325,12 @@ pub(crate) async fn follow<D: Daemon>(shared: Rc<Shared>, daemon: Rc<D>, address
   if shared.root.is_disposed() {
     return;
   }
-  let waker = Rc::new(Cell::new(None));
-  shared.root.signal(WakeOnDispose(Rc::clone(&waker)));
   let connection = match zbus::connection::Builder::address(address).build().await {
     Ok(connection) => connection,
     Err(error) => return tracing::info!(%error, name, "can't reach the bus it is on"),
   };
   // Made before anything is asked, so no signal is missed.
-  let mut messages = MessageStream::from(&connection);
+  let mut messages = Messages::new(&shared, &connection);
   for rule in D::rules().into_iter().chain([owner_rule(name)]) {
     if let Err(error) = bus_call(&connection, "AddMatch", &rule).await {
       return tracing::warn!(%error, name, "couldn't follow it on the bus");
@@ -278,14 +345,7 @@ pub(crate) async fn follow<D: Daemon>(shared: Rc<Shared>, daemon: Rc<D>, address
     None => tracing::info!(name, "not running; waiting for it"),
   }
   loop {
-    let next = poll_fn(|cx| {
-      if !daemon.alive() {
-        return Poll::Ready(None);
-      }
-      waker.set(Some(cx.waker().clone()));
-      Pin::new(&mut messages).poll_next(cx)
-    })
-    .await;
+    let next = messages.next().await;
     if !daemon.alive() {
       // Drops the connection a service keeps for its methods too.
       daemon.clear();

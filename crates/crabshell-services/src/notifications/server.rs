@@ -89,18 +89,20 @@ pub(super) async fn answer(service: &Rc<Service>, connection: &Connection, call:
   let reply = Message::method_return(&header);
   let refuse = |error: &str, why: &str| Message::error(&header, error).build(&why);
   let interface = header.interface().map(|interface| interface.as_str());
-  let taken = match (interface, path, member) {
-    (Some(HANDOFF), Some(NOTIFICATIONS_PATH), "Take") => {
+  if (interface, path, member) == (Some(HANDOFF), Some(NOTIFICATIONS_PATH), "Take") {
+    // Apart from the message loop, since it asks the bus who calls.
+    let (server, connection, call) = (Rc::clone(service), connection.clone(), call.clone());
+    return service.shared.spawn(async move {
+      let header = call.header();
       let caller = header.sender().map(|sender| sender.as_str());
-      Some(service.hand_over(connection, caller).await)
-    }
-    _ => None,
-  };
+      let answer = match server.hand_over(&connection, caller).await {
+        Some(kept) => Message::method_return(&header).build(&kept),
+        None => Message::error(&header, ACCESS_DENIED).build(&"nothing to hand over"),
+      };
+      send(&connection, &call, answer).await;
+    });
+  }
   let answer = match (path, member) {
-    _ if taken.is_some() => match taken.flatten() {
-      Some(kept) => reply.build(&kept),
-      None => refuse(ACCESS_DENIED, "nothing to hand over"),
-    },
     _ if !service.serving() => refuse(UNKNOWN_METHOD, "not serving notifications"),
     (Some(NOTIFICATIONS_PATH), "Notify") => match body.deserialize::<NotifyArgs<'_>>() {
       Ok(args) => {
@@ -124,6 +126,12 @@ pub(super) async fn answer(service: &Rc<Service>, connection: &Connection, call:
     (Some(NOTIFICATIONS_PATH), "Introspect") => reply.build(&INTROSPECTION),
     _ => refuse(UNKNOWN_METHOD, "no such method"),
   };
+  send(connection, call, answer).await;
+}
+
+/// Sends `answer` to `call`, if it asks for one.
+async fn send(connection: &Connection, call: &Message, answer: zbus::Result<Message>) {
+  let header = call.header();
   if header.primary().flags().contains(Flags::NO_REPLY_EXPECTED) {
     return;
   }
@@ -132,6 +140,7 @@ pub(super) async fn answer(service: &Rc<Service>, connection: &Connection, call:
     Err(error) => Err(error),
   };
   if let Err(error) = sent {
+    let member = header.member().map_or("", |member| member.as_str());
     tracing::debug!(member, %error, "the notification server's answer wasn't sent");
   }
 }

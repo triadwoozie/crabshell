@@ -12,7 +12,7 @@ use super::{
   helper_path, subject,
 };
 use crate::testing::{
-  FakeService, GIVE_UP, Harness, PrivateBus, TempDir, capture_logs, capture_logs_from,
+  FakeService, GIVE_UP, Harness, PrivateBus, TempDir, capture_logs, capture_logs_from, flood,
   listen_with_room_for_one, offline, reply, without_waiting, write_program,
 };
 use crate::{Config, ServicesExt};
@@ -1237,4 +1237,91 @@ fn polkit_appearing_while_beside_waits_for_alone() {
   shell.wait_until("the registration once alone", || {
     registrations.borrow().len() == 1
   });
+}
+
+/// Waits for a shell's registration while the fake polkit holds its reply.
+/// It started `beside` the old shell of a reload, or alone. Returns the
+/// agent, its name, and polkit's connection.
+fn registering(polkit: &mut Polkit, beside: bool) -> (PolkitAgent, String, Connection) {
+  polkit.authority.hold();
+  crate::set_alone(&polkit.shell.cx, !beside);
+  let agent = polkit.shell.cx.polkit_agent();
+  crate::set_alone(&polkit.shell.cx, true);
+  let registrations = Rc::clone(&polkit.registrations);
+  polkit.wait("the call to polkit", move || {
+    registrations.borrow().len() == 1
+  });
+  let name = polkit.registrations.borrow()[0].agent.clone();
+  (agent, name, polkit.authority.connection.clone())
+}
+
+fn authority_of(agent: &PolkitAgent) -> Option<String> {
+  agent
+    .service
+    .as_ref()
+    .expect("the shell's agent")
+    .authority()
+}
+
+/// zbus stops reading at 64 unread messages, so a loop that waited for
+/// polkit's reply would never see one behind a burst of calls.
+#[test]
+fn a_burst_while_registering_doesnt_hold_up_polkits_reply() {
+  let mut polkit = Polkit::start(PASSWORD);
+  let (agent, name, from) = registering(&mut polkit, false);
+  polkit
+    .shell
+    .block_on(async move { flood(&from, &name).await });
+  polkit.authority.release(&mut polkit.shell);
+  polkit.wait("the registration", || authority_of(&agent).is_some());
+}
+
+/// polkit may ask as soon as it took the agent, so both messages can be
+/// there when the loop next runs.
+#[test]
+fn a_request_right_behind_polkits_reply_is_taken() {
+  for beside in [false, true] {
+    let mut polkit = Polkit::start(PASSWORD);
+    let (agent, name, from) = registering(&mut polkit, beside);
+    let held = polkit.authority.held.take().expect("the held reply");
+    let to = name.clone();
+    polkit.shell.spawn(async move {
+      // Wakes the message loop before the reply comes.
+      let call = zbus::Message::method_call("/", "Nothing").destination(to.as_str());
+      let call = call.build(&()).expect("a call");
+      from.send(&call).await.expect("the call sent");
+      from.send(&held[0]).await.expect("the reply sent");
+    });
+    let _answer = polkit.begin(&name, "cookie-1", &[0]);
+    // Holds the loop up until all of them arrived.
+    polkit.shell.spawn(async {
+      std::thread::sleep(Duration::from_millis(200));
+    });
+    polkit.wait_state(&agent, asking);
+  }
+}
+
+#[test]
+fn a_polkit_that_starts_again_while_registering_gets_the_agent() {
+  let mut polkit = Polkit::start(PASSWORD);
+  let (agent, _, old) = registering(&mut polkit, false);
+  polkit.shell.block_on(async move {
+    old.release_name(AUTHORITY).await.expect("released");
+  });
+  let (new, _registrations) = authority(&mut polkit.shell, &polkit.bus, true);
+  polkit.shell.settle();
+  assert_eq!(authority_of(&agent), None, "the old one hasn't answered");
+  polkit.authority.release(&mut polkit.shell);
+  let name = new.connection.unique_name().map(|name| name.to_string());
+  polkit.wait("the registration with the new polkit", || {
+    authority_of(&agent) == name
+  });
+}
+
+#[test]
+fn disposing_the_root_hangs_up_on_polkits_bus() {
+  let mut polkit = Polkit::start(PASSWORD);
+  let (_agent, name) = polkit.agent();
+  polkit.shell.cx.owner().dispose();
+  polkit.bus.wait_left(&mut polkit.shell, &name);
 }
