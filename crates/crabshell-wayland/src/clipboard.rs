@@ -2,12 +2,11 @@
 //! through `zwp_primary_selection_device_v1`: offering a field's copied or
 //! selected text, and reading what another program offers into a field.
 //! Both go through pipes that the event loop watches only while bytes are
-//! moving, written and read a pipe's worth at a time, so a slow program
-//! never blocks the shell.
+//! moving, so a slow program never blocks the shell.
 
 use std::fs::File;
 use std::io::{ErrorKind, Read, Write};
-use std::os::fd::OwnedFd;
+use std::os::fd::{AsRawFd, OwnedFd};
 use std::rc::Rc;
 
 use calloop::generic::Generic;
@@ -52,9 +51,13 @@ pub(crate) const TEXT_TYPES: [&str; 5] = [
 /// The most text a paste reads; past that it is dropped.
 const MAX_PASTE: usize = 1024 * 1024;
 
-/// What one pipe write or read moves: a pipe takes at least this much
-/// without blocking once it says it is ready.
-const CHUNK: usize = 4096;
+/// The most one turn of the loop reads: what a pipe holds by default.
+const CHUNK: usize = 64 * 1024;
+
+/// The most reads by other programs kept waiting; past that the oldest
+/// is dropped, so programs that never finish can't pile up open files and
+/// old copies. Clipboard managers read every type at once, so it is high.
+const MAX_SENDS: usize = 64;
 
 /// The bytes this shell offers as the clipboard's, with the source
 /// offering them. Dropping it withdraws the offer.
@@ -321,28 +324,60 @@ impl Platform {
     }
   }
 
-  /// Writes `bytes` into `pipe` for another program, a chunk at a time.
+  /// Writes `bytes` into `pipe` for another program: what fits now, and
+  /// the rest as the loop says there is room.
   pub(crate) fn send(&mut self, pipe: OwnedFd, bytes: Rc<[u8]>) {
+    // Another program made it, and a blocking one would stop the shell.
+    // A program that passes its own terminal finds that non-blocking too.
+    if let Err(error) = rustix::io::ioctl_fionbio(&pipe, true) {
+      tracing::warn!(%error, "couldn't write to a clipboard reader");
+      return;
+    }
     let mut written = 0;
-    let source = Generic::new(File::from(pipe), Interest::WRITE, Mode::Level);
-    let inserted = self.loop_handle().insert_source(source, move |_, file, _| {
-      let end = (written + CHUNK).min(bytes.len());
-      match (&**file).write(&bytes[written..end]) {
-        Ok(count) => {
-          written += count;
-          Ok(if written >= bytes.len() {
-            PostAction::Remove
-          } else {
-            PostAction::Continue
-          })
+    // Returns whether the writing is over.
+    let mut write = move |mut file: &File| {
+      while written < bytes.len() {
+        match file.write(&bytes[written..]) {
+          Ok(0) => return true,
+          Ok(count) => written += count,
+          Err(error) if error.kind() == ErrorKind::Interrupted => {}
+          Err(error) if error.kind() == ErrorKind::WouldBlock => return false,
+          Err(error) => {
+            // A reader may go away, as `wl-paste | head` does; a full disk
+            // cuts a file short.
+            if error.kind() != ErrorKind::BrokenPipe {
+              tracing::warn!(%error, "a clipboard reader didn't get everything");
+            }
+            return true;
+          }
         }
-        Err(error) if error.kind() == ErrorKind::Interrupted => Ok(PostAction::Continue),
-        // The reader went away, as `wl-paste | head` does.
-        Err(_) => Ok(PostAction::Remove),
       }
-    });
-    if let Err(error) = inserted {
-      tracing::warn!(%error, "couldn't watch a clipboard reader");
+      true
+    };
+    let file = File::from(pipe);
+    // A regular file, which epoll refuses to watch, ends here too.
+    if write(&file) {
+      return;
+    }
+    if self.sending.len() >= MAX_SENDS {
+      tracing::warn!("dropped the oldest of {MAX_SENDS} unfinished clipboard reads");
+      let (_, oldest) = self.sending.remove(0);
+      self.loop_handle().remove(oldest);
+    }
+    let fd = file.as_raw_fd();
+    let source = Generic::new(file, Interest::WRITE, Mode::Level);
+    let inserted = self
+      .loop_handle()
+      .insert_source(source, move |_, file, platform| {
+        if !write(file) {
+          return Ok(PostAction::Continue);
+        }
+        platform.sending.retain(|(ours, _)| *ours != fd);
+        Ok(PostAction::Remove)
+      });
+    match inserted {
+      Ok(token) => self.sending.push((fd, token)),
+      Err(error) => tracing::warn!(%error, "couldn't watch a clipboard reader"),
     }
   }
 }

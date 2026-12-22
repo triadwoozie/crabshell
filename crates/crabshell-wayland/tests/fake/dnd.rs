@@ -203,14 +203,20 @@ impl State {
   /// Another program over no shell window asks the client's drag for
   /// `kind` and gets what it sends.
   pub fn read_started(&mut self, kind: &str) -> UnixStream {
+    let (ours, theirs) = UnixStream::pair().expect("a socket pair");
+    self.read_started_into(kind, theirs);
+    ours
+  }
+
+  /// As [`read_started`](Self::read_started), into a file of the
+  /// program's own.
+  pub fn read_started_into(&mut self, kind: &str, into: impl AsFd) {
     let source = self
       .dnd
       .started
       .as_ref()
       .expect("a drag the client started");
-    let (ours, theirs) = UnixStream::pair().expect("a socket pair");
-    source.send(kind.to_owned(), theirs.as_fd());
-    ours
+    source.send(kind.to_owned(), into.as_fd());
   }
 
   /// That program took the drop and never finished.

@@ -1039,7 +1039,7 @@ fn a_drop_past_its_cap_drops_nothing_and_text_drops_as_text() {
 fn read_all(event_loop: &mut EventLoop, mut stream: std::os::unix::net::UnixStream) -> Vec<u8> {
   use std::io::Read;
   stream.set_nonblocking(true).expect("non-blocking");
-  let (mut bytes, mut chunk) = (Vec::new(), [0; 64]);
+  let (mut bytes, mut chunk) = (Vec::new(), [0; 64 * 1024]);
   wait(event_loop, "the bytes", |_| match stream.read(&mut chunk) {
     Ok(0) => true,
     Ok(n) => {
@@ -1054,9 +1054,116 @@ fn read_all(event_loop: &mut EventLoop, mut stream: std::os::unix::net::UnixStre
 
 /// Asks the drag the shell started for `kind`, as another program would.
 fn read_started(fake: &Fake, event_loop: &mut EventLoop, kind: &'static str) -> Vec<u8> {
+  read_all(event_loop, ask_started(fake, kind))
+}
+
+/// As [`read_started`], leaving the reading to the test.
+fn ask_started(fake: &Fake, kind: &'static str) -> std::os::unix::net::UnixStream {
   let (sent, received) = std::sync::mpsc::channel();
   fake.run(move |state| sent.send(state.read_started(kind)).expect("the test waits"));
-  read_all(event_loop, received.recv().expect("a stream"))
+  received.recv().expect("a stream")
+}
+
+/// A drag of `text` gone out of its window, for other programs to read.
+fn dragged_out(text: &str) -> (Fake, EventLoop, Cx) {
+  let (fake, mut event_loop, cx) = dnd_bars(|_| {
+    let content = DragContent::Text(text.to_owned());
+    let source = Button::new(Text::new("drag")).drag_content(Some(content));
+    (source, Button::new(Text::new("other")))
+  });
+  fake.run(|state| state.press_out(0, (10.0, 10.0), (10.0, -20.0)));
+  wait(&mut event_loop, "the drag", |_| {
+    fake.log().iter().any(|line| line.starts_with("start_drag"))
+  });
+  (fake, event_loop, cx)
+}
+
+/// More than a pipe or a socket holds, and no two parts of it alike.
+fn long_text() -> String {
+  (0..200_000).map(|n| format!("{n},")).collect()
+}
+
+#[test]
+fn a_program_that_stops_reading_never_blocks_the_shell_and_later_gets_the_rest() {
+  let text = long_text();
+  let (fake, mut event_loop, cx) = dragged_out(&text);
+  let stream = ask_started(&fake, "UTF8_STRING");
+  // Lets go of the stream in the end, so a shell that blocks fails the
+  // test instead of hanging it.
+  let spare = stream.try_clone().expect("a second handle");
+  let (finished, rescue) = std::sync::mpsc::channel::<()>();
+  let rescuer = std::thread::spawn(move || {
+    if rescue.recv_timeout(Duration::from_secs(3)).is_err() {
+      let _ = spare.shutdown(std::net::Shutdown::Both);
+    }
+  });
+  let start = Instant::now();
+  run_for(&mut event_loop, Duration::from_millis(100));
+  assert!(
+    start.elapsed() < Duration::from_secs(2),
+    "the shell blocked"
+  );
+  asleep_after(&mut event_loop);
+  let read = read_all(&mut event_loop, stream);
+  assert!(read == text.as_bytes(), "read {} bytes", read.len());
+  asleep_after(&mut event_loop);
+  drop(finished);
+  let _ = rescuer.join();
+  cx.owner().dispose();
+}
+
+#[test]
+fn a_program_reading_into_a_regular_file_gets_everything_and_a_full_disk_is_logged() {
+  let text = long_text();
+  let (fake, mut event_loop, cx) = dragged_out(&text);
+  let path = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
+    .join(format!("read-into-{}.txt", std::process::id()));
+  let file = std::fs::File::create(&path).expect("a file");
+  fake.run(move |state| state.read_started_into("UTF8_STRING", file));
+  wait(&mut event_loop, "the file", |_| {
+    std::fs::metadata(&path).is_ok_and(|file| file.len() == text.len() as u64)
+  });
+  let written = std::fs::read(&path).expect("the file");
+  let _ = std::fs::remove_file(&path);
+  assert!(written == text.as_bytes());
+
+  // Every write to `/dev/full` fails, as on a full disk.
+  let full = std::fs::File::options().write(true).open("/dev/full");
+  let full = full.expect("/dev/full");
+  let logs = capture_logs(|| {
+    fake.run(move |state| state.read_started_into("UTF8_STRING", full));
+    run_for(&mut event_loop, Duration::from_millis(100));
+  });
+  assert!(logs.contains("No space left on device"), "{logs}");
+  cx.owner().dispose();
+}
+
+#[test]
+fn past_64_unfinished_reads_the_oldest_is_dropped_and_finished_ones_dont_count() {
+  let text = long_text();
+  let (fake, mut event_loop, cx) = dragged_out(&text);
+  let oldest = ask_started(&fake, "UTF8_STRING");
+  let second = ask_started(&fake, "UTF8_STRING");
+  for _ in 0..64 {
+    let read = read_started(&fake, &mut event_loop, "UTF8_STRING");
+    assert_eq!(read.len(), text.len());
+  }
+  let logs = capture_logs(|| {
+    let _stuck: Vec<_> = (0..63).map(|_| ask_started(&fake, "UTF8_STRING")).collect();
+    run_for(&mut event_loop, Duration::from_millis(100));
+    let cut = read_all(&mut event_loop, oldest);
+    assert!(cut.len() < text.len(), "the oldest was let go");
+    let whole = read_all(&mut event_loop, second);
+    assert_eq!(whole.len(), text.len(), "the next oldest was kept");
+  });
+  assert_eq!(
+    logs.matches("unfinished clipboard reads").count(),
+    1,
+    "{logs}"
+  );
+  run_for(&mut event_loop, Duration::from_millis(30));
+  asleep_after(&mut event_loop);
+  cx.owner().dispose();
 }
 
 #[test]

@@ -239,7 +239,7 @@ impl Platform {
       let mut selection = Selection::default();
       match read {
         Received::Done(bytes) if text => {
-          selection.text = Some(String::from_utf8_lossy(&bytes).into_owned());
+          selection.text = Some(String::from_utf8_lossy_owned(bytes));
         }
         Received::Done(bytes) => selection.image = Some((kind, bytes)),
         Received::TooLarge if text => {

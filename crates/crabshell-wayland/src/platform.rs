@@ -1,5 +1,6 @@
 //! The event loop, and [`Platform`], the state every event reaches.
 
+use std::os::fd::RawFd;
 use std::time::{Duration, Instant};
 
 use calloop::timer::{TimeoutAction, Timer};
@@ -369,6 +370,9 @@ pub struct Platform {
   pub(crate) offered: Option<Offered>,
   /// The paste from the clipboard or the primary selection under way.
   pub(crate) pasting: Option<RegistrationToken>,
+  /// The reads by other programs still being written, oldest first, each
+  /// with its open pipe.
+  pub(crate) sending: Vec<(RawFd, RegistrationToken)>,
   /// The primary selection, which a middle click pastes.
   pub(crate) primary: Primary,
   /// The drag the shell started and the one over its windows.
@@ -563,6 +567,7 @@ impl Platform {
       data_devices: Vec::new(),
       offered: None,
       pasting: None,
+      sending: Vec::new(),
       primary,
       drags: Drags::default(),
       control: Control::default(),

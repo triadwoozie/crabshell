@@ -366,7 +366,7 @@ impl Platform {
       platform.drags.dropping = None;
       done(&offer, true);
       let content = match read {
-        Received::Done(bytes) => content(mime, &bytes),
+        Received::Done(bytes) => content(mime, bytes),
         Received::TooLarge => {
           tracing::warn!(bytes = cap, mime, "a drop held too much; dropped nothing");
           None
@@ -408,8 +408,8 @@ fn uri_list(uris: &[String]) -> Vec<u8> {
 
 /// What `bytes` read as `mime` hold: a URI list's lines, skipping
 /// comments and blank ones, or text. Nothing, for none.
-pub(crate) fn content(mime: &str, bytes: &[u8]) -> Option<DragContent> {
-  let text = String::from_utf8_lossy(bytes);
+fn content(mime: &str, bytes: Vec<u8>) -> Option<DragContent> {
+  let text = String::from_utf8_lossy_owned(bytes);
   if mime == URI_LIST {
     let uris: Vec<String> = text
       .lines()
@@ -419,5 +419,5 @@ pub(crate) fn content(mime: &str, bytes: &[u8]) -> Option<DragContent> {
       .collect();
     return (!uris.is_empty()).then_some(DragContent::Uris(uris));
   }
-  (!text.is_empty()).then(|| DragContent::Text(text.into_owned()))
+  (!text.is_empty()).then_some(DragContent::Text(text))
 }
