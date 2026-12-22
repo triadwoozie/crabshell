@@ -215,6 +215,7 @@ dependencies = [
  "frus-cosmic-text",
  "jiff",
  "png",
+ "rustix",
  "serde",
  "serde_json",
  "signal-hook",

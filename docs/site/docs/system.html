@@ -297,7 +297,8 @@ run.extend(entry.command.iter().cloned());</code></pre>
           <code>sin</code>, <code>cos</code>, <code>tan</code>, <code>ln</code>,
           <code>log</code>, <code>log2</code>, <code>floor</code>,
           <code>ceil</code>, <code>round</code>, <code>min</code>,
-          <code>max</code> and <code>pow</code>. Only a finite result counts.
+          <code>max</code> and <code>pow</code>. Only a finite result counts,
+          and queries over 4 KiB give <code>None</code>.
         </p>
         <p>
           A <code>Calculation</code> has <code>value</code>, the

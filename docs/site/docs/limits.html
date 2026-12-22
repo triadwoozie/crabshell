@@ -368,6 +368,17 @@
             </tr>
             <tr>
               <td>
+                <a href="system.html#session-state"
+                  ><code>cx.session_state</code></a
+                >
+              </td>
+              <td>
+                A 16 MiB regular reload handoff file; a larger or non-regular
+                file is skipped and the shell starts fresh
+              </td>
+            </tr>
+            <tr>
+              <td>
                 <a href="system.html#saved-state"
                   ><code>cx.saved_state</code></a
                 >
@@ -401,8 +412,17 @@
             <tr>
               <td><a href="system.html#ipc">IPC</a></td>
               <td>
-                64 KiB a request, 1 MiB a reply, 16 connections open at once
+                64 KiB a request (at most 64 KiB more drained past the cap), 1
+                MiB a reply, 16 connections open at once
               </td>
+            </tr>
+            <tr>
+              <td>
+                <a href="system.html#calculator"
+                  ><code>Calculation::parse</code></a
+                >
+              </td>
+              <td>Queries up to 4 KiB and 64 nesting levels</td>
             </tr>
             <tr>
               <td><a href="services.html#sounds">Sounds</a></td>

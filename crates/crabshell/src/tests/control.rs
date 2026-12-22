@@ -47,11 +47,34 @@ fn commands_reach_the_shell_and_anything_else_is_skipped() {
   );
   assert!(logs.contains("save"), "{logs}");
 
-  // The supervisor hangs up: the shell stops listening and runs on.
+  // The supervisor hangs up: the shell stops listening and runs on alone.
   drop(supervisor);
   let logs = capture_logs(|| run(&mut event_loop));
   assert!(logs.contains("the supervisor hung up"), "{logs}");
-  assert_eq!(heard.borrow().len(), 3);
+  assert_eq!(
+    *heard.borrow(),
+    [
+      Command::Handoff,
+      Command::Exit,
+      Command::Alone,
+      Command::Alone
+    ]
+  );
+}
+
+#[test]
+fn supervisor_hangup_before_alone_still_tells_the_shell_to_run_alone() {
+  let mut event_loop = calloop::EventLoop::try_new().expect("a loop");
+  let (supervisor, shell) = UnixStream::pair().expect("a socket pair");
+  let heard = Rc::new(RefCell::new(Vec::new()));
+  let sink = Rc::clone(&heard);
+  control::listen(&event_loop.handle(), shell, move |command| {
+    sink.borrow_mut().push(command);
+  });
+  drop(supervisor);
+  let logs = capture_logs(|| run(&mut event_loop));
+  assert!(logs.contains("the supervisor hung up"), "{logs}");
+  assert_eq!(*heard.borrow(), [Command::Alone]);
 }
 
 #[test]

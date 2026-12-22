@@ -477,3 +477,28 @@ fn share_wallpaper_callers_compile_and_dispose_cleanly() {
   }
   assert_eq!(runtime.node_count(), before);
 }
+
+#[test]
+fn a_symlink_in_the_partial_files_place_is_never_written_through() {
+  let dirs = Dirs::new();
+  let runtime = Runtime::current();
+  let picture = dirs.picture("first.png", b"\x89PNG\r\n\x1a\n safe picture");
+  let elsewhere = dirs.0.join("elsewhere");
+  let partial = dirs
+    .cache()
+    .join(format!(".wallpaper.png.{}", std::process::id()));
+  std::os::unix::fs::symlink(&elsewhere, &partial).expect("a link");
+  let _cx = sharing(&runtime, dirs.cache(), picture);
+  until("the copy", || dirs.cache().join("wallpaper").exists());
+  assert!(
+    !elsewhere.exists(),
+    "nothing written through the partial symlink"
+  );
+  let copied = dirs.cache().join("wallpaper.png");
+  assert_eq!(
+    std::fs::read(&copied).expect("copied"),
+    b"\x89PNG\r\n\x1a\n safe picture"
+  );
+  let meta = std::fs::metadata(&copied).expect("copied");
+  assert_eq!(meta.permissions().mode() & 0o777, 0o640);
+}

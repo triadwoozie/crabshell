@@ -157,6 +157,10 @@ impl Persisted {
 /// The largest state file `cx.saved_state` reads or writes.
 pub(crate) const MAX_STORED: u64 = 1024 * 1024;
 
+/// The largest reload handoff file `cx.session_state` reads, matching
+/// the notification handoff cap.
+pub(crate) const MAX_SESSION: u64 = 16 * 1024 * 1024;
+
 /// Runs a closure on the loop's thread soon.
 type Later = dyn Fn(Box<dyn FnOnce()>);
 
@@ -402,18 +406,68 @@ pub(crate) fn state_file() -> Option<PathBuf> {
 
 /// The values the last shell saved in `path`, which is then removed, so a
 /// shell started later, as after a crash, starts fresh. A file that is
-/// missing gives none; one that doesn't parse is logged.
+/// missing gives none; one that isn't a regular file, is over
+/// [`MAX_SESSION`] or doesn't parse is logged.
 pub(crate) fn load(path: &Path) -> Map<String, Value> {
-  let text = match std::fs::read_to_string(path) {
-    Ok(text) => text,
-    Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Map::new(),
+  use rustix::fs::{Mode, OFlags};
+
+  // Nonblocking and no-follow so a symlink or FIFO can't be followed or
+  // block startup before we inspect the opened descriptor.
+  let flags =
+    OFlags::RDONLY | OFlags::NONBLOCK | OFlags::NOFOLLOW | OFlags::NOCTTY | OFlags::CLOEXEC;
+  let file = match rustix::fs::open(path, flags, Mode::empty()) {
+    Ok(fd) => std::fs::File::from(fd),
+    Err(rustix::io::Errno::NOENT) => return Map::new(),
+    Err(rustix::io::Errno::LOOP) => {
+      tracing::warn!(
+        path = %path.display(),
+        "can't read the saved values: it isn't a regular file"
+      );
+      return Map::new();
+    }
+    Err(error) => {
+      let error = std::io::Error::from(error);
+      tracing::warn!(path = %path.display(), %error, "can't read the saved values");
+      return Map::new();
+    }
+  };
+  let meta = match file.metadata() {
+    Ok(meta) => meta,
     Err(error) => {
       tracing::warn!(path = %path.display(), %error, "can't read the saved values");
       return Map::new();
     }
   };
+  if !meta.is_file() {
+    tracing::warn!(
+      path = %path.display(),
+      "can't read the saved values: it isn't a regular file"
+    );
+    return Map::new();
+  }
+  if meta.len() > MAX_SESSION {
+    let _ = std::fs::remove_file(path);
+    tracing::warn!(
+      path = %path.display(),
+      "the saved values are over {MAX_SESSION} bytes"
+    );
+    return Map::new();
+  }
+  let mut bytes = Vec::new();
+  let read = file.take(MAX_SESSION + 1).read_to_end(&mut bytes);
   let _ = std::fs::remove_file(path);
-  match serde_json::from_str(&text) {
+  if let Err(error) = read {
+    tracing::warn!(path = %path.display(), %error, "can't read the saved values");
+    return Map::new();
+  }
+  if bytes.len() as u64 > MAX_SESSION {
+    tracing::warn!(
+      path = %path.display(),
+      "the saved values are over {MAX_SESSION} bytes"
+    );
+    return Map::new();
+  }
+  match serde_json::from_slice(&bytes) {
     Ok(values) => values,
     Err(error) => {
       tracing::warn!(path = %path.display(), %error, "the saved values don't parse");

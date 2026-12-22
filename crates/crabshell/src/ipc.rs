@@ -38,6 +38,9 @@ pub(crate) const TIMEOUT: Duration = Duration::from_millis(400);
 const BACK_OFF: Duration = Duration::from_secs(1);
 const MAX_NAME: usize = 64;
 const MAX_REQUEST: usize = 64 * 1024;
+/// Excess bytes drained from an oversized request before replying and
+/// closing, so a client without a newline can't hold the loop.
+const MAX_DRAIN: usize = MAX_REQUEST;
 const MAX_REPLY: usize = 1024 * 1024;
 const MAX_CONNECTIONS: usize = 16;
 
@@ -362,7 +365,7 @@ impl<D: 'static> Ipc<D> {
     // request is on its way.
     let source = Generic::new(stream, Interest::BOTH, Mode::Edge);
     let inserted = handle.insert_source(source, move |_, stream, _| {
-      if connection.serve(&ipc, stream) {
+      if connection.serve(&ipc, &**stream) {
         return Ok(PostAction::Continue);
       }
       held.socket.take();
@@ -444,6 +447,11 @@ impl<D: 'static> Ipc<D> {
     }
     answer
   }
+
+  #[cfg(test)]
+  pub(crate) fn serve_once(&self, stream: impl Read + Write) -> bool {
+    Connection::default().serve(self, stream)
+  }
 }
 
 impl<D> Ipc<D> {
@@ -470,6 +478,8 @@ impl<D> Drop for Ipc<D> {
 #[derive(Default)]
 struct Connection {
   request: Vec<u8>,
+  oversized: bool,
+  drained: usize,
   reply: Vec<u8>,
   written: usize,
 }
@@ -477,21 +487,29 @@ struct Connection {
 impl Connection {
   /// Reads, answers and writes what the socket allows. `false` once the
   /// connection is done.
-  fn serve<D: 'static>(&mut self, ipc: &Ipc<D>, mut stream: &UnixStream) -> bool {
+  fn serve<D: 'static>(&mut self, ipc: &Ipc<D>, mut stream: impl Read + Write) -> bool {
     if self.reply.is_empty() {
       let mut chunk = [0_u8; 4096];
       let request = loop {
         match stream.read(&mut chunk) {
-          Ok(0) if self.request.is_empty() => return false,
+          Ok(0) if self.request.is_empty() && !self.oversized => return false,
           Ok(0) => break std::mem::take(&mut self.request),
           Ok(read) => {
             let end = chunk[..read].iter().position(|&byte| byte == b'\n');
-            // Past the limit the rest is read and dropped: closing with
-            // it unread would reset the connection before the error.
-            if self.request.len() <= MAX_REQUEST {
-              self
-                .request
-                .extend_from_slice(&chunk[..end.unwrap_or(read)]);
+            let body = end.unwrap_or(read);
+            if !self.oversized && self.request.len() + body <= MAX_REQUEST {
+              self.request.extend_from_slice(&chunk[..body]);
+            } else {
+              if !self.oversized {
+                self.oversized = true;
+                self.request.clear();
+              }
+              // Drain a bounded tail so a moderately oversized request
+              // gets the error instead of a reset without stalling the loop.
+              self.drained = self.drained.saturating_add(read);
+              if self.drained >= MAX_DRAIN {
+                break Vec::new();
+              }
             }
             if end.is_some() {
               break std::mem::take(&mut self.request);
@@ -502,7 +520,7 @@ impl Connection {
           Err(_) => return false,
         }
       };
-      self.reply = reply(if request.len() > MAX_REQUEST {
+      self.reply = reply(if self.oversized {
         Err(format!("the request is over {} KiB", MAX_REQUEST / 1024))
       } else {
         ipc.answer(&request)
@@ -510,6 +528,7 @@ impl Connection {
     }
     while self.written < self.reply.len() {
       match stream.write(&self.reply[self.written..]) {
+        Ok(0) => return false,
         Ok(written) => self.written += written,
         Err(error) if error.kind() == ErrorKind::WouldBlock => return true,
         Err(error) if error.kind() == ErrorKind::Interrupted => {}

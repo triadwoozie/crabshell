@@ -299,6 +299,94 @@ fn unknown_names_bad_requests_and_oversize_ones_get_errors() {
 }
 
 #[test]
+fn an_oversized_request_without_a_newline_stops_draining_and_closes() {
+  let mut server = server("drain-cap");
+  server.register("bar", "hide", says("hidden"));
+  let mut client = server.connect();
+  let filler = vec![b'x'; 4096];
+  let started = Instant::now();
+  let mut reply = Vec::new();
+  let mut chunk = [0_u8; 4096];
+  let mut sent = 0;
+  let closed = 'outer: loop {
+    if sent < 256 * 1024 {
+      match client.write(&filler) {
+        Ok(n) if n > 0 => sent += n,
+        Ok(_) => {}
+        Err(error) if error.kind() == ErrorKind::WouldBlock => {}
+        Err(_) => {}
+      }
+    }
+    server.turn();
+    loop {
+      match client.read(&mut chunk) {
+        Ok(0) => break 'outer true,
+        Ok(read) => reply.extend_from_slice(&chunk[..read]),
+        Err(error) if error.kind() == ErrorKind::WouldBlock => break,
+        Err(error) if error.kind() == ErrorKind::ConnectionReset => break 'outer true,
+        Err(error) => panic!("unexpected read error: {error}"),
+      }
+    }
+    if started.elapsed() >= ipc::TIMEOUT {
+      break false;
+    }
+  };
+  assert!(
+    closed && started.elapsed() < ipc::TIMEOUT,
+    "connection stayed open for {:?}",
+    started.elapsed()
+  );
+  assert_eq!(
+    String::from_utf8(reply).expect("UTF-8"),
+    error("the request is over 64 KiB")
+  );
+  assert_eq!(server.ipc.open.get(), 0, "its slot is free again");
+  assert_eq!(
+    server.ask(&call("bar", "hide")),
+    ok("hidden"),
+    "still answering"
+  );
+}
+
+#[test]
+fn a_zero_byte_reply_write_closes_instead_of_spinning() {
+  struct ZeroWrite {
+    input: Vec<u8>,
+    pos: usize,
+    writes: usize,
+  }
+  impl Read for ZeroWrite {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+      let rest = &self.input[self.pos..];
+      let n = rest.len().min(buf.len());
+      buf[..n].copy_from_slice(&rest[..n]);
+      self.pos += n;
+      Ok(n)
+    }
+  }
+  impl Write for ZeroWrite {
+    fn write(&mut self, _buf: &[u8]) -> std::io::Result<usize> {
+      self.writes += 1;
+      assert!(self.writes <= 1, "spun on Ok(0) write");
+      Ok(0)
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+      Ok(())
+    }
+  }
+
+  let server = server("zero-write");
+  server.register("bar", "hide", says("hidden"));
+  let mut stream = ZeroWrite {
+    input: call("bar", "hide").into_bytes(),
+    pos: 0,
+    writes: 0,
+  };
+  assert!(!server.ipc.serve_once(&mut stream));
+  assert_eq!(stream.writes, 1);
+}
+
+#[test]
 fn a_reply_bigger_than_the_socket_takes_is_written_as_it_drains_and_cut_at_1_mib() {
   let mut server = server("big");
   // One byte, then two-byte characters: 1 MiB falls inside one.

@@ -96,6 +96,18 @@ fn deep_nesting_stops_at_the_cap_instead_of_overflowing_the_stack() {
 }
 
 #[test]
+fn queries_past_the_length_cap_give_nothing() {
+  // 1 + 0 repeated to hit 4096 bytes exactly vs 4097 bytes.
+  let at_cap = format!("10{}", "+0".repeat(2047));
+  assert_eq!(at_cap.len(), 4096);
+  assert_eq!(text(&at_cap).as_deref(), Some("10"));
+
+  let over_cap = format!("1{}", "+0".repeat(2048));
+  assert_eq!(over_cap.len(), 4097);
+  assert_eq!(Calculation::parse(&over_cap), None);
+}
+
+#[test]
 fn it_formats_the_result_for_a_row() {
   let calculation = Calculation::parse(" = 1920 * 0.75 ").expect("math");
   assert_eq!(calculation.value, 1440.0);

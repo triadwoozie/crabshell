@@ -26,6 +26,8 @@ crabshell-ui.workspace = true
 crabshell-wayland.workspace = true
 # Re-exported: `cx.clock()` hands out a `jiff::Zoned`.
 jiff.workspace = true
+# Nonblocking no-follow open for `persist::load`.
+rustix.workspace = true
 # `cx.session_state` values, saved as JSON across a reload.
 serde.workspace = true
 serde_json.workspace = true

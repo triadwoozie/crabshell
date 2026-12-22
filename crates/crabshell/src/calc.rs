@@ -7,6 +7,10 @@ use std::f64::consts::{E, PI, TAU};
 /// can't overflow the stack.
 const MAX_DEPTH: usize = 64;
 
+/// Caps query length so a large paste into a launcher search field can't
+/// allocate or stall the main thread.
+const MAX_QUERY: usize = 4 * 1024;
+
 /// What a launcher's search field evaluates to, for a result row the
 /// launcher draws its own way.
 #[derive(Clone, Debug, PartialEq)]
@@ -37,6 +41,9 @@ impl Calculation {
   /// `tau`, and `sqrt`, `abs`, `sin`, `cos`, `tan`, `ln`, `log` (base 10),
   /// `log10`, `log2`, `floor`, `ceil`, `round`, `min`, `max` and `pow`.
   pub fn parse(query: &str) -> Option<Calculation> {
+    if query.len() > MAX_QUERY {
+      return None;
+    }
     let query = query.trim();
     let (forced, expression) = match query.strip_prefix('=') {
       Some(rest) => (true, rest.trim()),

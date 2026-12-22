@@ -188,6 +188,42 @@ fn the_file_is_written_whole_read_once_and_private() {
   let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn load_skips_oversized_and_non_regular_session_files() {
+  let dir = temp_dir("session-load-cap");
+  std::fs::create_dir_all(&*dir).expect("made");
+
+  // A symlink in place of state.json is skipped without following it.
+  let target = dir.join("target.json");
+  std::fs::write(&target, r#"{"clicks": 9}"#).expect("written");
+  let link = dir.join("link.json");
+  std::os::unix::fs::symlink(&target, &link).expect("a link");
+  let logs = capture_logs(|| assert_eq!(persist::load(&link), Map::new()));
+  assert!(logs.contains("regular file"), "{logs}");
+  assert!(target.exists(), "target left alone");
+
+  // A FIFO in place of state.json is skipped without blocking.
+  let fifo = dir.join("fifo.json");
+  rustix::fs::mknodat(
+    rustix::fs::CWD,
+    &fifo,
+    rustix::fs::FileType::Fifo,
+    rustix::fs::Mode::from_raw_mode(0o600),
+    0,
+  )
+  .expect("a fifo");
+  let logs = capture_logs(|| assert_eq!(persist::load(&fifo), Map::new()));
+  assert!(logs.contains("regular file"), "{logs}");
+
+  // A regular file past the cap is skipped, logged, and removed.
+  let big = dir.join("big.json");
+  let payload = format!(r#"{{"pad":"{}"}}"#, "x".repeat(16 * 1024 * 1024));
+  std::fs::write(&big, payload).expect("written");
+  let logs = capture_logs(|| assert_eq!(persist::load(&big), Map::new()));
+  assert!(logs.contains("over"), "{logs}");
+  assert!(!big.exists(), "oversized handoff file removed");
+}
+
 /// A [`Stored`] on `file` whose writes wait in the queue it returns, as
 /// they wait for the loop in a shell.
 fn stored(root: Owner, file: Option<PathBuf>) -> (Rc<Stored>, Rc<RefCell<Vec<Later>>>) {
