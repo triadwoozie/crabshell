@@ -129,11 +129,10 @@ fn a_blurred_picture_is_decoded_off_the_thread_and_a_failure_logged_once() {
 fn a_mask_takes_over_a_job_for_the_same_picture_and_it_is_decoded_once() {
   let mut scene = scene();
   let mask = fixture("disc.png").display().to_string().leak();
-  // A large blur first keeps the worker busy, so the second job waits.
-  let busy = Image::new(fixture("stripes.jpg"))
-    .width(1200)
-    .height(1200)
-    .blur(60.0);
+  let blurred = Image::new(fixture("stripes.jpg"))
+    .width(400)
+    .height(400)
+    .blur(30.0);
   let masked = Stack::new()
     .style(
       Style::new()
@@ -147,8 +146,10 @@ fn a_mask_takes_over_a_job_for_the_same_picture_and_it_is_decoded_once() {
         .height(300)
         .fit(Fit::Fill),
     );
-  let row = Row::new().align(Align::Start).child(busy).child(masked);
-  let window = scene.window(scene.panel().child(row), 1500.0, 1200.0);
+  let row = Row::new().align(Align::Start).child(blurred).child(masked);
+  let window = scene.window(scene.panel().child(row), 700.0, 400.0);
+  // The disc's job is still waiting when the mask is drawn.
+  scene.renderer.decoder().hold();
   scene.full(&window, 1.0);
   let (blurred, disc) = (image_id(&window, &[0, 0]), image_id(&window, &[0, 1, 0]));
   let mut taken: BTreeSet<u64> = scene.renderer.take_decoded().into_iter().collect();
@@ -156,6 +157,7 @@ fn a_mask_takes_over_a_job_for_the_same_picture_and_it_is_decoded_once() {
     taken.contains(&disc),
     "decoded by the mask, so ready at once"
   );
+  scene.renderer.decoder().release();
   while scene.renderer.decoding() {
     taken.extend(wait(&mut scene));
   }
@@ -232,13 +234,7 @@ fn while_a_new_size_decodes_the_last_picture_shown_is_stretched_to_the_box() {
 fn a_box_changing_size_while_it_waits_leaves_one_job() {
   let red = red_picture("sizes");
   let mut scene = scene();
-  // A large blur first keeps the worker busy, so the sizes wait.
-  let busy = Image::new(fixture("stripes.jpg"))
-    .width(400)
-    .height(400)
-    .blur(30.0);
-  let busy = scene.window(scene.panel().child(busy), 400.0, 400.0);
-  scene.full(&busy, 1.0);
+  scene.renderer.decoder().hold();
   let width = scene.cx.signal(300_u32);
   let window = resizing(&mut scene, &red, width);
   for step in 0..5 {
@@ -246,16 +242,13 @@ fn a_box_changing_size_while_it_waits_leaves_one_job() {
     scene.frame(&window);
     scene.full(&window, 1.0);
   }
+  scene.renderer.decoder().release();
   while scene.renderer.decoding() {
     wait(&mut scene);
   }
   idle(&scene);
   scene.renderer.take_decoded();
-  assert_eq!(
-    scene.renderer.decoded_off_thread(),
-    2,
-    "the blur and the last size"
-  );
+  assert_eq!(scene.renderer.decoded_off_thread(), 1, "only the last size");
   assert_eq!(scene.full(&window, 1.0).pixel(335, 150), [255, 0, 0, 255]);
 }
 
@@ -379,15 +372,7 @@ fn smaller_files_waiting_on_the_worker_decode_before_larger_ones() {
   let small = solid_picture("tiny-priority", [0, 0, 255, 255], 4);
 
   let mut scene = scene();
-  // First keep the worker busy on a large blur so both queued files wait together.
-  let busy = Image::new(fixture("stripes.jpg"))
-    .width(400)
-    .height(400)
-    .blur(30.0);
-  let busy_win = scene.window(scene.panel().child(busy), 400.0, 400.0);
-  scene.full(&busy_win, 1.0);
-  let busy_id = image_id(&busy_win, &[0]);
-
+  scene.renderer.decoder().hold();
   let row = Row::new()
     .align(Align::Start)
     .child(
@@ -405,24 +390,13 @@ fn smaller_files_waiting_on_the_worker_decode_before_larger_ones() {
   let window = scene.window(scene.panel().child(row), 600.0, 300.0);
   scene.full(&window, 1.0);
   let (big_id, small_id) = (image_id(&window, &[0, 0]), image_id(&window, &[0, 1]));
+  scene.renderer.decoder().release();
 
   let mut order = Vec::new();
   while scene.renderer.decoding() {
     order.extend(wait(&mut scene));
   }
-  let pos_small = order
-    .iter()
-    .position(|&id| id == small_id)
-    .expect("small decoded");
-  let pos_big = order
-    .iter()
-    .position(|&id| id == big_id)
-    .expect("big decoded");
-  assert!(order.contains(&busy_id));
-  assert!(
-    pos_small < pos_big,
-    "small file ({small_id}) should finish before large file ({big_id}); order={order:?}"
-  );
+  assert_eq!(order, [small_id, big_id], "the smaller file first");
 }
 
 #[test]

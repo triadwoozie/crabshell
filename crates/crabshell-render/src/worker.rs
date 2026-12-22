@@ -90,6 +90,20 @@ impl Worker {
     lock(&self.queue).running
   }
 
+  /// Leaves every job sent from now on waiting until [`release`](Self::release),
+  /// for tests.
+  #[cfg(test)]
+  pub(crate) fn hold(&mut self) {
+    lock(&self.queue).running = true;
+  }
+
+  /// Starts the jobs [`hold`](Self::hold) left waiting, for tests.
+  #[cfg(test)]
+  pub(crate) fn release(&mut self) {
+    let queue = Arc::clone(&self.queue);
+    std::thread::spawn(move || work(&queue));
+  }
+
   /// The jobs done since the last call.
   pub(crate) fn take(&mut self) -> Vec<Done> {
     std::mem::take(&mut lock(&self.queue).done)

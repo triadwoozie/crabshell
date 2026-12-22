@@ -1,33 +1,51 @@
 name: ci
 
+# Nothing the Rust jobs build or test reads these. docs/design.md isn't here:
+# a CLI test compares the config template with it. docs.yml checks every push.
 on:
   push:
     branches: [main]
+    paths-ignore: &docs
+      - "*.md"
+      - "LICENSE-*"
+      - .gitignore
+      - .github/ISSUE_TEMPLATE/**
+      - docs/build-search.mjs
+      - docs/crates/**
+      - docs/site/**
   pull_request:
+    paths-ignore: *docs
+
+permissions:
+  contents: read
+
+# A new push to a pull request stops its older run. Runs on main all finish.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+env:
+  # Panics still name their file and line, and test builds take a third less.
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+  # The drawing tests are the only ones held up by the CPU.
+  OPTIMIZE_RENDER: profile.dev.package.crabshell-render.opt-level=1
 
 jobs:
-  check:
+  lint:
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          fetch-depth: 0
-      - name: Check docs links and search index
-        run: |
-          node docs/build-search.mjs
-          git diff --exit-code -- docs/site/search.js
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           components: rustfmt, clippy
+      # Only main's caches can be reused by every branch, and GitHub keeps 10 GB.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-      # dbus-daemon and /usr/share/zoneinfo are for the clock's tests
-      - name: Install fontconfig, fonts, dbus and tzdata
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends pkg-config libfontconfig1-dev fonts-dejavu-core fonts-noto-color-emoji dbus tzdata
-      - name: Install libpulse for audio, libxkbcommon for the keyboard, libpam for passwords and ffmpeg for Video tests
-        run: sudo apt-get install -y --no-install-recommends libpulse-dev libxkbcommon-dev libpam0g-dev ffmpeg
-      - uses: ./.github/actions/setup-fonts
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - uses: ./.github/actions/apt-install
+        with:
+          packages: pkg-config libfontconfig1-dev libpulse-dev libxkbcommon-dev libpam0g-dev
       - name: Check dependency licenses and advisories against deny.toml
         run: |
           cargo install --locked cargo-deny@0.20.2
@@ -35,7 +53,50 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo clippy -p crabshell-render -p crabshell-wayland -p crabshell --all-targets --features gpu -- -D warnings
-      - run: cargo test --workspace
+
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      # dbus-daemon and /usr/share/zoneinfo are for the clock's tests,
+      # and ffmpeg for Video's.
+      - uses: ./.github/actions/apt-install
+        with:
+          packages: >-
+            pkg-config libfontconfig1-dev fonts-dejavu-core fonts-noto-color-emoji
+            dbus tzdata libpulse-dev libxkbcommon-dev libpam0g-dev ffmpeg
+      - uses: ./.github/actions/setup-fonts
+      # Most of the services' and CLI's tests wait on timers and programs, so
+      # more run at once than there are CPUs.
+      - run: cargo test --workspace --config "$OPTIMIZE_RENDER" -- --test-threads=12
+      # A golden that doesn't match leaves the picture it drew here
+      - if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: golden-failures
+          path: target/golden-failures
+          if-no-files-found: ignore
+
+  api:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          # The latest release's tag and sources are what the APIs are checked against.
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - uses: ./.github/actions/apt-install
+        with:
+          packages: pkg-config libfontconfig1-dev libpulse-dev libxkbcommon-dev libpam0g-dev
       - name: Find the latest stable release
         id: stable
         run: |
@@ -50,9 +111,22 @@ jobs:
           exclude: crabshell-cli
           feature-group: default-features
           version: "0.52.0"
+      # The check leaves the release's sources here, and the next one would find
+      # every crate twice.
+      - run: rm -rf semver-checks
+      - name: Check GPU public APIs against the latest stable release
+        uses: obi1kenobi/cargo-semver-checks-action@ca1782ea2c032f531b2c3fc696c447fa4962536d # v2.10
+        with:
+          baseline-rev: ${{ steps.stable.outputs.tag }}
+          release-type: minor
+          exclude: crabshell-cli
+          feature-group: all-features
+          version: "0.52.0"
+          shared-key: gpu
       - name: Compile the standalone migration examples
         run: |
           set -eu
+          cargo fetch --locked
           port=$(mktemp -d)
           trap 'rm -rf "$port"' EXIT
           mkdir -p "$port/src/bin"
@@ -80,46 +154,34 @@ jobs:
               --target-dir target/desktops-check \
               --config "patch.crates-io.crabshell.path=\"$PWD/crates/crabshell\""
           done
-      # A golden that doesn't match leaves the picture it drew here
-      - if: failure()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: golden-failures
-          path: target/golden-failures
-          if-no-files-found: ignore
 
   gpu:
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          fetch-depth: 0
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-      - name: Install build deps and Lavapipe software Vulkan
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            pkg-config libfontconfig1-dev fonts-dejavu-core fonts-noto-color-emoji \
-            dbus tzdata libpulse-dev libxkbcommon-dev libpam0g-dev ffmpeg \
-            mesa-vulkan-drivers
-      - uses: ./.github/actions/setup-fonts
-      - name: Run GPU tests on Lavapipe
-        run: cargo test -p crabshell-render -p crabshell-wayland -p crabshell --features gpu -- --test-threads=1
-      - name: Find the latest stable release
-        id: stable
-        run: |
-          tag=$(git tag --sort=-v:refname | grep -E '^v[0-9]+[.][0-9]+[.][0-9]+$' | sed -n '1p')
-          test -n "$tag"
-          echo "tag=$tag" >> "$GITHUB_OUTPUT"
-      - name: Check GPU public APIs against the latest stable release
-        uses: obi1kenobi/cargo-semver-checks-action@ca1782ea2c032f531b2c3fc696c447fa4962536d # v2.10
         with:
-          baseline-rev: ${{ steps.stable.outputs.tag }}
-          release-type: minor
-          exclude: crabshell-cli
-          feature-group: all-features
-          version: "0.52.0"
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      # mesa-vulkan-drivers has Lavapipe, a Vulkan device on the CPU.
+      - uses: ./.github/actions/apt-install
+        with:
+          packages: >-
+            pkg-config libfontconfig1-dev fonts-dejavu-core fonts-noto-color-emoji
+            dbus tzdata libpulse-dev libxkbcommon-dev libpam0g-dev mesa-vulkan-drivers
+      - uses: ./.github/actions/setup-fonts
+      # The second step skips exactly the names the first one runs.
+      - name: Run the tests that open a GPU device, one at a time
+        run: >-
+          cargo test -p crabshell-render -p crabshell-wayland -p crabshell --features gpu
+          --config "$OPTIMIZE_RENDER" -- --test-threads=1
+          gpu device renderer looks:: sides::
+      - name: Run the other tests with the gpu feature on
+        run: >-
+          cargo test -p crabshell-render -p crabshell-wayland -p crabshell --features gpu
+          --config "$OPTIMIZE_RENDER" --
+          --skip gpu --skip device --skip renderer --skip looks:: --skip sides::
       - if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -128,11 +190,49 @@ jobs:
           if-no-files-found: ignore
 
   headless:
+    name: headless (${{ matrix.suite }})
     # Headless tests target Sway 1.12 / wlroots 0.20 (ext-workspace-v1,
     # ext-image-copy-capture-v1, xdg_popup.reposition); Ubuntu 24.04/26.04 ship
     # older Sway releases.
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - suite: platform
+            cache: platform
+            run: |
+              cargo test -p crabshell-wayland --test headless -- --ignored --test-threads=4
+              cargo test -p crabshell-services --lib sway::tests::headless -- --ignored --test-threads=1
+              cargo test -p crabshell --test headless --features gpu the_gpu_renderer_draws_a_bar_matches_cpu_pixels_and_sleeps_when_idle -- --ignored
+          # The shell's suite in two halves: the second skips exactly what the
+          # first runs. Each builds the examples it starts first, so tests side
+          # by side don't wait on Cargo's locks and miss their startup times.
+          - suite: shell-bar
+            cache: shell
+            run: |
+              cargo build -p crabshell --example counter --example bar
+              cargo build -p crabshell --release --example bar --example control --example motion
+              cargo test -p crabshell --test headless --no-run
+              # These two sleep for a minute each, so they run beside the others.
+              cargo test -p crabshell --test headless -- --ignored --test-threads=2 bar::an_idle_ &
+              idle=$!
+              cargo test -p crabshell --test headless -- --ignored --test-threads=2 --skip bar::an_idle_ bar:: motion_control:: || others=$?
+              wait "$idle"
+              exit "${others:-0}"
+          - suite: shell-rest
+            cache: shell
+            run: |
+              cargo build -p crabshell --example counter --example greeter --example hyprland
+              cargo build -p crabshell --release --example desktop --example overview --example notes --example dashboard
+              cargo test -p crabshell --test headless -- --ignored --test-threads=2 --skip bar:: --skip motion_control::
+          # RSS, first frame, idle wakeups and switch latency, with nothing beside them.
+          - suite: budgets
+            cache: budgets
+            run: |
+              cargo build -p crabshell --release --example counter --example bar
+              CRABSHELL_MEASURE=1 cargo test -p crabshell --test headless measure_the_counter_bar -- --ignored --nocapture
     container:
       image: archlinux:base-devel
       # --init reaps reparented child processes (lifecycle tests); --shm-size
@@ -147,7 +247,7 @@ jobs:
           pacman -Syu --noconfirm --needed \
             git curl unzip zstd ca-certificates rustup pkgconf procps-ng tzdata \
             fontconfig noto-fonts-emoji hicolor-icon-theme dbus glib2 \
-            libpulse libxkbcommon pam ffmpeg \
+            libpulse libxkbcommon pam \
             sway labwc grim wl-clipboard \
             pipewire pipewire-pulse vulkan-swrast
           # Arch's sway/labwc/pipewire binaries can carry cap_sys_nice, which Docker rejects with EPERM on exec.
@@ -165,29 +265,20 @@ jobs:
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
           prefix-key: v0-arch-headless
+          key: ${{ matrix.cache }}
       - uses: ./.github/actions/setup-fonts
         env:
           HOME: /home/tester
       - name: Hand workspace and toolchain ownership to non-root test user
         # Sway refuses to run as root.
         run: chown -R tester:tester "$GITHUB_WORKSPACE" /opt/cargo /opt/rustup /home/tester
-      - name: Run crabshell-wayland headless tests
-        run: runuser -u tester -- env -u SWAYSOCK HOME=/home/tester CARGO_HOME=/opt/cargo RUSTUP_HOME=/opt/rustup cargo test -p crabshell-wayland --test headless -- --ignored --test-threads=4
-      - name: Run crabshell-services Sway headless tests
-        run: runuser -u tester -- env -u SWAYSOCK HOME=/home/tester CARGO_HOME=/opt/cargo RUSTUP_HOME=/opt/rustup cargo test -p crabshell-services --lib sway::tests::headless -- --ignored --test-threads=1
-      - name: Prebuild crabshell examples before headless tests
-        # Prevents parallel headless tests from contending on Cargo locks and blowing startup-time assertions.
-        run: |
-          runuser -u tester -- env -u SWAYSOCK HOME=/home/tester CARGO_HOME=/opt/cargo RUSTUP_HOME=/opt/rustup cargo build -p crabshell --examples
-          runuser -u tester -- env -u SWAYSOCK HOME=/home/tester CARGO_HOME=/opt/cargo RUSTUP_HOME=/opt/rustup cargo build -p crabshell --release --examples
-      - name: Run crabshell headless tests
-        run: runuser -u tester -- env -u SWAYSOCK HOME=/home/tester CARGO_HOME=/opt/cargo RUSTUP_HOME=/opt/rustup cargo test -p crabshell --test headless -- --ignored --test-threads=2
-      - name: Run crabshell GPU headless test on Lavapipe
-        run: runuser -u tester -- env -u SWAYSOCK HOME=/home/tester CARGO_HOME=/opt/cargo RUSTUP_HOME=/opt/rustup cargo test -p crabshell --test headless --features gpu the_gpu_renderer_draws_a_bar_matches_cpu_pixels_and_sleeps_when_idle -- --ignored
-      - name: Run RSS, first-frame, idle-wakeup and switch-latency budget gates
-        run: runuser -u tester -- env -u SWAYSOCK HOME=/home/tester CARGO_HOME=/opt/cargo RUSTUP_HOME=/opt/rustup CRABSHELL_MEASURE=1 cargo test -p crabshell --test headless measure_the_counter_bar -- --ignored --nocapture
-      - if: always()
+      - name: Run the ${{ matrix.suite }} suite
+        env:
+          RUN: ${{ matrix.run }}
+        run: runuser -u tester -- env -u SWAYSOCK HOME=/home/tester bash -euxc "$RUN"
+      - if: always() && matrix.suite == 'budgets'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: headless-measurements
@@ -196,7 +287,7 @@ jobs:
       - if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: headless-golden-failures
+          name: headless-${{ matrix.suite }}-golden-failures
           path: |
             target/golden-failures
             target/tmp/headless/*.png

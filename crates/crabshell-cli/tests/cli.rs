@@ -1332,6 +1332,16 @@ fn forked_at(pid: u32) -> u128 {
   ticks * 10
 }
 
+/// Waits for `pid` to end. After an edit the new shell records its start
+/// while the old one is still exiting.
+fn wait_until_gone(pid: u32) {
+  let deadline = Instant::now() + Duration::from_secs(10);
+  while alive(pid) {
+    assert!(Instant::now() < deadline, "{pid} still runs");
+    std::thread::sleep(Duration::from_millis(20));
+  }
+}
+
 /// Waits up to `limit` for `needle` in the supervisor's log.
 fn wait_in_log(supervised: &common::Supervised, needle: &str, limit: Duration) {
   wait_in_log_times(supervised, needle, 1, limit);
@@ -2524,14 +2534,14 @@ fn use_reuses_cached_binary_when_switching_back() {
   )
   .expect("edit 1");
   let pid_b_edit1 = home.wait_for_starts_in(&records, 4, Duration::from_secs(60))[3].1;
-  assert!(!alive(pid_b1));
+  wait_until_gone(pid_b1);
   std::fs::write(
     home.config().join("src/main.rs"),
     format!("// theme B tweak 2\n{FAKE_SHELL}"),
   )
   .expect("edit 2");
   let pid_b_edit2 = home.wait_for_starts_in(&records, 5, Duration::from_secs(60))[4].1;
-  assert!(!alive(pid_b_edit1));
+  wait_until_gone(pid_b_edit1);
 
   let builds_before_cached_switches = count_lines(&count_file);
 

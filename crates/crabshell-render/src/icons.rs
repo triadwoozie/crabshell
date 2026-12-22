@@ -485,6 +485,12 @@ impl Icons {
     (self.decoded_off_thread, running)
   }
 
+  /// The worker, for tests to hold.
+  #[cfg(test)]
+  pub(crate) fn worker(&mut self) -> &mut Worker {
+    self.worker.as_mut().expect("it decodes off the thread")
+  }
+
   /// Decodes image files past [`SMALL_FILE`] or [`SMALL_PIXELS`], or
   /// blurred, on a worker thread from now on.
   pub(crate) fn decode_off_thread(&mut self) {

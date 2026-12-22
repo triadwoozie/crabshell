@@ -574,6 +574,12 @@ impl Renderer {
     self.icons.worker_work().0
   }
 
+  /// The decoding worker, for tests to hold.
+  #[cfg(test)]
+  pub(crate) fn decoder(&mut self) -> &mut crate::worker::Worker {
+    self.icons.worker()
+  }
+
   /// Whether the decoding thread runs, for tests.
   #[cfg(test)]
   pub(crate) fn decoder_running(&self) -> bool {
