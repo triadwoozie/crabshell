@@ -786,6 +786,63 @@ fn a_leaving_child_with_nothing_animating_goes_at_the_first_tick() {
 }
 
 #[test]
+fn a_leaving_child_with_a_delayed_animation_sleeps_off_the_clock() {
+  let mut h = Harness::new();
+  let items = h.cx.signal(vec![1]);
+  let delayed = SLIDE.delay(200);
+  let window = h.window(
+    h.panel().child(sliding_row(items, 10 * EXIT, delayed)),
+    400.0,
+    30.0,
+  );
+  let one = h.runtime.node_count();
+  items.set(vec![1, 2]);
+  h.frame(&window);
+  items.set(vec![1]);
+  h.frame(&window);
+  let start = Instant::now();
+  // First tick parks the delayed animation in ASLEEP; the watch must not
+  // keep the animation clock spinning while it waits for the delay.
+  assert!(!tick(&mut h, &window, start, 0));
+  assert!(!animating(), "clock sleeps during the delay");
+  assert!(next_timer().is_some(), "delay timer is armed");
+  fire_timers(start + Duration::from_millis(100));
+  assert!(!animating(), "still asleep before the delay ends");
+  assert_eq!(texts(&window), ["1", "2"]);
+
+  fire_timers(start + Duration::from_millis(200));
+  assert!(animating(), "woken when the delay ends");
+  tick(&mut h, &window, start, 200);
+  tick(&mut h, &window, start, 250);
+  assert_eq!(texts(&window), ["1", "2"]);
+  tick(&mut h, &window, start, 300);
+  assert!(!tick(&mut h, &window, start, 316), "the clock stops");
+  assert_eq!(texts(&window), ["1"]);
+  assert_eq!(h.runtime.node_count(), one);
+  assert_eq!(next_timer(), None);
+  assert!(!animating());
+}
+
+#[test]
+fn a_leaving_child_that_comes_back_drops_its_watch_immediately() {
+  let mut h = Harness::new();
+  let items = h.cx.signal(vec![1, 2]);
+  let seen = Seen::default();
+  let window = h.window(
+    h.panel()
+      .child(exiting_row(items, &seen, &Counter::default())),
+    400.0,
+    30.0,
+  );
+  items.set(vec![1]);
+  h.frame(&window);
+  assert!(animating(), "watch waits for a tick");
+  items.set(vec![1, 2]);
+  h.frame(&window);
+  assert!(!animating(), "disposed watch stops the clock immediately");
+}
+
+#[test]
 fn an_animation_that_starts_a_frame_late_still_holds_the_child() {
   let mut h = Harness::new();
   let items = h.cx.signal(vec![1, 2]);

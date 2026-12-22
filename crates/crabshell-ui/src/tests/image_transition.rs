@@ -382,13 +382,22 @@ fn a_transition_waits_at_its_start_while_its_new_picture_is_decoded() {
   crate::image_source_decoding(id, &file("b.png"));
   let start = Instant::now();
   let ms = Duration::from_millis;
+  // First tick parks the transition off the clock while decoding.
+  assert!(!advance_animations(start), "parks while decoding");
+  assert!(!animating(), "clock sleeps during decode");
+  assert_eq!(crate::image::parked_transitions(), 1);
   for at in [0, 50, 500] {
-    assert!(advance_animations(start + ms(at)), "it waits at {at} ms");
+    assert!(
+      !advance_animations(start + ms(at)),
+      "stays parked at {at} ms"
+    );
     let (_, leaving) = shown_at(&window, &[0, 0]);
-    assert_eq!(leaving.expect("still running").1, 0.0, "at its start");
+    assert_eq!(leaving.expect("still waiting").1, 0.0, "at its start");
   }
-  // The picture comes in: the clock starts at the next tick.
+  // The picture comes in: the clock resumes and starts at the next tick.
   assert!(window.repaint_image(id));
+  assert_eq!(crate::image::parked_transitions(), 0);
+  assert!(animating(), "resumed on repaint_image");
   assert!(advance_animations(start + ms(600)));
   assert!(advance_animations(start + ms(650)));
   let t = shown_at(&window, &[0, 0]).1.expect("still running").1;
@@ -404,4 +413,75 @@ fn a_transition_waits_at_its_start_while_its_new_picture_is_decoded() {
   assert!(!advance_animations(start + ms(1000)), "ran its time");
   drop(window);
   assert_eq!(crate::image::decoding_reports(), 0);
+}
+
+#[test]
+fn a_failed_source_clears_decoding_and_ends_a_parked_transition() {
+  let mut h = Harness::new();
+  let source = h.cx.signal(path("a.png"));
+  let image = Image::new(move || source.get())
+    .width(40)
+    .height(30)
+    .transition(ImageTransition::crossfade(LINEAR));
+  let window = h.window(h.panel().child(Row::new().child(image)), 100.0, 64.0);
+  let rect = rect_at(&window, &[0, 0]);
+  let id = match node_at(window.view().root(), &[0, 0]).content() {
+    Content::Image(image) => image.id,
+    _ => panic!("no image"),
+  };
+  source.set(path("broken.png"));
+  h.frame(&window);
+  crate::image_source_decoding(id, &file("broken.png"));
+  let start = Instant::now();
+  let ms = Duration::from_millis;
+  assert!(!advance_animations(start), "parks while decoding");
+  assert!(!animating());
+  window.take_damage();
+
+  // Failure for another source leaves the decode wait intact.
+  crate::image_source_failed(id, &file("other.png"));
+  assert!(!animating());
+
+  // Failure for the decoding source clears DECODING, wakes the parked
+  // transition, and ends it on the next tick.
+  crate::image_source_failed(id, &file("broken.png"));
+  assert_eq!(crate::image::decoding_reports(), 0);
+  assert!(animating());
+  assert!(!advance_animations(start + ms(20)));
+  assert_eq!(shown_at(&window, &[0, 0]), (path("broken.png"), None));
+  assert_eq!(window.take_damage(), vec![rect], "repainted once");
+  assert!(!animating());
+}
+
+#[test]
+fn a_replaced_or_dropped_delayed_transition_clears_its_timer_immediately() {
+  let mut h = Harness::new();
+  let source = h.cx.signal(path("a.png"));
+  let image =
+    Image::new(move || source.get()).transition(ImageTransition::crossfade(LINEAR.delay(200)));
+  let window = h.window(h.panel().child(Row::new().child(image)), 100.0, 64.0);
+  source.set(path("b.png"));
+  h.frame(&window);
+  let start = Instant::now();
+  assert!(!advance_animations(start), "parks in ASLEEP during delay");
+  assert!(crate::next_timer().is_some(), "delay timer armed");
+
+  // Going back to the old source cancels the sleeping delay immediately.
+  source.set(path("a.png"));
+  h.frame(&window);
+  assert!(!animating());
+  assert_eq!(crate::next_timer(), None, "stale delay timer cleared");
+
+  // Dropping the window while a delayed transition sleeps clears it too.
+  source.set(path("c.png"));
+  h.frame(&window);
+  assert!(!advance_animations(start + Duration::from_millis(10)));
+  assert!(crate::next_timer().is_some());
+  drop(window);
+  assert!(!animating());
+  assert_eq!(
+    crate::next_timer(),
+    None,
+    "dropped image clears delay timer"
+  );
 }

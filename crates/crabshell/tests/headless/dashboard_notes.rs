@@ -487,17 +487,32 @@ fn a_1080p_wallpaper_crossfade_holds_both_pictures_only_while_it_runs() {
 
   wallpaper.set(Some(second));
   let before = shell.platform().stats();
-  // The first frame decodes the new picture; the crossfade's own frames
-  // come after it.
+  // The first frame starts decoding the new picture and parks the crossfade
+  // off the animation clock until decode finishes; `image.leaving` stays
+  // `Some` across both the decode wait and the crossfade itself.
+  let crossfading = |platform: &mut Platform| {
+    platform.windows().any(|(_, window)| {
+      window.surface().namespace == "wallpaper"
+        && matches!(
+          window
+            .view()
+            .root()
+            .children()
+            .next()
+            .map(|node| node.content()),
+          Some(crabshell_ui::Content::Image(image)) if image.leaving.is_some()
+        )
+    })
+  };
   run_until(&mut shell, "the new picture's first frame", |platform| {
     platform.stats().commits > before.commits
   });
-  assert!(crabshell_ui::animating(), "the crossfade runs");
+  assert!(crossfading(shell.platform()), "the crossfade runs");
   let fading = shell.platform().stats();
   let mut both = own_rss_mib();
   // A debug build on a busy machine takes seconds to decode the picture.
   let deadline = Instant::now() + Duration::from_secs(60);
-  while crabshell_ui::animating() {
+  while crossfading(shell.platform()) || crabshell_ui::animating() {
     assert!(Instant::now() < deadline, "the crossfade never ended");
     shell
       .dispatch(Some(Duration::from_millis(20)))

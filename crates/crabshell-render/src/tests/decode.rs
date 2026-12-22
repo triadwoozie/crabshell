@@ -290,7 +290,11 @@ fn a_transition_waits_at_its_start_until_its_picture_comes_in() {
   let drawn = scene.full(&window, 1.0);
   assert_eq!(drawn.pixel(150, 150), [255, 0, 0, 255], "the old picture");
   for at in [50, 500] {
-    assert!(advance_animations(start + ms(at)), "it waits at {at} ms");
+    assert!(
+      !advance_animations(start + ms(at)),
+      "it sleeps off the clock while decoding at {at} ms"
+    );
+    assert!(!crabshell_ui::animating(), "clock sleeps during decode");
   }
   let leaving = |window: &Window| match super::node_at(window.view().root(), &[0, 0]).content() {
     Content::Image(image) => image.leaving.map(|(_, t)| t),

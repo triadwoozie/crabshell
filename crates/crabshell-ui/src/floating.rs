@@ -440,8 +440,9 @@ impl Window {
       .child()
       .named(path.to_string())
       .at(Rc::new(Anchor::default()));
-    // No `shown` says when a floating window is on the screen.
-    on_screen.add(cx.signal(true));
+    // Track whether the floating window's surface is actually shown.
+    let shown = cx.signal(false);
+    on_screen.add(shown);
     let owner = cx.owner();
     let on_close = cx.signal(window.on_close.take());
     let tree = Rc::new_cyclic(|this| {
@@ -453,7 +454,7 @@ impl Window {
         path,
       ))
     });
-    borrow(&tree).mount_floating(window, child, on_close, title_bar);
+    borrow(&tree).mount_floating(window, child, on_close, shown, title_bar);
     Window { tree, owner }
   }
 
@@ -592,8 +593,10 @@ impl Tree {
     window: FloatingWindow,
     child: Option<crate::widgets::Element>,
     on_close: Signal<Option<CloseHandler>>,
+    shown: Signal<bool>,
     title_bar: bool,
   ) {
+    self.surface.shown = Some(shown);
     self.floating = Some(FloatingState {
       title: String::new(),
       app_id: String::from(DEFAULT_NAMESPACE),

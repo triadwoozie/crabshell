@@ -1058,8 +1058,8 @@ pub(crate) fn start(label: Rc<str>, busy: Option<Busy>, step: Tick) {
 }
 
 /// Starts `step` with an optional `(generation, id)` tag so [`cancel_play`]
-/// can remove it from the clock immediately.
-fn start_tagged(
+/// or [`sweep_cancelled`] can remove it from the clock immediately.
+pub(crate) fn start_tagged(
   label: Rc<str>,
   busy: Option<Busy>,
   play: Option<(Rc<Cell<u64>>, u64)>,
@@ -1068,28 +1068,44 @@ fn start_tagged(
   RUNNING.with(|running| running.borrow_mut().push((label, busy, play, step)));
 }
 
+/// Immediately drops any running or sleeping steps whose play tag no longer
+/// matches, so pausing, replacing, or stopping an animation leaves
+/// `animating()` and `next_timer()` quiet right away with no extra wakeup.
+pub(crate) fn sweep_cancelled() {
+  let dropped: Vec<Running> = RUNNING
+    .try_with(|running| {
+      let mut running = running.borrow_mut();
+      if !running
+        .iter()
+        .any(|(_, _, play, _)| play.as_ref().is_some_and(|(cell, id)| cell.get() != *id))
+      {
+        return Vec::new();
+      }
+      let (gone, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut *running)
+        .into_iter()
+        .partition(|(_, _, play, _)| play.as_ref().is_some_and(|(cell, id)| cell.get() != *id));
+      *running = kept;
+      gone
+    })
+    .unwrap_or_default();
+  for (label, busy, _, step) in dropped {
+    drop(busy);
+    drop_isolated(&label, step);
+  }
+  sweep_asleep();
+  sweep_watches();
+  if !is_animating() {
+    let _ = LAST_TICK.try_with(|last| last.set(None));
+  }
+}
+
 /// Bumps `generation` and immediately drops any running or sleeping steps
 /// tagged with it, so pausing or stopping an animation leaves `animating()`
 /// false right away with no extra frame wakeup.
 fn cancel_play(generation: &Rc<Cell<u64>>) -> u64 {
   let next = generation.get().wrapping_add(1);
   generation.set(next);
-  let dropped: Vec<Running> = RUNNING.with(|running| {
-    let mut running = running.borrow_mut();
-    let (gone, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut *running)
-      .into_iter()
-      .partition(|(_, _, play, _)| play.as_ref().is_some_and(|(cell, id)| cell.get() != *id));
-    *running = kept;
-    gone
-  });
-  for (label, busy, _, step) in dropped {
-    drop(busy);
-    drop_isolated(&label, step);
-  }
-  sweep_asleep();
-  if !animating() {
-    LAST_TICK.with(|last| last.set(None));
-  }
+  sweep_cancelled();
   next
 }
 
@@ -1147,14 +1163,22 @@ pub(crate) fn rest(
 /// Frees the sleeping steps whose owner is gone or whose play was
 /// replaced, dropping them with the table released.
 fn sweep_asleep() {
-  let gone = ASLEEP.with(|asleep| {
-    let mut asleep = asleep.borrow_mut();
-    let (gone, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut *asleep)
-      .into_iter()
-      .partition(|sleeper| sleeper.nap.stale());
-    *asleep = kept;
-    gone
-  });
+  let stale = ASLEEP
+    .try_with(|asleep| asleep.borrow().iter().any(|sleeper| sleeper.nap.stale()))
+    .unwrap_or(false);
+  if !stale {
+    return;
+  }
+  let gone = ASLEEP
+    .try_with(|asleep| {
+      let mut asleep = asleep.borrow_mut();
+      let (gone, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut *asleep)
+        .into_iter()
+        .partition(|sleeper| sleeper.nap.stale());
+      *asleep = kept;
+      gone
+    })
+    .unwrap_or_default();
   for Sleeper {
     running: (label, busy, _, step),
     ..
@@ -1163,6 +1187,33 @@ fn sweep_asleep() {
     drop(busy);
     drop_isolated(&label, step);
   }
+}
+
+/// Drops watches whose exit owner has already been disposed, releasing the
+/// table borrow before dropping them.
+fn sweep_watches() {
+  let disposed = WATCHES
+    .try_with(|watches| {
+      watches
+        .borrow()
+        .iter()
+        .any(|watch| watch.owner.is_disposed())
+    })
+    .unwrap_or(false);
+  if !disposed {
+    return;
+  }
+  let gone: Vec<Watch> = WATCHES
+    .try_with(|watches| {
+      let mut watches = watches.borrow_mut();
+      let (gone, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut *watches)
+        .into_iter()
+        .partition(|watch| watch.owner.is_disposed());
+      *watches = kept;
+      gone
+    })
+    .unwrap_or_default();
+  drop(gone);
 }
 
 /// When the first sleeping step wakes, having freed the stale ones.
@@ -1233,11 +1284,41 @@ fn judge_watches() {
   });
 }
 
+/// Whether any step is actively on the clock or a live watch is ready to
+/// finish on the next tick. A live watch whose item still has a sleeping or
+/// parked animation (`running > 0`) stays quiet until that animation wakes
+/// or finishes.
+fn is_animating() -> bool {
+  RUNNING
+    .try_with(|running| !running.borrow().is_empty())
+    .unwrap_or(false)
+    || WATCHES
+      .try_with(|watches| {
+        watches
+          .borrow()
+          .iter()
+          .any(|watch| !watch.owner.is_disposed() && watch.activity.running.get() == 0)
+      })
+      .unwrap_or(false)
+}
+
+/// Restores `LAST_TICK` to `started` when a replacement animation starts
+/// immediately after `cancel_play` emptied the clock in the same turn.
+pub(crate) fn preserve_last_tick(started: Option<Instant>) {
+  if let Some(tick) = started {
+    LAST_TICK.with(|last| {
+      if last.get().is_none() {
+        last.set(Some(tick));
+      }
+    });
+  }
+}
+
 /// When an animation starting now should count from: the clock's last
 /// tick while it runs, so one that replaces another moves at the very
 /// next tick, or `None` when it is still, so the first tick is time 0.
 pub(crate) fn start_time() -> Option<Instant> {
-  if animating() {
+  if is_animating() {
     LAST_TICK.with(Cell::get)
   } else {
     None
@@ -1247,8 +1328,9 @@ pub(crate) fn start_time() -> Option<Instant> {
 /// Whether an animation is running, so the platform should advance the
 /// clock soon. `false` means nothing moves and nothing needs waking.
 pub fn animating() -> bool {
-  RUNNING.with(|running| !running.borrow().is_empty())
-    || WATCHES.with(|watches| !watches.borrow().is_empty())
+  sweep_asleep();
+  sweep_watches();
+  is_animating()
 }
 
 /// Advances every running animation to `now`, writing their values, and
@@ -1779,7 +1861,7 @@ impl Cx {
       }
       let Some(to) = guarded(&label, &mut target) else {
         broken = true;
-        generation.set(generation.get() + 1);
+        cancel_play(&generation);
         set_changed(running, false);
         return;
       };
@@ -1795,7 +1877,7 @@ impl Cx {
       } else {
         let Some(transition) = guarded(&label, || untrack(&*transition)) else {
           broken = true;
-          generation.set(generation.get() + 1);
+          cancel_play(&generation);
           set_changed(running, false);
           return;
         };
@@ -1805,8 +1887,10 @@ impl Cx {
       let Some(from) = untrack(|| value.try_get()) else {
         return;
       };
-      let current = generation.get() + 1;
-      generation.set(current);
+      // Capture before `cancel_play` clears `LAST_TICK`, so a replacement
+      // move still counts from the clock's last tick.
+      let started = start_time();
+      let current = cancel_play(&generation);
       let before = motion.borrow_mut().take();
       let moving = before.is_some() && transition.spring.is_some();
       // No time to take, or nowhere to go: the new value shows in this flush.
@@ -1835,13 +1919,20 @@ impl Cx {
         // A value whose numbers don't match moves from rest, by progress.
         if at.len() == goal.len() {
           let delay = Duration::from_millis(transition.delay.into());
-          *motion.borrow_mut() = Some(SpringMotion::new(spring, &at, &goal, delay, before));
+          let mut next_motion = SpringMotion::new(spring, &at, &goal, delay, before);
+          if next_motion.begun.is_none() {
+            next_motion.begun = started;
+          }
+          *motion.borrow_mut() = Some(next_motion);
           set_changed(running, true);
+          preserve_last_tick(started);
           let (motion, generation) = (Rc::clone(&motion), Rc::clone(&generation));
           let step_label = Rc::clone(&label);
-          start(
+          let tag = (Rc::clone(&generation), current);
+          start_tagged(
             Rc::clone(&label),
             activity.as_ref().map(Busy::new),
+            Some(tag),
             Box::new(move |now| {
               if generation.get() != current || untrack(|| value.try_with(|_| ())).is_none() {
                 return false;
@@ -1889,12 +1980,15 @@ impl Cx {
         }
       }
       set_changed(running, true);
+      preserve_last_tick(started);
       let generation = Rc::clone(&generation);
-      let mut started = start_time();
+      let mut started = started;
       let step_label = Rc::clone(&label);
-      start(
+      let tag = (Rc::clone(&generation), current);
+      start_tagged(
         Rc::clone(&label),
         activity.as_ref().map(Busy::new),
+        Some(tag),
         Box::new(move |now| {
           if generation.get() != current {
             return false;
@@ -2382,13 +2476,14 @@ impl<T: Animate> Player<T> {
 
   /// Stops the play on the clock where it is.
   fn stop(&self) {
-    self.generation.set(self.generation.get() + 1);
+    cancel_play(&self.generation);
     set_changed(self.running, false);
   }
 
   /// Stops the play and lands on the last step's target; a loop still
   /// wanted plays on from there.
   fn land(&self, looping: bool) {
+    let started = start_time();
     self.stop();
     // The steps and the clone are a config's own.
     guarded(&self.label, || {
@@ -2401,13 +2496,19 @@ impl<T: Animate> Player<T> {
       }
     });
     if looping && self.wanted.get() {
-      self.play(true);
+      self.play_from(true, started);
     }
   }
 
   /// Starts a play of the steps from where the value is, looping while
   /// `wanted` if `looping`.
   fn play(&self, looping: bool) {
+    self.play_from(looping, start_time());
+  }
+
+  /// Starts a play counting from `started`, captured before canceling any
+  /// previous play so a replacement still moves on the next tick.
+  fn play_from(&self, looping: bool, mut started: Option<Instant>) {
     self.stop();
     let label = Rc::clone(&self.label);
     // Read as each play starts, so a binding can pick the steps; the
@@ -2439,15 +2540,17 @@ impl<T: Animate> Player<T> {
       return;
     }
     set_changed(self.running, true);
+    preserve_last_tick(started);
     let current = self.generation.get();
     let (generation, wanted) = (Rc::clone(&self.generation), Rc::clone(&self.wanted));
     let (value, running, owner) = (self.value, self.running, self.owner);
     let step_label = Rc::clone(&label);
-    let mut started = start_time();
     let mut round = 0;
-    start(
+    let tag = (Rc::clone(&generation), current);
+    start_tagged(
       label,
       self.activity.as_ref().map(Busy::new),
+      Some(tag),
       Box::new(move |now| {
         if generation.get() != current {
           return false;

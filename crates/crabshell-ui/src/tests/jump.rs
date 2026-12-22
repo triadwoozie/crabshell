@@ -87,6 +87,7 @@ fn a_jump_mid_move_lands_on_the_target_and_stops_the_clock() {
   h.runtime.flush();
   assert_eq!(x.value().get(), 100.0);
   assert!(!x.running().get());
+  assert!(!animating(), "cancel_play drops the step immediately");
   assert!(!tick(start, 60), "the replaced move leaves the clock");
   assert_eq!(x.value().get(), 100.0);
 }
@@ -210,5 +211,43 @@ fn a_target_that_comes_back_before_the_value_moved_wakes_nothing() {
   target.set(0.0);
   h.runtime.flush();
   assert!(!x.running().get(), "the value is already there");
+  assert!(!animating(), "cancel_play stops the clock immediately");
   assert!(!advance_animations(Instant::now()));
+}
+
+#[test]
+fn a_sequence_stop_drops_its_step_immediately() {
+  let h = Harness::new();
+  let trigger = h.cx.signal(0_u32);
+  let seq = h.cx.sequence(
+    0.0_f32,
+    move || {
+      let n = trigger.get();
+      assert_ne!(n, 2, "trigger failure");
+      n
+    },
+    [Step::to(10.0, LINEAR)],
+  );
+  h.runtime.flush();
+  trigger.set(1);
+  h.runtime.flush();
+  assert!(animating());
+
+  // Jumping stops the sequence immediately without waiting for a tick.
+  seq.jump();
+  h.runtime.flush();
+  assert!(!seq.running().get());
+  assert!(!animating());
+
+  // A panicking trigger also drops the running play immediately.
+  trigger.set(3);
+  h.runtime.flush();
+  assert!(animating());
+  let logs = capture_logs(|| {
+    trigger.set(2);
+    h.runtime.flush();
+  });
+  assert!(logs.contains("trigger failure"), "{logs}");
+  assert!(!seq.running().get());
+  assert!(!animating());
 }

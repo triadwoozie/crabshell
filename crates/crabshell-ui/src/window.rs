@@ -692,8 +692,8 @@ impl Window {
     self.tree.borrow().surface.mapped
   }
 
-  /// The signal a panel was given with [`PanelWindow::shown`], which the
-  /// platform writes.
+  /// The signal a panel or floating window tracks whether it is shown
+  /// with, which the platform writes.
   pub fn shown_signal(&self) -> Option<Signal<bool>> {
     self.tree.borrow().surface.shown
   }

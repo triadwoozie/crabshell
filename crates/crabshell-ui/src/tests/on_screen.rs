@@ -74,11 +74,18 @@ fn a_disposed_window_stops_counting() {
 }
 
 #[test]
-fn a_floating_window_is_always_on_screen() {
+fn a_floating_window_counts_through_its_shown_signal() {
   let h = Harness::new();
   let scope = h.cx.counting_windows();
-  let _window = Window::floating(&scope, FloatingWindow::new());
+  let window = Window::floating(&scope, FloatingWindow::new());
+  let shown = window
+    .shown_signal()
+    .expect("a floating window gets a shown signal");
+  assert!(!scope.on_screen().get(), "not shown before a frame");
+  shown.set(true);
   assert!(scope.on_screen().get());
+  shown.set(false);
+  assert!(!scope.on_screen().get());
 }
 
 #[test]

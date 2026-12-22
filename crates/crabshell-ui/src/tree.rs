@@ -380,8 +380,9 @@ pub(crate) struct ImageNode {
   pub(crate) transition: ImageTransition,
   /// The picture a running transition leaves.
   pub(crate) leaving: Option<Leaving>,
-  /// How many transitions it has started, to tell the running one.
-  pub(crate) transitions: u64,
+  /// Shared play generation for the active transition, allocated lazily on
+  /// first transition so replaced or dropped delays cancel immediately.
+  pub(crate) play: Option<Rc<Cell<u64>>>,
   /// Whether it only loads its picture, from `Image::preload`.
   pub(crate) preload: bool,
 }
