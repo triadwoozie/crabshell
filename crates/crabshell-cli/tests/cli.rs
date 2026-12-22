@@ -828,6 +828,16 @@ fn a_shell_that_runs_60_s_is_kept_as_last_good() {
     std::fs::read(&last_good).expect("kept"),
     std::fs::read(&program).expect("built"),
   );
+  // Kept, it restarts as itself: last-good is the same program.
+  for start in 1..=3 {
+    let pid = home.starts()[start - 1].1;
+    let killed = Command::new("kill")
+      .args(["-KILL", &pid.to_string()])
+      .status();
+    assert!(killed.expect("kill runs").success());
+    let starts = home.wait_for_starts(start + 1, Duration::from_secs(20));
+    assert_eq!(starts[start].0, "build", "{starts:?}");
+  }
   supervised.signal("-TERM");
   let (code, log) = supervised.wait(Duration::from_secs(5));
   assert_eq!(code, Some(0), "{log}");
@@ -859,6 +869,37 @@ fn a_shell_is_kept_as_last_good_60_s_after_ready_not_after_its_start() {
   let (code, log) = supervised.wait(Duration::from_secs(5));
   assert_eq!(code, Some(0), "{log}");
   assert!(log.contains("the shell is ready"), "{log}");
+}
+
+/// The old shell turns healthy after a reload that failed: `last-good` is
+/// that shell and isn't taken for the newest build, which falls back to it.
+#[test]
+#[ignore = "waits 60 s"]
+fn an_old_shell_kept_after_a_failed_reload_is_a_fallback_for_the_new_build() {
+  let home = Home::new("run-healthy-old");
+  home.fake_config("stay");
+  let supervised = home.supervise();
+  let first = home.wait_for_starts(1, Duration::from_secs(60))[0].1;
+  let crash = "fn main() {\n  std::process::exit(3);";
+  home.edit(|code| code.replacen("fn main() {", crash, 1));
+  wait_in_log(
+    &supervised,
+    "so the old shell stays",
+    Duration::from_secs(60),
+  );
+  wait_in_log(&supervised, "its build is kept as", Duration::from_secs(90));
+  assert!(!home.0.join("cache/crabshell/last-good.key").exists());
+  let killed = Command::new("kill")
+    .args(["-KILL", &first.to_string()])
+    .status();
+  assert!(killed.expect("kill runs").success());
+  let starts = home.wait_for_starts(2, Duration::from_secs(20));
+  assert_eq!(starts.last().expect("a start").0, "last-good", "{starts:?}");
+  supervised.signal("-TERM");
+  let (code, log) = supervised.wait(Duration::from_secs(5));
+  assert_eq!(code, Some(0), "{log}");
+  // The old shell's crash, then two of the new build's three.
+  assert_eq!(log.matches("starting it again in").count(), 3, "{log}");
 }
 
 /// Crashes for over a minute, so a timer left from an earlier start would
@@ -2223,6 +2264,45 @@ fn use_backs_up_the_config_and_puts_the_new_one_in_its_place() {
   assert_eq!(read(backups[1].join("src/main.rs")), "fn main() {}");
 }
 
+/// `src` moves last, and a read-only one can't move, so everything else is
+/// already swapped when it fails.
+#[test]
+fn use_puts_the_old_config_back_when_the_swap_fails() {
+  use std::os::unix::fs::PermissionsExt;
+  let home = Home::new("use-rollback");
+  let config = home.config();
+  std::fs::create_dir_all(config.join("src")).expect("a config");
+  std::fs::write(config.join("Cargo.toml"), "[package]\n").expect("written");
+  std::fs::write(config.join("src/main.rs"), "// mine").expect("written");
+  std::fs::write(config.join("notes.txt"), "notes").expect("written");
+  let mode = |mode| {
+    std::fs::set_permissions(config.join("src"), std::fs::Permissions::from_mode(mode))
+      .expect("its mode");
+  };
+  mode(0o555);
+  let source = home.0.join("showcase");
+  fake_source(&source, "fn main() {}");
+  let done = home.run(&["use", source.to_str().expect("UTF-8")]);
+  mode(0o755);
+  let said = text(&done.stderr);
+  assert_eq!(done.status.code(), Some(1), "{said}");
+  assert!(said.contains("the config you had is in"), "{said}");
+  assert_eq!(read(config.join("Cargo.toml")), "[package]\n");
+  assert_eq!(read(config.join("src/main.rs")), "// mine");
+  assert_eq!(read(config.join("notes.txt")), "notes");
+  let mut left: Vec<_> = std::fs::read_dir(&config)
+    .expect("the config")
+    .flatten()
+    .map(|entry| entry.file_name())
+    .collect();
+  left.sort();
+  assert_eq!(
+    left,
+    ["Cargo.toml", "notes.txt", "src"],
+    "nothing left over"
+  );
+}
+
 #[test]
 fn use_puts_a_backup_named_by_its_path_back_whole() {
   let home = Home::new("use-backup-path");
@@ -2439,6 +2519,158 @@ fn an_edit_during_the_background_first_build_rebuilds() {
     log.contains("the config changed; building it"),
     "the edit during the background first build was missed: {log}"
   );
+}
+
+/// A running fake whose builds take 4 s more from now on, and one started
+/// by an edit.
+fn during_a_slow_rebuild(home: &Home) -> (common::Supervised, u32) {
+  home.fake_config("stay");
+  std::fs::write(
+    home.config().join("build.rs"),
+    "fn main() {\n  println!(\"cargo::rerun-if-changed=src/main.rs\");\n  \
+     if std::path::Path::new(\"slow-build\").exists() {\n    \
+     std::thread::sleep(std::time::Duration::from_secs(4));\n  }\n}\n",
+  )
+  .expect("a build script");
+  let supervised = home.supervise();
+  let first = home.wait_for_starts(1, Duration::from_secs(60))[0].1;
+  std::fs::write(home.config().join("slow-build"), "").expect("written");
+  home.edit(|code| code + "// one\n");
+  wait_in_log(
+    &supervised,
+    "the config changed; building it",
+    Duration::from_secs(10),
+  );
+  (supervised, first)
+}
+
+/// The supervisor stays awake to its shell and to signals while cargo runs.
+#[test]
+fn a_crash_and_a_stop_during_a_rebuild_dont_wait_for_it() {
+  let home = Home::new("crash-while-rebuilding");
+  let (supervised, first) = during_a_slow_rebuild(&home);
+  let killed = Command::new("kill")
+    .args(["-KILL", &first.to_string()])
+    .status();
+  assert!(killed.expect("kill runs").success());
+  let starts = home.wait_for_starts(2, Duration::from_secs(60));
+  assert_eq!(starts.len(), 2, "{starts:?}");
+  let built = "the build took";
+  assert_eq!(supervised.log().matches(built).count(), 1, "still building");
+  supervised.signal("-TERM");
+  let (code, log) = supervised.wait(Duration::from_secs(2));
+  assert_eq!(code, Some(0), "{log}");
+  assert_eq!(log.matches(built).count(), 1, "stopped mid-build: {log}");
+}
+
+/// An edit saved just before `crabshell use` asks is built first, so its
+/// outcome isn't taken for the switch's.
+#[test]
+fn a_report_asked_right_after_an_edit_is_for_the_build_after_it() {
+  let home = Home::new("report-after-edit");
+  home.fake_config("stay");
+  let supervised = home.supervise();
+  home.wait_for_starts(1, Duration::from_secs(60));
+  // The first build is cached once the shell is up; an edit before would
+  // keep it out.
+  let cached = || {
+    let bins = std::fs::read_dir(home.0.join("cache/crabshell/bins"));
+    bins.is_ok_and(|bins| {
+      bins
+        .flatten()
+        .any(|bin| !bin.file_name().to_string_lossy().starts_with('.'))
+    })
+  };
+  let deadline = Instant::now() + Duration::from_secs(20);
+  while !cached() {
+    assert!(Instant::now() < deadline, "{}", supervised.log());
+    std::thread::sleep(Duration::from_millis(20));
+  }
+  home.edit(|code| code + "fn broken() {\n");
+  let waiting = ask_for_the_build(&home, &supervised);
+  let log = supervised.log();
+  assert!(log.contains("the running shell stays"), "{log}");
+  home.edit(|code| code.replace("fn broken() {\n", "// fixed\n"));
+  assert_eq!(outcome(waiting), "reloaded\n");
+  // Back to the first build, which the binary cache has: no cargo runs.
+  home.edit(|code| code.replace("// fixed\n", ""));
+  let waiting = ask_for_the_build(&home, &supervised);
+  let log = supervised.log();
+  assert!(log.contains("(from cache)"), "{log}");
+  drop(waiting);
+  supervised.signal("-TERM");
+  let (code, log) = supervised.wait(Duration::from_secs(5));
+  assert_eq!(code, Some(0), "{log}");
+}
+
+/// A lockfile edited mid-build is taken for cargo's own write, so what was
+/// built before it must not be cached for it.
+#[test]
+fn a_lockfile_edited_during_the_first_build_doesnt_get_its_binary() {
+  let home = Home::new("lock-while-building");
+  home.fake_config("stay");
+  // The wrapper runs cargo, then waits for the edit and touches the program,
+  // as if cargo had linked it after the edit.
+  let lock = home.config().join("Cargo.lock");
+  let made = Command::new("cargo")
+    .args(["generate-lockfile", "--offline"])
+    .current_dir(home.config())
+    .status();
+  assert!(made.expect("cargo runs").success());
+  let cargo = home.0.join("slow-cargo");
+  write_program(
+    &cargo,
+    &format!(
+      "#!/bin/sh\ncargo \"$@\" || exit\ntouch '{0}/built'\n\
+       while [ ! -e '{0}/edited' ]; do sleep 0.05; done\ntouch '{1}'\n",
+      home.0.display(),
+      home
+        .0
+        .join("cache/crabshell/target/debug/fake-shell")
+        .display()
+    ),
+  );
+  let mut run = home.command(&["run"], home.0.join("config").to_str().expect("UTF-8"));
+  run.env("CARGO", &cargo);
+  let supervised = home.spawn_supervisor(run);
+  let deadline = Instant::now() + Duration::from_secs(60);
+  while !home.0.join("built").exists() {
+    assert!(Instant::now() < deadline, "{}", supervised.log());
+    std::thread::sleep(Duration::from_millis(20));
+  }
+  let edited = std::fs::read_to_string(&lock).expect("the lock") + "\n# edited\n";
+  std::fs::write(&lock, edited).expect("written");
+  std::fs::write(home.0.join("edited"), "").expect("written");
+  home.wait_for_starts(1, Duration::from_secs(60));
+  std::thread::sleep(Duration::from_millis(300));
+  let bins = home.0.join("cache/crabshell/bins");
+  assert!(!bins.exists(), "the old program is kept under the new lock");
+  supervised.signal("-TERM");
+  let (code, log) = supervised.wait(Duration::from_secs(5));
+  assert_eq!(code, Some(0), "{log}");
+}
+
+/// An edit saved, and a `crabshell use` that asks, while a rebuild runs both
+/// wait for it: the edit is built next, and the ask answered after that.
+#[test]
+fn an_edit_and_a_report_during_a_rebuild_wait_for_it() {
+  let home = Home::new("edit-while-rebuilding");
+  let (supervised, _) = during_a_slow_rebuild(&home);
+  home.edit(|code| code + "// two\n");
+  let waiting = ask_for_the_build(&home, &supervised);
+  let log = supervised.log();
+  assert_eq!(
+    log.matches("the config changed; building it").count(),
+    2,
+    "{log}"
+  );
+  assert_eq!(log.matches("the build took").count(), 3, "{log}");
+  std::fs::remove_file(home.config().join("slow-build")).expect("fast again");
+  home.edit(|code| code.replacen("fn main() {", "fn main() {\n  // three", 1));
+  assert_eq!(outcome(waiting), "reloaded\n");
+  supervised.signal("-TERM");
+  let (code, log) = supervised.wait(Duration::from_secs(5));
+  assert_eq!(code, Some(0), "{log}");
 }
 
 /// `crabshell use` connecting while the background first build runs waits

@@ -1,5 +1,5 @@
-//! Watching the config for edits: its `Cargo.toml`, and every file under
-//! `src/`, with inotify.
+//! Watching the config for edits: every file its build reads, as the binary
+//! cache's key does, with inotify.
 
 use std::collections::HashMap;
 use std::ffi::OsStr;
@@ -7,6 +7,8 @@ use std::os::fd::{AsFd, OwnedFd};
 use std::path::{Path, PathBuf};
 
 use inotify::{EventMask, Inotify, WatchDescriptor, WatchMask};
+
+use crate::supervise::file_stamp;
 
 /// The events that mean a file changed, appeared or went: a write that
 /// finished, and the renames and removals editors save with.
@@ -16,18 +18,36 @@ const CHANGES: WatchMask = WatchMask::CLOSE_WRITE
   .union(WatchMask::MOVED_FROM)
   .union(WatchMask::MOVED_TO);
 
+/// The entries at the top of a config that its build reads.
+const INPUTS: [&str; 8] = [
+  ".cargo",
+  "Cargo.lock",
+  "Cargo.toml",
+  "assets",
+  "build.rs",
+  "rust-toolchain",
+  "rust-toolchain.toml",
+  "src",
+];
+
+/// How many levels below the config are watched, so a symlink out of it
+/// can't lead the walk any deeper.
+const MAX_DEPTH: usize = 16;
+
 /// The config's watches.
 pub(crate) struct Watcher {
   inotify: Inotify,
   config: PathBuf,
-  /// Each watched path under `src/`, by its watch.
+  /// Each watched path under an input, by its watch.
   dirs: HashMap<WatchDescriptor, PathBuf>,
   /// The config directory's own watch.
   root: WatchDescriptor,
+  /// `Cargo.lock` as the last build left it: cargo writes it too.
+  lock: Option<String>,
 }
 
 impl Watcher {
-  /// Watches `config`'s `Cargo.toml` and `src/`.
+  /// Watches [`INPUTS`] in `config`.
   pub(crate) fn new(config: &Path) -> std::io::Result<Watcher> {
     let inotify = Inotify::init()?;
     let root = inotify.watches().add(config, CHANGES)?;
@@ -36,9 +56,17 @@ impl Watcher {
       config: config.to_owned(),
       dirs: HashMap::new(),
       root,
+      lock: None,
     };
-    watcher.watch_tree(&config.join("src"));
+    watcher.built();
     Ok(watcher)
+  }
+
+  /// A build ended: `Cargo.lock` is as it left it, which isn't an edit. An
+  /// input whose link had no target for a moment is watched again.
+  pub(crate) fn built(&mut self) {
+    self.watch_inputs();
+    self.lock = file_stamp(&self.config.join("Cargo.lock"));
   }
 
   /// A copy of the inotify descriptor, for the loop to wait on.
@@ -47,11 +75,15 @@ impl Watcher {
   }
 
   /// Reads what happened since last time, and says whether the config
-  /// changed. New directories under `src/` are watched too, and ones
-  /// moved out of it no longer are.
-  pub(crate) fn changed(&mut self) -> bool {
+  /// changed. New directories under the inputs are watched too, and ones
+  /// moved out no longer are.
+  // shortcut: with `building`, a change to `Cargo.lock` counts as cargo's
+  // own, so a user's `cargo update` in those seconds needs another save.
+  pub(crate) fn changed(&mut self, building: bool) -> bool {
     let mut buffer = [0_u8; 4096];
     let mut changed = false;
+    let lock = self.config.join("Cargo.lock");
+    let mut rescan = false;
     let mut new_dirs = Vec::new();
     let mut gone = Vec::new();
     loop {
@@ -70,11 +102,18 @@ impl Watcher {
         if event.mask.contains(EventMask::Q_OVERFLOW) {
           // Events were lost, new directories' among them.
           changed = true;
-          new_dirs.push(self.config.join("src"));
+          rescan = true;
           continue;
         }
         if event.mask.contains(EventMask::IGNORED) {
-          self.dirs.remove(&event.wd);
+          // The file behind a link was replaced, as `git checkout` does: the
+          // watch went with the old one.
+          if let Some(path) = self.dirs.remove(&event.wd)
+            && path.symlink_metadata().is_ok()
+          {
+            changed |= path != lock || (!building && file_stamp(&lock) != self.lock);
+            new_dirs.push(path);
+          }
           continue;
         }
         let name = event.name.unwrap_or_default();
@@ -83,20 +122,19 @@ impl Watcher {
           .mask
           .intersects(EventMask::CREATE | EventMask::MOVED_TO);
         let path = if event.wd == self.root {
-          if name == OsStr::new("Cargo.toml") {
-            changed = true;
+          if !INPUTS.iter().any(|input| name == *input) {
             continue;
           }
-          if name != OsStr::new("src") || !is_dir {
-            continue;
-          }
-          changed = true;
-          self.config.join("src")
+          self.config.join(name)
         } else if let Some(dir) = self.dirs.get(&event.wd) {
-          changed |= relevant(name);
           dir.join(name)
         } else {
           continue;
+        };
+        changed |= if path == lock {
+          !building && file_stamp(&lock) != self.lock
+        } else {
+          event.wd == self.root || relevant(name)
         };
         // A new symlink is watched for what it points at.
         if arrived && (is_dir || path.is_symlink()) {
@@ -120,16 +158,35 @@ impl Watcher {
         let _ = self.inotify.watches().remove(watch);
       }
     }
+    if rescan {
+      self.watch_inputs();
+    }
     for dir in new_dirs {
       self.watch_tree(&dir);
     }
     changed
   }
 
+  /// Watches each input that is a directory or a symlink. The config
+  /// directory's watch covers the files.
+  fn watch_inputs(&mut self) {
+    for input in INPUTS {
+      let path = self.config.join(input);
+      if path.is_dir() || path.is_symlink() {
+        self.watch_tree(&path);
+      }
+    }
+  }
+
   /// Watches `dir` and every directory under it, and each symlink's
   /// target, since a write through a link isn't seen in the link's
-  /// directory. One that can't be read is logged and skipped.
+  /// directory. One that can't be read is logged and skipped, and one
+  /// more than [`MAX_DEPTH`] levels below the config is skipped.
   fn watch_tree(&mut self, dir: &Path) {
+    let inside = dir.strip_prefix(&self.config).unwrap_or(dir);
+    if inside.components().count() > MAX_DEPTH {
+      return;
+    }
     match self.inotify.watches().add(dir, CHANGES) {
       // Watched already, as through a symlink loop.
       Ok(watch) if self.dirs.contains_key(&watch) => return,
@@ -157,7 +214,7 @@ impl Watcher {
   }
 }
 
-/// Whether a change to `name` under `src/` can change the build: not an
+/// Whether a change to `name` under an input can change the build: not an
 /// editor's hidden swap, backup or auto-save file.
 pub(crate) fn relevant(name: &OsStr) -> bool {
   let name = name.to_string_lossy();

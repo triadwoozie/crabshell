@@ -70,9 +70,25 @@ pub(crate) struct Built {
   pub(crate) cached: bool,
   /// Content hash of the config's build inputs, when stored or hit in `bins/`.
   pub(crate) key: Option<String>,
+  /// The cache's key for the files cargo started from, which a later store
+  /// checks: they may have been edited while it ran.
+  pub(crate) built_from: Option<String>,
   /// Extra dep-info `.d` files produced for the config's own package (such as
   /// a sibling `lib.rs` artifact alongside the binary's `<program>.d`).
   pub(crate) dep_files: Vec<PathBuf>,
+}
+
+impl From<cache::Cached> for Built {
+  fn from(hit: cache::Cached) -> Built {
+    Built {
+      program: hit.program,
+      fresh: true,
+      cached: true,
+      key: Some(hit.key),
+      built_from: None,
+      dep_files: Vec::new(),
+    }
+  }
 }
 
 /// What cargo's JSON messages say about a build.
@@ -95,33 +111,42 @@ pub(crate) struct Report {
 /// Cargo's progress goes to stderr as it runs, the compiler's messages once
 /// it ends. An error is one line, short enough for a notification.
 pub(crate) fn build(config: &Path, target: &Path, store_cache: bool) -> Result<Built, String> {
-  if let Some(hit) = cache::lookup(config, target) {
-    return Ok(Built {
-      program: hit.program,
-      fresh: true,
-      cached: true,
-      key: Some(hit.key),
-      dep_files: Vec::new(),
-    });
+  match cache::lookup(config, target) {
+    Ok(hit) => Ok(hit.into()),
+    Err(key) => build_with_cargo(config, target, key, store_cache),
   }
-  build_with_cargo(config, target, store_cache)
 }
 
 /// Builds `config` into `target` through Cargo without consulting or writing
 /// `bins/` (used when `preview`/`measure` build an external config in
 /// `preview-target`).
 fn build_uncached(config: &Path, target: &Path) -> Result<Built, String> {
-  build_with_cargo(config, target, false)
+  build_with_cargo(config, target, None, false)
 }
 
-fn build_with_cargo(config: &Path, target: &Path, store_cache: bool) -> Result<Built, String> {
+fn build_with_cargo(
+  config: &Path,
+  target: &Path,
+  built_from: Option<String>,
+  store_cache: bool,
+) -> Result<Built, String> {
   let output = cargo_in(config, target, "build")
     .arg("--message-format=json")
     .stdin(Stdio::null())
     .stderr(Stdio::inherit())
     .output()
     .map_err(|error| format!("can't run cargo ({error}); is Rust installed?"))?;
-  finish(config, target, output.status, &output.stdout, store_cache)
+  let (built, used) = finish(
+    config,
+    target,
+    output.status,
+    &output.stdout,
+    built_from,
+    store_cache,
+  );
+  tidy::tidy(target, tidy::Kind::Build, &used);
+  tidy::warn_if_large(target);
+  built
 }
 
 /// Starts `cargo build` for `config` into `target` with its JSON messages
@@ -136,41 +161,38 @@ pub(crate) fn spawn(config: &Path, target: &Path) -> Result<std::process::Child,
     .map_err(|error| format!("can't run cargo ({error}); is Rust installed?"))
 }
 
-/// Interprets a finished `cargo build` from its `status` and JSON `stdout`,
-/// prints any compiler diagnostics, tidies `target` on success, and stores
-/// the built binary in the content-hashed cache when `store_cache` is true
-/// and its `.d` dep-info verifies every input is hashed.
+/// Interprets a finished `cargo build` from its `status` and JSON `stdout`
+/// and prints any compiler diagnostics. With `store_cache`, stores the program
+/// in the binary cache if `built_from`, the key its files had before the
+/// build, still holds and its `.d` dep-info verifies every input is hashed.
+/// Also returns the files a good build used, for the caller to tidy `target`.
 pub(crate) fn finish(
   config: &Path,
   target: &Path,
   status: std::process::ExitStatus,
   stdout: &[u8],
+  built_from: Option<String>,
   store_cache: bool,
-) -> Result<Built, String> {
+) -> (Result<Built, String>, Vec<PathBuf>) {
   let report = read(&String::from_utf8_lossy(stdout));
   // Not `eprint!`, which panics when stderr is closed.
   let _ = std::io::Write::write_all(&mut std::io::stderr(), report.rendered.as_bytes());
   if !status.success() {
-    tidy::warn_if_large(target);
-    return Err(
-      report
-        .first_error
-        .unwrap_or_else(|| String::from("cargo failed; its message is above")),
-    );
+    let problem = report
+      .first_error
+      .unwrap_or_else(|| String::from("cargo failed; its message is above"));
+    return (Err(problem), Vec::new());
   }
   let mut built = match report.built {
     Ok(built) => built,
-    Err(error) => {
-      tidy::warn_if_large(target);
-      return Err(error);
-    }
+    Err(error) => return (Err(error), Vec::new()),
   };
-  tidy::tidy(target, tidy::Kind::Build, &report.used);
-  if store_cache {
-    built.key = cache::store(config, target, &built.program, &built.dep_files, false);
+  built.built_from = built_from;
+  if store_cache && let Some(from) = &built.built_from {
+    let deps = &built.dep_files;
+    built.key = cache::store(config, target, &built.program, deps, Some(from), false);
   }
-  tidy::warn_if_large(target);
-  Ok(built)
+  (Ok(built), report.used)
 }
 
 /// Builds the config in `dir` for `preview` or `measure`: the user's own
@@ -231,6 +253,7 @@ pub(crate) fn read(messages: &str) -> Report {
               fresh: message["fresh"] == true,
               cached: false,
               key: None,
+              built_from: None,
               dep_files: Vec::new(),
             },
           ));

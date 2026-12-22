@@ -6,7 +6,7 @@
 
 use std::ffi::{OsStr, OsString};
 use std::fs::File;
-use std::io::{ErrorKind, Read, Write};
+use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
@@ -86,7 +86,8 @@ pub(crate) fn run(what: &Use, config: &Path, backups: &Path) -> Result<ExitCode,
   let only = match whole {
     false => {
       let only = built_from(&source);
-      let left: Vec<String> = top_names(&source)
+      let left: Vec<String> = sorted_names(&source)
+        .unwrap_or_default()
         .into_iter()
         .filter(|name| !skipped(name) && !only.contains(name))
         .map(|name| name.to_string_lossy().into_owned())
@@ -106,16 +107,8 @@ pub(crate) fn run(what: &Use, config: &Path, backups: &Path) -> Result<ExitCode,
     Some(backup) => format!("; the config you had is in {}", backup.display()),
     None => String::new(),
   };
-  put_in_place(&source, config, only.as_deref()).map_err(|error| {
-    let back = match &backup {
-      Some(backup) => format!(
-        "; `crabshell use {}` puts your config back",
-        backup.display()
-      ),
-      None => String::new(),
-    };
-    format!("can't put {} in place: {error}{back}", source.display())
-  })?;
+  put_in_place(&source, config, only.as_deref())
+    .map_err(|error| format!("can't put {} in place: {error}{saved}", source.display()))?;
   drop(lock);
   let Some((pid, stream)) = supervisor else {
     crate::log(&format!("switched to {}{saved}", source.display()));
@@ -449,8 +442,8 @@ fn back_up(config: &Path, backups: &Path) -> Result<Option<PathBuf>, String> {
   // Renamed once checked, so a half-made backup is never the newest.
   let partial = backups.join(format!("{name}.partial"));
   let _ = std::fs::remove_dir_all(&partial);
-  let checked = copy_tree(config, &partial, true, None)
-    .and_then(|()| Ok(listing(config, true)? == listing(&partial, false)?));
+  let checked =
+    copy_tree(config, &partial, true, None).and_then(|()| same_tree(config, &partial, true));
   match checked {
     Ok(true) => {}
     Ok(false) => {
@@ -537,53 +530,60 @@ fn copy_tree(from: &Path, to: &Path, top: bool, only: Option<&[OsString]>) -> st
   Ok(())
 }
 
-/// One entry of a tree, for comparing a backup with its original.
-#[derive(PartialEq)]
-enum Entry {
-  Dir,
-  File(Vec<u8>),
-  Link(PathBuf),
-}
-
-/// Every entry under `dir` with its contents, by path, sorted.
-fn listing(dir: &Path, top: bool) -> std::io::Result<Vec<(PathBuf, Entry)>> {
-  let mut found = Vec::new();
-  walk(dir, Path::new(""), top, &mut found)?;
-  found.sort_by(|a, b| a.0.cmp(&b.0));
-  Ok(found)
-}
-
-fn walk(
-  dir: &Path,
-  under: &Path,
-  top: bool,
-  found: &mut Vec<(PathBuf, Entry)>,
-) -> std::io::Result<()> {
-  for entry in std::fs::read_dir(dir)? {
-    let entry = entry?;
-    if top && skipped(&entry.file_name()) {
-      continue;
-    }
-    let (path, at) = (entry.path(), under.join(entry.file_name()));
-    let kind = entry.file_type()?;
-    let item = if kind.is_dir() {
-      walk(&path, &at, false, found)?;
-      Entry::Dir
-    } else if kind.is_symlink() {
-      Entry::Link(std::fs::read_link(&path)?)
-    } else {
-      Entry::File(std::fs::read(&path)?)
-    };
-    found.push((at, item));
+/// Whether the trees at `original` and `copy` hold the same entries, but
+/// for [`skipped`] ones at the original's top. It reads files a piece at a
+/// time, as a config can hold gigabytes of wallpapers.
+pub(crate) fn same_tree(original: &Path, copy: &Path, top: bool) -> std::io::Result<bool> {
+  let mut names = sorted_names(original)?;
+  names.retain(|name| !top || !skipped(name));
+  if names != sorted_names(copy)? {
+    return Ok(false);
   }
-  Ok(())
+  for name in names {
+    let (a, b) = (original.join(&name), copy.join(&name));
+    let (kind, copied) = (
+      a.symlink_metadata()?.file_type(),
+      b.symlink_metadata()?.file_type(),
+    );
+    let same = kind == copied
+      && if kind.is_dir() {
+        same_tree(&a, &b, false)?
+      } else if kind.is_symlink() {
+        std::fs::read_link(&a)? == std::fs::read_link(&b)?
+      } else {
+        // Opening a pipe would block.
+        kind.is_file() && same_file(&a, &b)?
+      };
+    if !same {
+      return Ok(false);
+    }
+  }
+  Ok(true)
+}
+
+fn same_file(a: &Path, b: &Path) -> std::io::Result<bool> {
+  let open = |path| File::open(path).map(|file| BufReader::with_capacity(64 * 1024, file));
+  let (mut a, mut b) = (open(a)?, open(b)?);
+  loop {
+    let (left, right) = (a.fill_buf()?, b.fill_buf()?);
+    let both = left.len().min(right.len());
+    if both == 0 {
+      return Ok(left.len() == right.len());
+    }
+    if left[..both] != right[..both] {
+      return Ok(false);
+    }
+    a.consume(both);
+    b.consume(both);
+  }
 }
 
 /// Makes `config` hold what `source` holds, but for [`KEPT`] entries and,
-/// with `only`, top entries it doesn't name. The
-/// new config is copied in beside the old first, then each entry is
-/// renamed into place, `src` and `Cargo.toml` last: the supervisor builds
-/// 300 ms after its last change to them, by when the rest has arrived.
+/// with `only`, top entries it doesn't name. The new config is copied in
+/// beside the old first, then each entry is renamed into place, `src` and
+/// `Cargo.toml` last: the supervisor builds 300 ms after its last change to
+/// them, by when the rest has arrived. When a rename fails, the old entries
+/// go back.
 fn put_in_place(source: &Path, config: &Path, only: Option<&[OsString]>) -> std::io::Result<()> {
   std::fs::create_dir_all(config)?;
   let (staged, parked) = (config.join(STAGED), config.join(PARKED));
@@ -595,33 +595,73 @@ fn put_in_place(source: &Path, config: &Path, only: Option<&[OsString]>) -> std:
   }
   copy_tree(source, &staged, true, only)?;
   std::fs::create_dir(&parked)?;
+  let mut placed = Vec::new();
+  if let Err(error) = swap(config, &staged, &parked, &mut placed) {
+    return Err(match put_back(config, &staged, &parked, &placed) {
+      Ok(()) => error,
+      Err(undoing) => std::io::Error::other(format!(
+        "{error}, and putting the old config back failed: {undoing}"
+      )),
+    });
+  }
+  std::fs::remove_dir(&staged)?;
+  std::fs::remove_dir_all(&parked)
+}
+
+/// Parks each entry of `config` that `staged` replaces or lacks, and
+/// renames the staged ones into place, adding each to `placed`.
+fn swap(
+  config: &Path,
+  staged: &Path,
+  parked: &Path,
+  placed: &mut Vec<OsString>,
+) -> std::io::Result<()> {
   for entry in std::fs::read_dir(config)? {
     let name = entry?.file_name();
     if !skipped(&name) && staged.join(&name).symlink_metadata().is_err() {
       std::fs::rename(config.join(&name), parked.join(&name))?;
     }
   }
-  let mut names: Vec<_> = std::fs::read_dir(&staged)?
-    .map(|entry| entry.map(|entry| entry.file_name()))
-    .collect::<Result<_, _>>()?;
+  let mut names = sorted_names(staged)?;
   names.sort_by_key(|name| (name == "src", name == "Cargo.toml"));
   for name in names {
     if config.join(&name).symlink_metadata().is_ok() {
       std::fs::rename(config.join(&name), parked.join(&name))?;
     }
     std::fs::rename(staged.join(&name), config.join(&name))?;
+    placed.push(name);
   }
-  std::fs::remove_dir(&staged)?;
-  std::fs::remove_dir_all(&parked)
+  Ok(())
 }
 
-/// The names at the top of `dir`, sorted.
-fn top_names(dir: &Path) -> Vec<OsString> {
-  let mut names: Vec<OsString> = std::fs::read_dir(dir)
-    .map(|entries| entries.flatten().map(|entry| entry.file_name()).collect())
-    .unwrap_or_default();
+/// Undoes a [`swap`] that stopped partway: every entry that can go back
+/// does, and the first that can't is the error. Those stay in `parked` until
+/// the next switch, and in the backup.
+pub(crate) fn put_back(
+  config: &Path,
+  staged: &Path,
+  parked: &Path,
+  placed: &[OsString],
+) -> std::io::Result<()> {
+  let mut result = Ok(());
+  for name in placed {
+    result = result.and(std::fs::rename(config.join(name), staged.join(name)));
+  }
+  for name in sorted_names(parked)? {
+    result = result.and(std::fs::rename(parked.join(&name), config.join(&name)));
+  }
+  result?;
+  std::fs::remove_dir(parked)?;
+  std::fs::remove_dir_all(staged)
+}
+
+/// The names in `dir`, sorted.
+fn sorted_names(dir: &Path) -> std::io::Result<Vec<OsString>> {
+  let mut names = std::fs::read_dir(dir)?
+    .map(|entry| entry.map(|entry| entry.file_name()))
+    .collect::<Result<Vec<_>, _>>()?;
   names.sort();
-  names
+  Ok(names)
 }
 
 /// The top entries of the config crate at `dir`, a canonical path, that

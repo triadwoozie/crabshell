@@ -279,14 +279,14 @@ cx.effect(move || if is_open.get() { build() });</code></pre>
         <h2 id="reloads">Reloads</h2>
         <p>
           <strong>Saving doesn't reload.</strong>
-          <code>crabshell run</code> watches only <code>Cargo.toml</code> and
-          <code>src/</code> in the config directory. A save that changes nothing
-          isn't swapped in, and while the session is locked the swap waits until
-          you unlock.
+          <code>crabshell run</code> watches only the
+          <a href="cli.html#run">files a build reads</a> in the config
+          directory. A save that changes nothing isn't swapped in, and while the
+          session is locked the swap waits until you unlock.
         </p>
         <p>
           <strong>The shell went back to an older version.</strong> The new
-          build crashed three times in a minute, so
+          build crashed three times without running for a minute, so
           <code>crabshell run</code> started the last known-good build. If there
           is no known-good build, the supervisor keeps retrying the current one.
           Check the crash in the log before the next save.

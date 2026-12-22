@@ -63,19 +63,23 @@ pub(crate) fn max_entries() -> usize {
   }
 }
 
-/// Looks up a cached binary for `config` beside `target`.
-pub(crate) fn lookup(config: &Path, target: &Path) -> Option<Cached> {
+/// Looks up a cached binary for `config` beside `target`. Without one, the
+/// error is the key to [`store`] what is built from these files under, if
+/// they can be cached.
+pub(crate) fn lookup(config: &Path, target: &Path) -> Result<Cached, Option<String>> {
   let limit = max_entries();
   if limit == 0 {
-    return None;
+    return Err(None);
   }
-  let computed = compute_key(config)?;
+  let computed = compute_key(config).ok_or(None)?;
   let dir = bins_dir(target);
   let entry = dir.join(&computed.hex);
-  let program = find_executable(&entry)?;
+  let Some(program) = find_executable(&entry) else {
+    return Err(Some(computed.hex));
+  };
   let _ = File::open(&entry).and_then(|dir| dir.set_modified(SystemTime::now()));
   prune(&dir, limit);
-  Some(Cached {
+  Ok(Cached {
     program,
     key: computed.hex,
   })
@@ -83,6 +87,9 @@ pub(crate) fn lookup(config: &Path, target: &Path) -> Option<Cached> {
 
 /// Stores `program` in `bins/` beside `target` once every file named in
 /// `<program>.d` and `dep_files` is verified to be in the hashed config tree.
+/// `built_from` is the key [`lookup`] gave before the build: if the files were
+/// edited while it ran, `program` isn't theirs and nothing is stored. It is
+/// `None` when there was no key yet, as before cargo wrote a `Cargo.lock`.
 /// When `deferred` is true (saving an outgoing build before `crabshell use`
 /// swaps files), refuses if any input is newer than `program` and skips
 /// pruning until the incoming build's lookup/store runs so we never evict the
@@ -92,6 +99,7 @@ pub(crate) fn store(
   target: &Path,
   program: &Path,
   dep_files: &[PathBuf],
+  built_from: Option<&str>,
   deferred: bool,
 ) -> Option<String> {
   let limit = max_entries();
@@ -99,7 +107,9 @@ pub(crate) fn store(
     return None;
   }
   let computed = compute_key(config)?;
-  if !verify_deps(&computed, program, dep_files, deferred) {
+  if built_from.is_some_and(|key| key != computed.hex)
+    || !verify_deps(&computed, program, dep_files, deferred)
+  {
     return None;
   }
   let name = program.file_name()?;

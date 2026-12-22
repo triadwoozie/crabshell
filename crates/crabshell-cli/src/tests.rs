@@ -8,8 +8,8 @@ use super::ipc::{self, Ask};
 use super::notify::escape;
 use super::policy::{Binary, Exit, Next, Policy};
 use super::session::Compositor;
-use super::tidy::{Kind, forget_unused, hashed, tidy};
-use super::watch::relevant;
+use super::tidy::{Kind, forget_unused, hashed, tidy, tidy_behind};
+use super::watch::{Watcher, relevant};
 use super::{TEMPLATE_DEP, TEMPLATE_MANIFEST, Task, Template, parse, toml_string};
 
 fn args(line: &str) -> Vec<String> {
@@ -127,23 +127,21 @@ fn a_status_reads_as_an_exit() {
 
 #[test]
 fn a_clean_exit_or_a_lost_compositor_stops() {
-  let start = Instant::now();
   for exit in [Exit::Clean, Exit::NoCompositor] {
     let mut policy = Policy::new(Binary::Build);
-    policy.started(start);
-    assert_eq!(policy.exited(start + secs(1), exit, true), Next::Stop);
+    policy.started();
+    assert_eq!(policy.exited(exit, true), Next::Stop);
   }
 }
 
 #[test]
 fn crashes_wait_longer_each_time_up_to_30_s_and_health_resets_the_wait() {
-  let start = Instant::now();
   // On last-good, so the build's fallback never steps in.
   let mut policy = Policy::new(Binary::LastGood);
   let mut waits = Vec::new();
-  for crash in 0..7 {
-    policy.started(start + secs(crash * 100));
-    match policy.exited(start + secs(crash * 100 + 1), Exit::Crashed, true) {
+  for _ in 0..7 {
+    policy.started();
+    match policy.exited(Exit::Crashed, true) {
       Next::Restart { after, binary } => {
         assert_eq!(binary, Binary::LastGood);
         waits.push(after.as_secs());
@@ -154,74 +152,67 @@ fn crashes_wait_longer_each_time_up_to_30_s_and_health_resets_the_wait() {
   assert_eq!(waits, [1, 2, 4, 8, 16, 30, 30]);
   policy.healthy();
   assert_eq!(
-    policy.exited(start + secs(900), Exit::Crashed, true),
+    policy.exited(Exit::Crashed, true),
     restart(1, Binary::LastGood)
   );
 }
 
 #[test]
 fn three_quick_crashes_of_a_new_build_fall_back_to_last_good() {
-  let start = Instant::now();
   let mut policy = Policy::new(Binary::Build);
-  policy.started(start);
+  policy.started();
   assert_eq!(
-    policy.exited(start + secs(1), Exit::Crashed, true),
+    policy.exited(Exit::Crashed, true),
     restart(1, Binary::Build)
   );
-  policy.started(start + secs(2));
+  policy.started();
   assert_eq!(
-    policy.exited(start + secs(3), Exit::Crashed, true),
+    policy.exited(Exit::Crashed, true),
     restart(2, Binary::Build)
   );
-  policy.started(start + secs(5));
+  policy.started();
   assert_eq!(
-    policy.exited(start + secs(6), Exit::Crashed, true),
+    policy.exited(Exit::Crashed, true),
     restart(1, Binary::LastGood)
   );
   assert_eq!(policy.binary, Binary::LastGood);
   // last-good crashing gets the same waits, and stays last-good.
-  policy.started(start + secs(7));
+  policy.started();
   assert_eq!(
-    policy.exited(start + secs(8), Exit::Crashed, true),
+    policy.exited(Exit::Crashed, true),
     restart(1, Binary::LastGood)
   );
 }
 
 #[test]
-fn without_last_good_or_after_60_s_the_build_keeps_restarting() {
-  let start = Instant::now();
+fn without_last_good_the_build_keeps_restarting() {
   let mut policy = Policy::new(Binary::Build);
-  for crash in 0..4 {
-    policy.started(start + secs(crash * 2));
-    let next = policy.exited(start + secs(crash * 2 + 1), Exit::Crashed, false);
-    assert!(
-      matches!(
-        next,
-        Next::Restart {
-          binary: Binary::Build,
-          ..
-        }
-      ),
-      "{next:?}"
+  for wait in [1, 2, 4, 8] {
+    policy.started();
+    assert_eq!(
+      policy.exited(Exit::Crashed, false),
+      restart(wait, Binary::Build)
     );
   }
+}
 
+#[test]
+fn only_a_healthy_run_forgets_a_builds_crashes() {
   let mut policy = Policy::new(Binary::Build);
-  policy.started(start);
-  for crash in 0..4 {
-    // Each crash comes more than 60 s after the build first started.
-    let next = policy.exited(start + secs(61 + crash), Exit::Crashed, true);
-    assert!(
-      matches!(
-        next,
-        Next::Restart {
-          binary: Binary::Build,
-          ..
-        }
-      ),
-      "{next:?}"
-    );
-  }
+  policy.started();
+  policy.exited(Exit::Crashed, true);
+  policy.exited(Exit::Crashed, true);
+  policy.healthy();
+  assert_eq!(
+    policy.exited(Exit::Crashed, true),
+    restart(1, Binary::Build)
+  );
+  // However long each start ran, two more without a healthy one fall back.
+  policy.exited(Exit::Crashed, true);
+  assert_eq!(
+    policy.exited(Exit::Crashed, true),
+    restart(1, Binary::LastGood)
+  );
 }
 
 #[test]
@@ -241,6 +232,7 @@ fn cargos_messages_name_the_one_program_built() {
       fresh: false,
       cached: false,
       key: None,
+      built_from: None,
       dep_files: Vec::new(),
     })
   );
@@ -251,6 +243,7 @@ fn cargos_messages_name_the_one_program_built() {
       fresh: true,
       cached: false,
       key: None,
+      built_from: None,
       dep_files: Vec::new(),
     })
   );
@@ -284,32 +277,52 @@ fn the_first_error_is_kept_for_the_notification() {
 fn a_shell_is_healthy_60_s_after_it_says_ready_once_per_start() {
   let start = Instant::now();
   let mut policy = Policy::new(Binary::Build);
-  policy.started(start);
+  policy.started();
   // Counted from `ready`, not from the start: a shell that never says it
   // is never due.
   assert_eq!(policy.ready(start + secs(5)), Some(start + secs(65)));
   assert_eq!(policy.ready(start + secs(6)), None, "said already");
-  policy.exited(start + secs(7), Exit::Crashed, true);
-  policy.started(start + secs(8));
+  policy.exited(Exit::Crashed, true);
+  policy.started();
   assert_eq!(policy.ready(start + secs(9)), Some(start + secs(69)));
 }
 
 #[test]
 fn a_new_build_starts_over() {
-  let start = Instant::now();
   let mut policy = Policy::new(Binary::Build);
-  for crash in 0..3 {
-    policy.started(start + secs(crash * 4));
-    policy.exited(start + secs(crash * 4 + 1), Exit::Crashed, true);
+  for _ in 0..3 {
+    policy.started();
+    policy.exited(Exit::Crashed, true);
   }
   assert_eq!(policy.binary, Binary::LastGood);
   policy.new_build();
   assert_eq!(policy.binary, Binary::Build);
-  policy.started(start + secs(100));
+  policy.started();
   assert_eq!(
-    policy.exited(start + secs(101), Exit::Crashed, true),
+    policy.exited(Exit::Crashed, true),
     restart(1, Binary::Build),
     "no crashes counted from before"
+  );
+}
+
+#[test]
+fn an_older_shells_crash_isnt_the_new_builds() {
+  let mut policy = Policy::new(Binary::Build);
+  policy.started();
+  policy.new_build();
+  // The shell from before the build runs on, then crashes.
+  policy.exited(Exit::Crashed, true);
+  for wait in [2, 4] {
+    policy.started();
+    assert_eq!(
+      policy.exited(Exit::Crashed, true),
+      restart(wait, Binary::Build)
+    );
+  }
+  policy.started();
+  assert_eq!(
+    policy.exited(Exit::Crashed, true),
+    restart(1, Binary::LastGood)
   );
 }
 
@@ -330,6 +343,105 @@ fn editors_scratch_files_dont_count_as_edits() {
   for name in [".main.rs.swp", "main.rs~", "4913", "#main.rs#", ".#main.rs"] {
     assert!(!relevant(OsStr::new(name)), "{name}");
   }
+}
+
+/// Whether `watcher` sees a change within 5 s. A program another test is
+/// starting may hold a file just written open until its exec, and the event
+/// comes only once it is closed.
+fn sees_change(watcher: &mut Watcher) -> bool {
+  let deadline = Instant::now() + secs(5);
+  while Instant::now() < deadline {
+    if watcher.changed(false) {
+      return true;
+    }
+    std::thread::sleep(Duration::from_millis(2));
+  }
+  false
+}
+
+#[test]
+fn the_watcher_sees_every_file_a_build_reads() {
+  let home = Root::new("watch-inputs");
+  let config = home.0.join("config");
+  let write = |file: &str| {
+    let path = config.join(file);
+    std::fs::create_dir_all(path.parent().expect("a parent")).expect("a directory");
+    std::fs::write(path, "x").expect("written");
+  };
+  write("src/main.rs");
+  write("Cargo.lock");
+  // A link's target is watched too, as dotfile managers link configs.
+  write("../dotfiles/Cargo.toml");
+  std::os::unix::fs::symlink("../dotfiles/Cargo.toml", config.join("Cargo.toml")).expect("linked");
+  let mut watcher = Watcher::new(&config).expect("inotify");
+  assert!(!watcher.changed(false), "nothing yet");
+  for file in [
+    "../dotfiles/Cargo.toml",
+    "build.rs",
+    "rust-toolchain",
+    "rust-toolchain.toml",
+    // Directories that weren't there when it started.
+    "assets/logo.png",
+    "assets/fonts/a.ttf",
+    ".cargo/config.toml",
+    "src/bar.rs",
+  ] {
+    write(file);
+    assert!(sees_change(&mut watcher), "{file}");
+    write(file);
+    assert!(sees_change(&mut watcher), "{file} again");
+  }
+  // Replaced by a rename, as `sed -i` does, then written in place.
+  write("../dotfiles/draft");
+  std::fs::rename(
+    home.0.join("dotfiles/draft"),
+    home.0.join("dotfiles/Cargo.toml"),
+  )
+  .expect("replaced");
+  assert!(sees_change(&mut watcher), "a link's target replaced");
+  write("../dotfiles/Cargo.toml");
+  assert!(sees_change(&mut watcher), "and written again");
+  // Gone for a moment, and back by the end of the build that started.
+  std::fs::remove_file(home.0.join("dotfiles/Cargo.toml")).expect("removed");
+  assert!(sees_change(&mut watcher), "a link's target removed");
+  write("../dotfiles/Cargo.toml");
+  watcher.built();
+  write("../dotfiles/Cargo.toml");
+  assert!(sees_change(&mut watcher), "watched again");
+  write("notes.txt");
+  write("target/debug/shell");
+  write("src/.bar.rs.swp");
+  assert!(!watcher.changed(false), "not the build's");
+}
+
+#[test]
+fn the_watcher_tells_cargos_lockfile_writes_from_edits() {
+  let home = Root::new("watch-lock");
+  let config = home.0.join("config");
+  std::fs::create_dir_all(config.join("src")).expect("a config");
+  let mut watcher = Watcher::new(&config).expect("inotify");
+  let lock = config.join("Cargo.lock");
+  std::fs::write(&lock, "cargo's").expect("written");
+  assert!(!watcher.changed(true), "read while cargo runs");
+  std::fs::write(&lock, "cargo's again").expect("written");
+  watcher.built();
+  assert!(!watcher.changed(false), "read once it ended");
+  std::fs::write(&lock, "cargo update's").expect("written");
+  assert!(sees_change(&mut watcher), "an edit");
+}
+
+#[test]
+fn the_watcher_stops_16_levels_down() {
+  let home = Root::new("watch-deep");
+  let config = home.0.join("config");
+  // `src` is the first level.
+  let edge = config.join("src").join(["d"; 15].join("/"));
+  std::fs::create_dir_all(edge.join("deeper")).expect("directories");
+  let mut watcher = Watcher::new(&config).expect("inotify");
+  std::fs::write(edge.join("deeper/a.rs"), "").expect("written");
+  assert!(!watcher.changed(false), "past the cap");
+  std::fs::write(edge.join("a.rs"), "").expect("written");
+  assert!(watcher.changed(false), "at the cap");
 }
 
 /// What the shell's tests read, in crates/crabshell/src/tests/ipc.rs.
@@ -558,6 +670,66 @@ fn backups_are_named_for_the_utc_time() {
   assert_eq!(stamp(0), "19700101-000000");
   assert_eq!(stamp(951_782_400), "20000229-000000");
   assert_eq!(stamp(1_764_806_399), "20251203-235959");
+}
+
+#[test]
+fn a_backup_is_compared_entry_by_entry() {
+  use super::switch::same_tree;
+  let home = Root::new("same-tree");
+  let make = |name: &str, big: &[u8]| {
+    let dir = home.0.join(name);
+    std::fs::create_dir_all(dir.join("src")).expect("a tree");
+    std::fs::write(dir.join("src/main.rs"), "fn main() {}").expect("written");
+    std::fs::write(dir.join("wall.png"), big).expect("written");
+    std::os::unix::fs::symlink("wall.png", dir.join("link")).expect("linked");
+    dir
+  };
+  // More than one read's worth, so the end is compared too.
+  let big = vec![7_u8; 200_000];
+  let mut last_byte = big.clone();
+  *last_byte.last_mut().expect("bytes") = 8;
+  let original = make("original", &big);
+  std::fs::create_dir(original.join("target")).expect("build output");
+  let same = |copy: &Path| same_tree(&original, copy, true).expect("compared");
+  assert!(same(&make("equal", &big)), "target is skipped");
+  assert!(!same(&make("last-byte", &last_byte)));
+  assert!(!same(&make("shorter", &big[..150_000])));
+  let missing = make("missing", &big);
+  std::fs::remove_file(missing.join("src/main.rs")).expect("removed");
+  assert!(!same(&missing));
+  let relinked = make("relinked", &big);
+  std::fs::remove_file(relinked.join("link")).expect("removed");
+  std::os::unix::fs::symlink("src", relinked.join("link")).expect("linked");
+  assert!(!same(&relinked));
+  let unlinked = make("unlinked", &big);
+  std::fs::remove_file(unlinked.join("link")).expect("removed");
+  std::fs::write(unlinked.join("link"), &big).expect("written");
+  assert!(!same(&unlinked), "a file isn't the link to its twin");
+}
+
+#[test]
+fn a_rollback_puts_back_all_it_can() {
+  use super::switch::put_back;
+  use std::os::unix::fs::PermissionsExt;
+  let home = Root::new("put-back");
+  let dir = |name: &str| {
+    let dir = home.0.join(name);
+    std::fs::create_dir_all(&dir).expect("a directory");
+    dir
+  };
+  let (config, staged, parked) = (dir("config"), dir("staged"), dir("parked"));
+  // First by name, and read-only, so it can't move.
+  let stuck = dir("parked/assets");
+  let mode = |mode| {
+    std::fs::set_permissions(&stuck, std::fs::Permissions::from_mode(mode)).expect("its mode");
+  };
+  std::fs::write(parked.join("notes.txt"), "mine").expect("written");
+  mode(0o555);
+  let done = put_back(&config, &staged, &parked, &[]);
+  mode(0o755);
+  assert!(done.is_err(), "assets stayed");
+  assert!(config.join("notes.txt").is_file(), "the rest is back");
+  assert!(stuck.is_dir(), "and nothing is removed");
 }
 
 #[test]
@@ -1048,8 +1220,34 @@ fn a_cache_another_cargo_holds_is_left_alone() {
   let used = cache.used(&[&format!("deps/libserde-{NEW}.rlib")]);
   tidy(&cache.0, Kind::Build, &used);
   assert!(cache.has(&format!("deps/libserde-{OLD}.rlib")));
-  drop(lock);
+  // Not just closed: see `tidy::Lock`.
+  rustix::fs::flock(&lock, rustix::fs::FlockOperation::Unlock).expect("unlocked");
   tidy(&cache.0, Kind::Build, &used);
+  assert!(!cache.has(&format!("deps/libserde-{OLD}.rlib")));
+}
+
+#[test]
+fn a_copy_of_the_tidy_lock_in_a_starting_program_doesnt_hold_it() {
+  let cache = Cache::new("lock-copy");
+  cache.make(&[&format!("deps/libserde-{NEW}.rlib")]);
+  let used = cache.used(&[&format!("deps/libserde-{NEW}.rlib")]);
+  let (_, lock) = super::tidy::lock(&cache.0, &used).expect("free");
+  // What a fork gets: another descriptor of the same open file.
+  let _copy = lock.0.try_clone().expect("a copy");
+  assert!(super::tidy::lock(&cache.0, &used).is_none(), "held");
+  drop(lock);
+  assert!(super::tidy::lock(&cache.0, &used).is_some(), "released");
+}
+
+#[test]
+fn a_build_started_after_tidying_behind_a_reload_waits_for_it() {
+  let cache = Cache::new("behind");
+  cache.make(&[&format!("deps/libserde-{OLD}.rlib"), ".cargo-lock"]);
+  let used = cache.used(&[&format!("deps/libserde-{NEW}.rlib")]);
+  tidy_behind(&cache.0, used);
+  // As the next cargo does.
+  let lock = std::fs::File::open(cache.profile().join(".cargo-lock")).expect("the lock");
+  rustix::fs::flock(&lock, rustix::fs::FlockOperation::LockExclusive).expect("locked");
   assert!(!cache.has(&format!("deps/libserde-{OLD}.rlib")));
 }
 
@@ -1308,8 +1506,13 @@ fn cache_store_verifies_dep_info_and_prunes_lru_and_dead_tmps() {
   std::fs::write(&bin, "#!/bin/sh\necho ok\n").expect("bin");
   std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).expect("mode");
 
+  let before = cache::lookup(&config, &target).expect_err("not built yet");
+  assert!(before.is_some(), "cacheable");
   // Missing `.d` file refuses to store.
-  assert_eq!(cache::store(&config, &target, &bin, &[], false), None);
+  assert_eq!(
+    cache::store(&config, &target, &bin, &[], before.as_deref(), false),
+    None
+  );
 
   // `.d` listing any unhashed file outside the config refuses to store.
   std::fs::write(
@@ -1322,7 +1525,10 @@ fn cache_store_verifies_dep_info_and_prunes_lru_and_dead_tmps() {
     ),
   )
   .expect("bad dep");
-  assert_eq!(cache::store(&config, &target, &bin, &[], false), None);
+  assert_eq!(
+    cache::store(&config, &target, &bin, &[], before.as_deref(), false),
+    None
+  );
 
   // `.d` listing only hashed files (including non-ASCII assets) stores with mode 0o500.
   std::fs::write(
@@ -1335,8 +1541,23 @@ fn cache_store_verifies_dep_info_and_prunes_lru_and_dead_tmps() {
     ),
   )
   .expect("good dep");
-  assert_eq!(cache::lookup(&config, &target), None);
-  let key = cache::store(&config, &target, &bin, &[], false).expect("stored");
+  // Built from files edited meanwhile, the program isn't theirs, however
+  // much later it is stored.
+  for deferred in [false, true] {
+    assert_eq!(
+      cache::store(
+        &config,
+        &target,
+        &bin,
+        &[],
+        Some("an earlier key"),
+        deferred
+      ),
+      None
+    );
+  }
+  assert_eq!(cache::lookup(&config, &target), Err(before.clone()));
+  let key = cache::store(&config, &target, &bin, &[], before.as_deref(), false).expect("stored");
   let hit = cache::lookup(&config, &target).expect("hit");
   assert_eq!(hit.key, key);
   assert_eq!(
@@ -1357,7 +1578,7 @@ fn cache_store_verifies_dep_info_and_prunes_lru_and_dead_tmps() {
   std::fs::File::open(config.join("src/main.rs"))
     .and_then(|f| f.set_modified(future))
     .expect("bump mtime");
-  assert_eq!(cache::store(&config, &target, &bin, &[], true), None);
+  assert_eq!(cache::store(&config, &target, &bin, &[], None, true), None);
 
   // Orphaned dead-PID `.tmp-*` dir is removed and prune keeps the 2 newest entries.
   let stale_tmp = bins.join(".tmp-99999999-0");

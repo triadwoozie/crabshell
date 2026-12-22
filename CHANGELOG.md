@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Reloads no longer wait for `crabshell run` to remove old build output and measure the build cache. Both now run on a thread of their own.
+- A rebuild no longer blocks `crabshell run`: while Cargo runs it restarts a shell that crashed, answers session locks and stops at once on Ctrl-C or SIGTERM. An edit or a `crabshell use` during a build waits for it to end. A binary built from files that were edited meanwhile is no longer stored in the binary cache under the edited files' key.
+- `crabshell use` compares its backup with the config a piece at a time instead of reading both into memory, and puts the old config back when moving the new one into place fails partway.
+- `crabshell run` now also rebuilds when `assets/`, `build.rs`, `Cargo.lock`, `.cargo/` or `rust-toolchain*` changes, not only `src/` and `Cargo.toml`. A `Cargo.lock` that the build itself writes doesn't count, and directories are watched up to 16 levels deep.
+- `crabshell run` now falls back to the last known-good build after three crashes in a row, however long each start took to crash. Crashes more than a minute after the new build's first start didn't count before. A build that has run healthy for 60 s starts its count again.
 - Refused SVGs whose shapes hold a number of 1e9 or more, or a radius in `em` or `ex`, in `crabshell-render`: one huge radius in a small icon or image file could take gigabytes of memory.
 - Fixed clipboard and drag content sent to other programs in `crabshell-wayland`: a program that passes a regular file to read into now gets everything instead of an empty file, writes are non-blocking so no kind of pipe or socket can stall the shell, and past 64 unfinished reads the oldest is dropped so stuck programs can't pile up open files. Clipboard and drop reads take up to 64 KiB a loop turn instead of 4 KiB, and valid text is no longer copied twice.
 - Fixed freezes and lost requests in `crabshell-services`: a burst of D-Bus messages no longer keeps the polkit or Bluetooth agent from registering for up to 25 seconds, or a reload from handing over the notifications. A program that changes files nonstop no longer keeps the loop from drawing, and `cx.folder_view` reads at most 100,000 names and holds 10,000 of them. The tray, media players, notifications and agents now leave the bus as soon as the shell's root context goes.

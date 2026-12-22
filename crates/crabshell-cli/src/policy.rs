@@ -15,8 +15,8 @@ pub(crate) const MAX_DELAY: Duration = Duration::from_secs(30);
 /// to [`FIRST_DELAY`].
 pub(crate) const HEALTHY_AFTER: Duration = Duration::from_secs(60);
 
-/// How many crashes within [`HEALTHY_AFTER`] of a new build's first start
-/// make the supervisor start `last-good` instead.
+/// How many crashes of a build, with no healthy run between them, make the
+/// supervisor start `last-good` instead.
 pub(crate) const CRASHES_BEFORE_FALLBACK: usize = 3;
 
 /// The exit status the shell uses when there is no compositor, or the
@@ -69,10 +69,11 @@ pub(crate) enum Next {
 pub(crate) struct Policy {
   /// The binary that runs, or ran last.
   pub(crate) binary: Binary,
-  /// When the newest build first started, for counting its crashes.
-  build_started: Option<Instant>,
-  /// Its crashes since then.
+  /// The newest build's crashes since it started or was last healthy.
   crashes: usize,
+  /// The running shell started since the newest build came. An older one,
+  /// which a reload hasn't replaced or left running, crashes on its own.
+  counted: bool,
   delay: Duration,
   /// The running shell said `ready`.
   said_ready: bool,
@@ -83,8 +84,8 @@ impl Policy {
   pub(crate) fn new(binary: Binary) -> Policy {
     Policy {
       binary,
-      build_started: None,
       crashes: 0,
+      counted: false,
       delay: FIRST_DELAY,
       said_ready: false,
     }
@@ -97,11 +98,9 @@ impl Policy {
   }
 
   /// A shell is starting now.
-  pub(crate) fn started(&mut self, now: Instant) {
+  pub(crate) fn started(&mut self) {
     self.said_ready = false;
-    if self.binary == Binary::Build && self.build_started.is_none() {
-      self.build_started = Some(now);
-    }
+    self.counted = true;
   }
 
   /// The shell said `ready` at `now`. Returns when it counts as healthy,
@@ -115,24 +114,21 @@ impl Policy {
   }
 
   /// The shell has run for [`HEALTHY_AFTER`] since `ready`: the next crash waits
-  /// [`FIRST_DELAY`] again.
+  /// [`FIRST_DELAY`] again, and counts as the first.
   pub(crate) fn healthy(&mut self) {
     self.delay = FIRST_DELAY;
+    self.crashes = 0;
   }
 
-  /// The shell ended as `exit` at `now`. `has_last_good` says whether a
-  /// last good build exists to fall back to.
-  pub(crate) fn exited(&mut self, now: Instant, exit: Exit, has_last_good: bool) -> Next {
+  /// The shell ended as `exit`. `has_last_good` says whether another build
+  /// that worked exists to fall back to.
+  pub(crate) fn exited(&mut self, exit: Exit, has_last_good: bool) -> Next {
     if exit != Exit::Crashed {
       return Next::Stop;
     }
     let after = self.delay;
     self.delay = (self.delay * 2).min(MAX_DELAY);
-    if self.binary == Binary::Build
-      && self
-        .build_started
-        .is_some_and(|started| now.duration_since(started) <= HEALTHY_AFTER)
-    {
+    if self.binary == Binary::Build && self.counted {
       self.crashes += 1;
       if self.crashes >= CRASHES_BEFORE_FALLBACK && has_last_good {
         self.binary = Binary::LastGood;

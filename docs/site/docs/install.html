@@ -199,7 +199,7 @@
           </li>
           <li>
             <strong>The new shell crashes.</strong> The supervisor restarts it.
-            If the new build crashes three times within a minute,
+            If the new build crashes three times without running for a minute,
             <code>crabshell run</code> falls back to the last known-good build
             when one is available.
           </li>
@@ -360,9 +360,9 @@ $ cargo run --release -p crabshell --example counter</code></pre>
           <code>Cargo.toml</code>.
         </p>
         <p>
-          Run <code>crabshell check</code> to verify the config. The supervisor
-          watches <code>Cargo.toml</code> and <code>src/</code>. After a
-          lockfile-only update, restart it to load the updated build.
+          Run <code>crabshell check</code> to verify the config. A running
+          supervisor rebuilds when <code>Cargo.toml</code> or
+          <code>Cargo.lock</code> changes, so it loads the update by itself.
         </p>
         <h3 id="remove">Remove Crabshell</h3>
         <ol>
