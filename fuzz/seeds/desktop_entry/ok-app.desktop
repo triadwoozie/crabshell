@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Files
+Name[de]=Dateien
+Icon=folder
+Exec="/opt/My Files/run" "a\\\\b" --name=%c %i %U 100%%
+Keywords[de_DE@euro]=Ordner;a\;b;
+OnlyShowIn=sway;
+Actions=new;missing;
+
+[Desktop Action new]
+Name=New\sWindow
+Exec=sh -c 'files --new'

@@ -2,3 +2,7 @@
 __pycache__/
 .ruff_cache/
 /todo/
+/fuzz/Cargo.lock
+/fuzz/artifacts/
+/fuzz/corpus/
+/fuzz/target/

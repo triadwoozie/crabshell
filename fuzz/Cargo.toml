@@ -1,0 +1,58 @@
+# cargo-fuzz targets for the parsers that read other programs' data. Outside
+# the workspace, so nothing else builds libFuzzer or needs nightly.
+[package]
+name = "crabshell-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+crabshell = { path = "../crates/crabshell" }
+crabshell-render = { path = "../crates/crabshell-render" }
+crabshell-services = { path = "../crates/crabshell-services" }
+libfuzzer-sys = "0.4.13"
+
+[[bin]]
+name = "svg"
+path = "fuzz_targets/svg.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "image"
+path = "fuzz_targets/image.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "desktop_entry"
+path = "fuzz_targets/desktop_entry.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "pod"
+path = "fuzz_targets/pod.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "calc"
+path = "fuzz_targets/calc.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ipc"
+path = "fuzz_targets/ipc.rs"
+test = false
+doc = false
+bench = false

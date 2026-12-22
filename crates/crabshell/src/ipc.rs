@@ -396,7 +396,7 @@ impl<D: 'static> Ipc<D> {
   }
 
   /// The reply's text for a request line.
-  fn answer(&self, line: &[u8]) -> Result<String, String> {
+  pub(crate) fn answer(&self, line: &[u8]) -> Result<String, String> {
     match parse(line)? {
       Request::List => Ok(
         self

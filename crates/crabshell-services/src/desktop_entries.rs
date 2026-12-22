@@ -1,7 +1,7 @@
 //! The installed applications, from their desktop entries: what a
 //! launcher lists, and where a window's app id finds its icon.
 
-mod parse;
+pub(crate) mod parse;
 mod search;
 #[cfg(test)]
 mod tests;

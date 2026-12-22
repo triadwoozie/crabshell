@@ -626,3 +626,41 @@ fn an_oversized_icon_side_is_refused() {
     "icon wider than MAX_SIDE must be refused"
   );
 }
+
+#[test]
+fn an_svg_with_a_huge_shape_is_refused() {
+  let svg = |shape: &str| {
+    format!("<svg xmlns='http://www.w3.org/2000/svg' width='1em' height='16'>{shape}</svg>")
+  };
+  let parsed = |shape: &str| crate::icons::svg_tree(svg(shape).as_bytes());
+  // At 1e15 usvg still parses these, in a few hundred curves each.
+  for huge in [
+    "<path d='M0 0a1000000000000000 5 0 0 1 5 5z'/>",
+    "<path d='M0 0h1-2a5-1.5E+15 0 0 1 5 5z'/>",
+    "<circle r='1e15'/>",
+    "<ellipse rx='1' ry='.1e16px'/>",
+    "<rect width='2e15' height='2e15' rx='50%'/>",
+    "<g style='font-size:1e15px'><circle r='1em'/></g>",
+    "<ellipse font-size='1e15' rx='1' ry='2ex'/>",
+  ] {
+    let error = parsed(huge).err();
+    assert!(
+      error.is_some_and(|error| error.contains("number")),
+      "{huge}"
+    );
+  }
+  for fine in [
+    "<path id='a1234567890123' fill='#1e9999' d='M0 0a5 5 0 0110-.00000000000001e3 2e-15z'/>",
+    "<rect style='font-size:2em;fill:#1e9999' width='2em' height='2em' rx='50%'/>",
+  ] {
+    parsed(fine).expect(fine);
+  }
+  // One embedded in another is left out, as one that doesn't parse is.
+  let embedded = |shape: &str| {
+    let data = base64(svg(shape).as_bytes());
+    let image = format!("<image width='4' height='4' href='data:image/svg+xml;base64,{data}'/>");
+    parsed(&image).expect("an SVG").root().has_children()
+  };
+  assert!(embedded("<circle r='2'/>"));
+  assert!(!embedded("<circle r='1e15'/>"));
+}

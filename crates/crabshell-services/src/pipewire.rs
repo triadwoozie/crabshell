@@ -3,7 +3,7 @@
 //! asks for the registry, which lists every object, and binds each link
 //! for its state. libpulse still carries volume, sinks and meters.
 
-mod pod;
+pub(crate) mod pod;
 #[cfg(test)]
 mod tests;
 

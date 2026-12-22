@@ -71,6 +71,8 @@ mod damage;
 mod disk;
 mod draw;
 mod filters;
+#[cfg(any(test, fuzzing))]
+pub mod fuzz;
 #[cfg(feature = "gpu")]
 mod gpu;
 mod icons;

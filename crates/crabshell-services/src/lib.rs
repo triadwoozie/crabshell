@@ -25,6 +25,8 @@ mod dbus;
 mod desktop_entries;
 mod file;
 mod folder;
+#[cfg(any(test, fuzzing))]
+pub mod fuzz;
 mod greetd;
 mod http;
 mod hyprland;

@@ -10,6 +10,10 @@ readme.workspace = true
 keywords.workspace = true
 categories.workspace = true
 
+[lints.rust]
+# cargo-fuzz sets it, for `src/fuzz.rs`.
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(fuzzing)"] }
+
 [features]
 gpu = ["dep:vello", "dep:wgpu"]
 

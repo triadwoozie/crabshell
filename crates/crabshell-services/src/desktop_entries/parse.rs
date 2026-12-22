@@ -18,11 +18,11 @@ const RESERVED: &str = "\t\n\"'\\><~|&;$*?#()`";
 /// The groups of a desktop file that count, `[Desktop Entry]` and each
 /// `[Desktop Action <id>]`, each mapping a key as written, such as
 /// `Name[de]`, to its value as written.
-pub(super) type Groups = HashMap<String, HashMap<String, String>>;
+pub(crate) type Groups = HashMap<String, HashMap<String, String>>;
 
 /// Reads `text`'s groups, and says whether a line was too long and left
 /// out.
-pub(super) fn groups(text: &str) -> (Groups, bool) {
+pub(crate) fn groups(text: &str) -> (Groups, bool) {
   let mut groups = Groups::new();
   let mut long = false;
   let mut current = None;
@@ -97,7 +97,7 @@ pub(super) fn list(value: &str) -> Vec<String> {
 /// The names a localized key is looked up by, best first, for a locale
 /// such as `de_DE.UTF-8@euro`, whose encoding doesn't count: `de_DE@euro`,
 /// `de_DE`, `de@euro`, then `de`. None for `C`, `POSIX` or no locale.
-pub(super) fn locales(locale: &str) -> Vec<String> {
+pub(crate) fn locales(locale: &str) -> Vec<String> {
   let (rest, modifier) = match locale.split_once('@') {
     Some((rest, modifier)) => (rest, Some(modifier)),
     None => (locale, None),
@@ -153,7 +153,7 @@ fn items(group: &HashMap<String, String>, key: &str) -> Vec<String> {
 /// The application a desktop file describes, if it is one to list: of
 /// `Type=Application`, with a `Name` and an `Exec` or `DBusActivatable`,
 /// not `Hidden`, and with its `TryExec` installed.
-pub(super) fn entry(
+pub(crate) fn entry(
   id: String,
   path: PathBuf,
   groups: &Groups,

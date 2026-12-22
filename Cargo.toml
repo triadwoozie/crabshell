@@ -16,6 +16,7 @@ exclude = [
     "desktops/retroism-95",
     "desktops/rime",
     "desktops/zenities-pixel",
+    "fuzz",
 ]
 
 [workspace.package]

@@ -339,15 +339,25 @@ pub(crate) fn decode(
   halvings: impl Fn(u32, u32) -> u32,
 ) -> Result<Picture, String> {
   let format = source.format()?;
+  let cap = match format {
+    Format::Svg => MAX_SVG_BYTES,
+    _ => MAX_BYTES,
+  };
+  decode_as(format, &source.read(cap)?, halvings)
+}
+
+/// [`decode`] for bytes already read.
+pub(crate) fn decode_as(
+  format: Format,
+  data: &[u8],
+  halvings: impl Fn(u32, u32) -> u32,
+) -> Result<Picture, String> {
   let image = match format {
-    Format::Svg => {
-      let tree = svg_tree(&source.read(MAX_SVG_BYTES)?)?;
-      return Ok(Picture::Svg(Box::new(tree)));
-    }
-    Format::Png => decode_png(&source.read(MAX_BYTES)?, MAX_FILE_SIDE, halvings)?,
-    Format::Jpeg => jpeg(&source.read(MAX_BYTES)?, halvings)?,
-    Format::Gif => gif(&source.read(MAX_BYTES)?)?,
-    Format::Webp => webp(&source.read(MAX_BYTES)?, halvings)?,
+    Format::Svg => return Ok(Picture::Svg(Box::new(svg_tree(data)?))),
+    Format::Png => decode_png(data, MAX_FILE_SIDE, halvings)?,
+    Format::Jpeg => jpeg(data, halvings)?,
+    Format::Gif => gif(data)?,
+    Format::Webp => webp(data, halvings)?,
   };
   Ok(Picture::Pixels(image))
 }

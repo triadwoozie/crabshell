@@ -601,6 +601,8 @@ Integration tests run Sway headless with `WLR_BACKENDS=headless WLR_LIBINPUT_NO_
 
 `crates/crabshell-wayland/tests/fake` is a fake compositor built on `wayland-server`. It runs in a thread of the test over a socket pair, offers `wl_compositor` 4, `wl_shm`, `xdg_wm_base`, layer-shell and one output `FAKE-1`, plus a touch seat, the background effect manager, workspaces or a second output announced late when a test asks, and logs the requests a test checks. The tests in `tests/protocols.rs` run by default and need no Sway, GPU or session; `crabshell`'s startup tests use it too.
 
+`fuzz/` holds a cargo-fuzz target for six parsers of outside data: `svg_tree`, `images::decode`, desktop entries, PipeWire's PODs, the calculator and IPC requests. It stays outside the workspace, since it needs nightly and builds libFuzzer. The targets call `src/fuzz.rs` in `crabshell-render`, `crabshell-services` and `crabshell`, a module built only for tests and under the `cfg(fuzzing)` cargo-fuzz sets, so it is in no normal build and no public API. The seeds in `fuzz/seeds` run on stable with the unit tests, whole and cut short at every byte. CI fuzzes `main` for a minute a target each week, and a pull request only when it changes the targets.
+
 Rules settled while building `crabshell-wayland` live in [docs/crates/crabshell-wayland.md](crates/crabshell-wayland.md).
 
 ## Services
@@ -694,7 +696,7 @@ One Cargo workspace with seven crates. Each crate owns one area, so an agent can
 - Rust crates must be MIT, Apache-2.0, BSD, ISC, Zlib or Unicode licensed. `cargo deny check licenses advisories` enforces this with `deny.toml`, in CI on pushes to `main` and on pull requests, and fails on a security advisory against any dependency unless `deny.toml` ignores it with a reason.
 - HTTP goes through the system's `curl`, not a TLS crate: rustls with ring and native certificates would add crates and resident memory to the counter example, and curl reads the system's certificates and proxy settings. Locale names come from glibc's `locale`, since `pure-rust-locales` kept a measurable amount of data resident.
 - System C libraries (libpulse, fontconfig, libxkbcommon, libpam) are linked dynamically. sctk speaks the Wayland protocol in pure Rust, so libwayland-client isn't linked.
-- Use edition 2024 on the latest stable toolchain. No nightly features.
+- Use edition 2024 on the latest stable toolchain. No nightly features. Only `fuzz/` builds with nightly, for its sanitizer.
 
 ## Performance targets
 

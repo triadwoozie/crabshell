@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 40 20">
+  <defs><linearGradient id="g"><stop offset="0" stop-color="#f00"/><stop offset="1"/></linearGradient></defs>
+  <path d="M0 0h20a5 5 0 0 1 5 5v5z" fill="url(#g)" transform="rotate(10)"/>
+  <image width="8" height="4" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACgAAAAUCAIAAABwJOjsAAAALUlEQVR4nGP8z4APMOKXxg/wamaiwGCKwKjFoxaPWjxq8ajFoxaPWjxqMf0BAJy3AydehlOjAAAAAElFTkSuQmCC"/>
+  <image width="8" height="8" xlink:href="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI0IiBoZWlnaHQ9IjQiPjxjaXJjbGUgY3g9IjIiIGN5PSIyIiByPSIyIi8+PC9zdmc+"/>
+</svg>
