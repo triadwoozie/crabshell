@@ -229,7 +229,9 @@ fn load_skips_oversized_and_non_regular_session_files() {
 fn stored(root: Owner, file: Option<PathBuf>) -> (Rc<Stored>, Rc<RefCell<Vec<Later>>>) {
   let queue: Rc<RefCell<Vec<Later>>> = Rc::default();
   let pending = Rc::clone(&queue);
-  let stored = Stored::new(root, file, move |write| pending.borrow_mut().push(write));
+  let stored = Stored::new(root, "cx.saved_state", file, move |write| {
+    pending.borrow_mut().push(write)
+  });
   (stored, queue)
 }
 
@@ -394,4 +396,14 @@ fn the_state_file_is_named_after_the_program_in_the_state_home() {
   assert_eq!(file(None, None, Some("my-shell")), None);
   assert_eq!(file(None, Some("/h"), None), None);
   assert_eq!(file(None, Some("/h"), Some("/")), None);
+
+  let file = |dir: Option<&str>, program: Option<&str>| {
+    persist::runtime_file(dir.map(Into::into), program.map(Into::into))
+  };
+  assert_eq!(
+    file(Some("/run/user/1000"), Some("/c/target/debug/my-shell")),
+    path("/run/user/1000/crabshell/runtime-my-shell.json")
+  );
+  assert_eq!(file(None, Some("my-shell")), None);
+  assert_eq!(file(Some("rel"), Some("my-shell")), None);
 }

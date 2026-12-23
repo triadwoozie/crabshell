@@ -55,7 +55,7 @@ Verify exact method signatures against `https://w0x7y.dev/crabshell/docs/` (or `
 | `Timer { interval; repeat: false }`    | `cx.after(Duration::from_millis(...), f)`                          | One-shot timer owned by `cx`.                                                                                                                         |
 | `Timer { interval; repeat: true }`     | `cx.interval(Duration::from_secs(...), f)`                         | Prefer events. For polling, scope the timer to an open panel or use `.when(move \|\| shown.get())` in 1.3+. The last condition replaces earlier ones. |
 | `Behavior on prop` / `NumberAnimation` | `Style::transition(...)`, `cx.animate(...)`, `Spring`, `Animation` | `Reveal::slide` / `Reveal::pop` for popovers; `.exit(...)` and `.displaced(...)` on `children_keyed`.                                                 |
-| `PersistentProperties`                 | `cx.session_state(key, default)` / `cx.saved_state(key, default)`  | `session_state` survives reloads; `saved_state` persists to disk across restarts.                                                                     |
+| `PersistentProperties`                 | `cx.session_state(key, default)` / `cx.saved_state(key, default)`  | `session_state` survives reloads; `saved_state` persists to disk across restarts; `runtime_state` (1.4+) lasts until a reboot.                        |
 
 ## Services and system integration
 

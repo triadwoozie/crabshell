@@ -1200,6 +1200,29 @@ let shown = launcher.shown(); // true until it has moved out</code></pre>
           a bar with <code>.focus_grab(open)</code> can close the popover as
           soon as it opens.
         </p>
+        <p>
+          On other compositors, such as Sway and niri, add
+          <code>.close_on_click_outside()</code> to the
+          <code>cx.popover</code> call. While the popover is open, a transparent
+          panel covers each monitor below it, and a press there closes it
+          without reaching the bar or window under it. Each takes 8 MB at 1080p
+          until the popover closes. Requires Crabshell 1.4.0 or later.
+        </p>
+        <h3 id="popover-output">On one monitor</h3>
+        <p>
+          <code>build</code> runs for each monitor, so a popover opens on all of
+          them. To open it only where the focus is, return
+          <code>None</code> elsewhere. <code>cx.per_output</code> takes an
+          <code>Option</code> too. Before Crabshell 1.4.0, return a
+          <code>Vec</code>, empty elsewhere.
+        </p>
+        <pre><code class="rs">let focused = cx.focused_output();
+cx.popover(open, Reveal::pop(), move |cx, output| {
+  // None when the compositor hasn't said which it is.
+  let here = focused.get_untracked().is_none_or(|name| name == output.name());
+  here.then(|| launcher(cx, output, query))
+})
+.close_on_click_outside();</code></pre>
         <h3 id="popover-groups">One drawer at a time</h3>
         <p>
           <code>cx.popover_group(names)</code> gives one

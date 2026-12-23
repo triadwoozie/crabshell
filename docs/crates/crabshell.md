@@ -85,8 +85,8 @@ API rules settled in Phase 10, launchers and system integration:
 
 API rules settled in Phase 11, lock screen, greeter and polkit:
 
-- `cx.session_lock(SessionLock::new()...)` gives a `ReadSignal<bool>`, `true` while the compositor says the session is locked. Turning `locked` false is the only unlock, and the signal turns false once the compositor has it, so a config may exit then. If the lock's context goes or the shell exits or crashes, the session stays locked. So keep `locked` in a `cx.json_file` under `$XDG_RUNTIME_DIR`: the shell after a reload or a crash locks again, and a reboot starts unlocked. `cx.session_state` covers a reload only.
-- `cx.pam(service)` runs a file in `/etc/pam.d`, and `start(None)` authenticates the shell's own user. Take the password first, start on Enter and answer as soon as PAM asks: an attempt ended while PAM waits for an answer counts as a failed login where `pam_faillock` counts them.
+- `cx.session_lock(SessionLock::new()...)` gives a `ReadSignal<bool>`, `true` while the compositor says the session is locked. Turning `locked` false is the only unlock, and the signal turns false once the compositor has it, so a config may exit then. If the lock's context goes or the shell exits or crashes, the session stays locked. So keep `locked` in a `cx.runtime_state` signal: the shell after a reload or a crash locks again, and a reboot starts unlocked. `cx.session_state` covers a reload only.
+- `cx.pam(service)` runs a file in `/etc/pam.d`, and `start(None)` authenticates the shell's own user. Take the password first and pass it to `check` on Enter, which starts and answers as soon as PAM asks: an attempt ended while PAM waits for an answer counts as a failed login where `pam_faillock` counts them.
 - `cx.exit(code)` ends the shell with that status, as a greeter does once its session starts.
 - `cx.polkit_agent()` makes the shell the session's polkit agent.
 - The prelude adds `SessionLock`, `Pam`, `PamState`, `PamResult`, `PamMessage`, `Greetd`, `GreetState`, `GreetMessage`, `PolkitAgent`, `AuthRequest` and `AuthState`.
@@ -481,6 +481,13 @@ Rules settled while building `crabshell` (1.3, IPC, control, greeter, calculator
 - Greeter wallpaper sharing: the partial file is unlinked if stale and opened with `OpenOptions::create_new(true).mode(0o640)` (followed by `set_permissions(0o640)` for restrictive umasks), so a symlink in its place is never written through and the file is never world-readable.
 - Calculator: `Calculation::parse` rejects queries over 4 KiB (`MAX_QUERY`) before trimming or tokenizing.
 - Reload handoff (`cx.session_state`): `persist::load` opens with `O_NONBLOCK | O_NOFOLLOW` and checks the opened descriptor to accept only regular files up to 16 MiB (`MAX_SESSION`, matching notification handoff), reads with `take(MAX_SESSION + 1)`, and removes an oversized regular handoff file while logging once.
+
+Rules settled while filling gaps the presets worked around (1.4):
+
+- `cx.runtime_state(key, default)` is `cx.saved_state` with a file of its own, `$XDG_RUNTIME_DIR/crabshell/runtime-<name>.json`, so its values survive a reload and a crash but not a reboot. Without an absolute `XDG_RUNTIME_DIR` they last only the run, which is logged.
+- `Popover::close_on_click_outside()` puts a transparent `PanelWindow` over every output, on the top layer, before the popover's own panels, so they stack above it. A press on it writes `false` to `open`. It lasts until the popover is freed and lets clicks through once `open` is `false`: hiding it instead would put it above the popover if that opened again while moving out. It is off by default because each takes a buffer the size of its output.
+- `Option<PanelWindow>` is `IntoPanels`, so `cx.per_output` and `cx.popover` can skip an output, such as every one but `cx.focused_output()`'s.
+- `crabshell::serde` is re-exported, as its traits are in the signatures of the state signals. A derive through it needs `#[serde(crate = "crabshell::serde")]`.
 
 Rules settled for Cargo features:
 

@@ -785,6 +785,33 @@ pub trait ShellExt {
   where
     T: Serialize + DeserializeOwned + 'static;
 
+  /// A signal whose value survives a reload and a crash but not a reboot,
+  /// such as whether the screen is locked, kept in
+  /// `$XDG_RUNTIME_DIR/crabshell/runtime-<name>.json`, where `<name>` is
+  /// the shell program's file name. In all else it is as
+  /// [`saved_state`](Self::saved_state), with keys of its own.
+  ///
+  /// ```no_run
+  /// use crabshell::prelude::*;
+  ///
+  /// fn lock_on_ipc(cx: &Cx) -> Signal<bool> {
+  ///     let locked = cx.runtime_state("locked", false);
+  ///     cx.ipc("lock", "on", move |_| {
+  ///         locked.set(true);
+  ///         Ok(String::new())
+  ///     });
+  ///     locked
+  /// }
+  /// ```
+  fn runtime_state<T>(&self, key: &str, default: T) -> Signal<T>
+  where
+    T: Serialize + DeserializeOwned + 'static,
+  {
+    // `Cx` has its own. A body keeps another type's implementation of
+    // this trait, from before 1.4, compiling.
+    self.session_state(key, default)
+  }
+
   /// Whether the desktop on `output`, such as `DP-1`, shows: `true` while
   /// its shown workspace holds no window, the user has given input in the
   /// last 5 minutes, as [`idle_monitor`](Self::idle_monitor) tells, and no
@@ -1289,6 +1316,23 @@ impl ShellExt for Cx {
       .unwrap_or_else(|default| self.signal(default))
   }
 
+  fn runtime_state<T>(&self, key: &str, default: T) -> Signal<T>
+  where
+    T: Serialize + DeserializeOwned + 'static,
+  {
+    let Some(service) = self.service::<Service>() else {
+      tracing::error!(
+        key,
+        "cx.runtime_state needs the shell crabshell::run starts; the value isn't kept"
+      );
+      return self.signal(default);
+    };
+    service
+      .runtime
+      .signal(key, default)
+      .unwrap_or_else(|default| self.signal(default))
+  }
+
   fn desktop_visible(&self, output: &str) -> ReadSignal<bool> {
     let Some(service) = self.service::<Service>() else {
       tracing::error!("cx.desktop_visible needs the shell crabshell::run starts; it stays false");
@@ -1314,6 +1358,7 @@ impl ShellExt for Cx {
     if let Some(service) = self.service::<Service>() {
       service.ipc.remove_socket();
       service.stored.finish();
+      service.runtime.finish();
     }
     crabshell_services::stop_programs(self);
     remove_clipboard_files(self);

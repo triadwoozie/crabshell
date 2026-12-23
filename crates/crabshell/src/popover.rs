@@ -8,7 +8,9 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use crabshell_reactive::{Memo, Owner, Signal, untrack};
-use crabshell_ui::{Cx, Output, Prop, Reveal, linger};
+use crabshell_ui::{
+  Button, CursorShape, Cx, Edge, Output, PanelWindow, Prop, Region, Reveal, Stack, Style, linger,
+};
 
 use crate::hidden::Scopes;
 use crate::per_output::IntoPanels;
@@ -24,6 +26,7 @@ type CloseHandler = Rc<dyn Fn(&Cx)>;
 pub struct Popover {
   shown: Memo<bool>,
   on_close: Signal<Option<CloseHandler>>,
+  click_outside: Signal<bool>,
 }
 
 impl Popover {
@@ -42,6 +45,36 @@ impl Popover {
     self.on_close.set(Some(Rc::new(handler)));
     self
   }
+
+  /// Closes the popover on a press outside it on any output, on
+  /// compositors without `hyprland-focus-grab-v1`, such as Sway and niri.
+  /// While it is open, each output holds a transparent panel on the top
+  /// layer, under the popover's own, that takes the press, so it reaches
+  /// no bar or window below. Each takes a buffer the size of its output,
+  /// 8 MB at 1080p. On Hyprland a click elsewhere closes a popover without
+  /// this.
+  pub fn close_on_click_outside(self) -> Popover {
+    self.click_outside.set(true);
+    self
+  }
+}
+
+/// The transparent panel over all of `output` that closes a popover. It
+/// stays until the popover is freed, letting clicks through meanwhile: a
+/// panel shown again would go above the popover's.
+fn click_catcher(output: &Output, open: Signal<bool>) -> PanelWindow {
+  const FILL: Style = Style::new().left(0.0).right(0.0).top(0.0).bottom(0.0);
+  PanelWindow::new(output)
+    .anchors(Edge::Top | Edge::Bottom | Edge::Left | Edge::Right)
+    .exclusive_zone(-1)
+    .mask(move || (!open.get()).then(Region::empty))
+    .child(
+      Button::new(Stack::new())
+        .style(FILL)
+        .cursor(CursorShape::Default)
+        .accessible_name("Close")
+        .on_any_press(move |_, _| open.set(false)),
+    )
 }
 
 /// Builds `build`'s panels on every output as popovers while `open` is
@@ -67,6 +100,7 @@ pub(crate) fn show<W: IntoPanels>(
     },
   );
   let on_close = cx.signal(None::<CloseHandler>);
+  let click_outside = cx.signal(false);
   let (parent, build) = (cx.clone(), Rc::new(build));
   let built_owner: Rc<Cell<Option<Owner>>> = Rc::default();
   if let Some(service) = cx.service::<Service>() {
@@ -97,14 +131,22 @@ pub(crate) fn show<W: IntoPanels>(
         move |cx: &Cx, output: &Output| {
           let panels = build(cx, output).into_panels();
           let popovers = panels.into_iter().map(|panel| panel.popover(open, reveal));
-          popovers.collect::<Vec<_>>()
+          // First, so the popover's own panels go above it.
+          let catcher = click_outside
+            .get_untracked()
+            .then(|| click_catcher(output, open));
+          catcher.into_iter().chain(popovers).collect::<Vec<_>>()
         },
         at,
       );
     });
     built = Some(child);
   });
-  Popover { shown, on_close }
+  Popover {
+    shown,
+    on_close,
+    click_outside,
+  }
 }
 
 /// Runs the popover's `on_close`, if it has one, isolated.

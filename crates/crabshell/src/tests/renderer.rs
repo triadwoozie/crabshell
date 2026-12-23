@@ -55,7 +55,7 @@ fn shell(forced: Option<RenderBackend>, root: impl FnOnce(&Cx)) -> (Fake, Shell)
   let mut shell = Shell::build(
     event_loop,
     serde_json::Map::new(),
-    None,
+    [None, None],
     None,
     false,
     forced,

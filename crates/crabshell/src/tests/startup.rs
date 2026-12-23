@@ -7,6 +7,7 @@ use std::io::Read;
 use std::os::unix::net::UnixStream;
 use std::time::{Duration, Instant};
 
+use crabshell_reactive::Signal;
 use crabshell_ui::{Cx, FloatingWindow, Output, PanelWindow, Text};
 use crabshell_wayland::EventLoop;
 use smithay_client_toolkit::reexports::client::Connection;
@@ -180,7 +181,7 @@ fn a_shell_beside_the_old_one_waits_for_alone() {
     let built = Shell::build(
       event_loop,
       serde_json::Map::new(),
-      None,
+      [None, None],
       None,
       true,
       None,
@@ -225,7 +226,7 @@ fn a_shell_beside_the_old_one_goes_alone_when_the_supervisor_hangs_up() {
     let built = Shell::build(
       event_loop,
       serde_json::Map::new(),
-      None,
+      [None, None],
       None,
       true,
       None,
@@ -278,7 +279,7 @@ fn a_beside_shell_without_a_supervisor_connection_leaves_the_old_ipc_socket_inta
   let mut shell = Shell::build(
     event_loop,
     serde_json::Map::new(),
-    None,
+    [None, None],
     Some(socket.clone()),
     true,
     None,
@@ -298,13 +299,14 @@ fn a_beside_shell_without_a_supervisor_connection_leaves_the_old_ipc_socket_inta
   let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// `cx.saved_state` through a shell: a value set in root reaches the state
-/// file through the loop and the writer thread, and the next shell reads it.
+/// `cx.saved_state` and `cx.runtime_state` through a shell: a value set in
+/// root reaches its own file through the loop and the writer thread, and
+/// the next shell reads it.
 #[test]
 fn a_persisted_value_reaches_the_state_file_and_the_next_shell() {
   let dir = std::env::temp_dir().join(format!("crabshell-persisted-{}", std::process::id()));
   let _ = std::fs::remove_dir_all(&dir);
-  let file = dir.join("state.json");
+  let files = [dir.join("state.json"), dir.join("runtime.json")];
   let shell_with = |root: Box<dyn FnOnce(&Cx)>| {
     let (fake, stream) = Fake::start(Globals::default());
     let connection = Connection::from_socket(stream).expect("a connection");
@@ -312,7 +314,7 @@ fn a_persisted_value_reaches_the_state_file_and_the_next_shell() {
     let shell = Shell::build(
       event_loop,
       serde_json::Map::new(),
-      Some(file.clone()),
+      files.clone().map(Some),
       None,
       false,
       None,
@@ -320,21 +322,31 @@ fn a_persisted_value_reaches_the_state_file_and_the_next_shell() {
     );
     (fake, shell.expect("root runs"))
   };
-  let (_fake, mut shell) = shell_with(Box::new(|cx| cx.saved_state("theme", 0_u32).set(3)));
+  let (_fake, mut shell) = shell_with(Box::new(|cx| {
+    cx.saved_state("theme", 0_u32).set(3);
+    cx.runtime_state("theme", 0_u32).set(4);
+  }));
   let deadline = Instant::now() + Duration::from_secs(5);
-  while std::fs::read_to_string(&file).map_or(true, |text| !text.contains('3')) {
+  let written = |file: usize, value: char| {
+    std::fs::read_to_string(&files[file]).is_ok_and(|text| text.contains(value))
+  };
+  while !(written(0, '3') && written(1, '4')) {
     assert!(Instant::now() < deadline, "never written");
     shell
       .dispatch(Some(Duration::from_millis(5)))
       .expect("the connection works");
   }
   drop(shell);
-  let seen = std::rc::Rc::new(std::cell::Cell::new(0));
+  let seen = std::rc::Rc::new(std::cell::Cell::new((0, 0)));
   let (_fake, shell) = shell_with(Box::new({
     let seen = std::rc::Rc::clone(&seen);
-    move |cx| seen.set(cx.saved_state("theme", 0_u32).get_untracked())
+    move |cx| {
+      let theme = |state: Signal<u32>| state.get_untracked();
+      let saved = theme(cx.saved_state("theme", 0));
+      seen.set((saved, theme(cx.runtime_state("theme", 0))));
+    }
   }));
-  assert_eq!(seen.get(), 3);
+  assert_eq!(seen.get(), (3, 4));
   drop(shell);
   let _ = std::fs::remove_dir_all(&dir);
 }
@@ -359,7 +371,7 @@ fn launch_counts_are_kept_with_the_saved_state() {
   let shell = Shell::build(
     event_loop,
     serde_json::Map::new(),
-    None,
+    [None, None],
     None,
     false,
     None,

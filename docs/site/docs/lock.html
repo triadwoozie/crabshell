@@ -150,14 +150,13 @@ cx.session_lock(
           A plain signal forgets on every restart, and
           <code>cx.session_state</code> survives a reload but not a crash, while
           <code>cx.saved_state</code> survives a reboot too, which a lock
-          shouldn't. Keep <code>locked</code> in a JSON file under
-          <code>$XDG_RUNTIME_DIR</code>. It survives both, and a reboot clears
-          it.
+          shouldn't. Keep <code>locked</code> in
+          <a href="system.html#runtime-state"><code>cx.runtime_state</code></a
+          >. It survives both, and a reboot clears it. Before Crabshell 1.4.0,
+          use <code>cx.json_file</code> with a path under
+          <code>$XDG_RUNTIME_DIR</code>.
         </p>
-        <pre><code class="rs">let locked = match std::env::var_os("XDG_RUNTIME_DIR") {
-  Some(dir) =&gt; cx.json_file(std::path::PathBuf::from(dir).join("crabshell/lock.json"), false),
-  None =&gt; cx.signal(false),
-};
+        <pre><code class="rs">let locked = cx.runtime_state("locked", false);
 cx.ipc("lock", "on", move |_| {
   locked.set(true);
   Ok(String::new())
@@ -291,46 +290,37 @@ let state = pam.state();</code></pre>
           uses <code>pam_faillock</code>.
         </p>
         <p>
-          Take the password into a signal, start PAM when the user presses
-          Enter, and answer the moment PAM asks.
+          Take the password into a signal and pass it to
+          <code>check</code> when the user presses Enter. Before Crabshell
+          1.4.0, call <code>start(None)</code> there and
+          <code>respond</code> once the state turns <code>Asking</code>.
         </p>
         <pre><code class="rs">let entry = cx.signal(String::new());
-let waiting = cx.signal(false);   // Enter was pressed before PAM asked
 let notice = cx.signal(String::new());
-{
-  let pam = pam.clone();
-  cx.effect(move || match state.get() {
-    PamState::Asking { .. } if waiting.get_untracked() =&gt; {
-      waiting.set(false);
-      pam.respond(entry.get_untracked());
-      entry.set(String::new());
-    }
-    PamState::Done(result) =&gt; {
-      waiting.set(false);
-      entry.set(String::new());
-      match result {
-        PamResult::Success =&gt; {
-          notice.set(String::new());
-          locked.set(false);
-        }
-        PamResult::Failure =&gt; notice.set(String::from("Wrong password")),
-        PamResult::Error { message, .. } =&gt; notice.set(message),
-        _ =&gt; notice.set(String::from("Authentication failed")),
-      }
-    }
-    _ =&gt; {}
-  });
-}
-let accept = move |_: &amp;Cx, text: &amp;str| match state.get_untracked() {
-  PamState::Asking { .. } =&gt; {
-    pam.respond(text);
+cx.effect(move || match state.get() {
+  // Another question than the password's, such as a one-time code.
+  PamState::Asking { message, .. } =&gt; {
     entry.set(String::new());
+    notice.set(message);
   }
+  PamState::Done(result) =&gt; {
+    entry.set(String::new());
+    match result {
+      PamResult::Success =&gt; {
+        notice.set(String::new());
+        locked.set(false);
+      }
+      PamResult::Failure =&gt; notice.set(String::from("Wrong password")),
+      PamResult::Error { message, .. } =&gt; notice.set(message),
+      _ =&gt; notice.set(String::from("Authentication failed")),
+    }
+  }
+  _ =&gt; {}
+});
+let accept = move |_: &amp;Cx, text: &amp;str| match state.get_untracked() {
+  PamState::Asking { .. } =&gt; pam.respond(text),
   PamState::Busy =&gt; {}
-  _ =&gt; {
-    waiting.set(true);
-    pam.start(None);
-  }
+  _ =&gt; pam.check(text),
 };</code></pre>
         <p>
           The surface builder runs once per monitor, so the handler is shared

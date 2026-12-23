@@ -462,8 +462,11 @@ PanelWindow::new(output).height(move || settings.get().bar_height)</code></pre>
           <code>serde = { version = "1", features = ["derive"] }</code> to your
           <code>Cargo.toml</code>. Plain types such as <code>bool</code>,
           <code>String</code>, <code>Color</code> and
-          <code>Vec&lt;String&gt;</code> need no derive. For live theme files,
-          see
+          <code>Vec&lt;String&gt;</code> need no derive. From Crabshell 1.4.0
+          you can skip the dependency: derive
+          <code>crabshell::serde::Serialize</code> and <code>Deserialize</code>,
+          and add <code>#[serde(crate = "crabshell::serde")]</code> under the
+          derive. For live theme files, see
           <a href="styles.html#live-themes"
             >editing a theme without rebuilding</a
           >.
@@ -503,12 +506,23 @@ Button::new(Text::new(move || if dark.get() { "dark" } else { "light" }.to_strin
           gives the same signal, and its keys are apart from
           <code>cx.session_state</code>'s.
         </p>
+        <h3 id="runtime-state">Until the next reboot</h3>
+        <p>
+          <code>cx.runtime_state(key, default)</code> is the same with a file
+          that a reboot clears,
+          <code>$XDG_RUNTIME_DIR/crabshell/runtime-&lt;name&gt;.json</code>. Use
+          it for what a crash mustn't lose and a new login shouldn't bring back,
+          such as whether the
+          <a href="lock.html#stay-locked">screen is locked</a>. Requires
+          Crabshell 1.4.0 or later.
+        </p>
         <table>
           <thead>
             <tr>
               <th>After</th>
               <th><code>cx.signal</code></th>
               <th><code>cx.session_state</code></th>
+              <th><code>cx.runtime_state</code></th>
               <th><code>cx.saved_state</code></th>
               <th><code>cx.json_file</code></th>
             </tr>
@@ -520,6 +534,7 @@ Button::new(Text::new(move || if dark.get() { "dark" } else { "light" }.to_strin
               <td>Kept</td>
               <td>Kept</td>
               <td>Kept</td>
+              <td>Kept</td>
             </tr>
             <tr>
               <td>A crash, or a restart of the shell</td>
@@ -527,9 +542,11 @@ Button::new(Text::new(move || if dark.get() { "dark" } else { "light" }.to_strin
               <td>Lost</td>
               <td>Kept</td>
               <td>Kept</td>
+              <td>Kept</td>
             </tr>
             <tr>
               <td>A reboot</td>
+              <td>Lost</td>
               <td>Lost</td>
               <td>Lost</td>
               <td>Kept</td>

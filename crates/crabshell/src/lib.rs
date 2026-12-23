@@ -98,6 +98,23 @@ pub use jiff;
 pub use lazy::IntoWindows;
 pub use per_output::IntoPanels;
 pub use popover::Popover;
+/// The library that saves and reads the values of
+/// [`cx.saved_state`](ShellExt::saved_state) and its like, so a config can
+/// derive its traits without its own copy.
+///
+/// ```
+/// use crabshell::serde::{Deserialize, Serialize};
+///
+/// #[derive(Serialize, Deserialize)]
+/// #[serde(crate = "crabshell::serde")]
+/// struct Settings {
+///     dark: bool,
+/// }
+///
+/// let saved = crabshell::serde_json::to_string(&Settings { dark: true });
+/// assert_eq!(saved.unwrap(), r#"{"dark":true}"#);
+/// ```
+pub use serde;
 /// The JSON library behind [`Niri::action`](crabshell_services::Niri::action)
 /// and `on_event`, so a config can write `serde_json::json!` without its
 /// own copy.

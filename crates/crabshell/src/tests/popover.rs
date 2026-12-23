@@ -10,9 +10,14 @@ use crabshell_reactive::{Runtime, Signal};
 use crabshell_ui::{
   Cx, Edge, IntoProp, Output, PanelWindow, Reveal, Spring, Transition, fire_timers,
 };
+use crabshell_wayland::EventLoop;
+use smithay_client_toolkit::reexports::client::Connection;
 
 use super::capture_logs;
+use super::fake::{Fake, Globals};
+use crate::ShellExt;
 use crate::popover::{Popover, group, show};
+use crate::shell::Shell;
 
 fn popover(cx: &Cx, open: Signal<bool>, reveal: Reveal) -> Popover {
   // Without a shell, per_output logs that and builds nothing.
@@ -194,4 +199,99 @@ fn a_panicking_reveal_is_logged_with_its_call_site_and_the_popover_pops() {
     "{logs}"
   );
   cx.owner().dispose();
+}
+
+/// Runs the loop until the compositor's log holds `line`, for up to 5 s.
+fn wait_for(fake: &Fake, shell: &mut Shell, line: &str) {
+  let give_up = Instant::now() + Duration::from_secs(5);
+  while !fake.log().iter().any(|logged| logged == line) {
+    assert!(Instant::now() < give_up, "no {line:?} in {:?}", fake.log());
+    shell
+      .dispatch(Some(Duration::from_millis(5)))
+      .expect("the connection works");
+  }
+}
+
+fn windows(shell: &mut Shell) -> usize {
+  shell.platform().windows().count()
+}
+
+#[test]
+fn a_press_outside_closes_a_popover_that_asks_for_it() {
+  let (fake, stream) = Fake::start(Globals {
+    pointer: true,
+    toplevels: true,
+    ..Globals::default()
+  });
+  let connection = Connection::from_socket(stream).expect("a connection");
+  let event_loop = EventLoop::with_connection(connection).expect("the platform starts");
+  let mut made = None;
+  let mut shell = Shell::new(event_loop, |cx| {
+    let open = cx.signal(false);
+    let reveal = Reveal::pop().exit(Transition::new(300));
+    cx.popover(open, reveal, |_cx, output| {
+      PanelWindow::new(output).width(200).height(100)
+    })
+    .close_on_click_outside();
+    made = Some(open);
+  })
+  .expect("root runs");
+  let open = made.expect("root ran");
+  assert_eq!(windows(&mut shell), 0, "nothing while closed");
+
+  open.set(true);
+  wait_for(&fake, &mut shell, "layer commit");
+  assert_eq!(
+    windows(&mut shell),
+    2,
+    "the popover and what catches clicks"
+  );
+  // The fake clicks the first panel made, which must be the catcher, so
+  // that the popover's goes above it.
+  let give_up = Instant::now() + Duration::from_secs(5);
+  while open.get_untracked() {
+    assert!(Instant::now() < give_up, "still open: {:?}", fake.log());
+    fake.run(|state| state.click((300.0, 15.0)));
+    shell
+      .dispatch(Some(Duration::from_millis(5)))
+      .expect("the connection works");
+  }
+  // Moving out, it takes no more clicks.
+  fake.clear();
+  let give_up = Instant::now() + Duration::from_secs(5);
+  let let_go = |fake: &Fake| fake.log().iter().filter(|line| *line == "input []").count();
+  while let_go(&fake) < 2 {
+    assert!(Instant::now() < give_up, "{:?}", fake.log());
+    shell
+      .dispatch(Some(Duration::from_millis(5)))
+      .expect("the connection works");
+  }
+  assert_eq!(windows(&mut shell), 2);
+  let give_up = Instant::now() + Duration::from_secs(5);
+  while windows(&mut shell) > 0 {
+    assert!(Instant::now() < give_up, "never freed");
+    shell
+      .dispatch(Some(Duration::from_millis(5)))
+      .expect("the connection works");
+  }
+}
+
+#[test]
+fn a_popover_shows_only_where_build_gives_a_panel() {
+  let (fake, stream) = Fake::start(Globals {
+    toplevels: true,
+    ..Globals::default()
+  });
+  let connection = Connection::from_socket(stream).expect("a connection");
+  let event_loop = EventLoop::with_connection(connection).expect("the platform starts");
+  let shell = Shell::new(event_loop, |cx| {
+    for wanted in ["FAKE-1", "OTHER"] {
+      cx.popover(cx.signal(true), Reveal::pop(), move |_cx, output| {
+        (output.name() == wanted).then(|| PanelWindow::new(output).width(200).height(100))
+      });
+    }
+  });
+  let mut shell = shell.expect("root runs");
+  wait_for(&fake, &mut shell, "layer commit");
+  assert_eq!(windows(&mut shell), 1);
 }

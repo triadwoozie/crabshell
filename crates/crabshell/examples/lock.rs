@@ -9,8 +9,6 @@
 //! crabshell ipc lock on
 //! ```
 
-use std::path::PathBuf;
-
 use crabshell::prelude::*;
 
 /// The PAM service that checks the password: `/etc/pam.d/crabshell`,
@@ -35,12 +33,9 @@ fn main() {
 /// The lock screen, locked by `crabshell ipc lock on` and checked with
 /// the PAM `service`.
 pub fn setup(cx: &Cx, service: &str) {
-  // In the runtime directory, so the shell after a reload or a crash locks
-  // again, and a reboot starts unlocked.
-  let locked = match std::env::var_os("XDG_RUNTIME_DIR") {
-    Some(dir) => cx.json_file(PathBuf::from(dir).join("crabshell/lock.json"), false),
-    None => cx.signal(false),
-  };
+  // The shell after a reload or a crash locks again, and a reboot starts
+  // unlocked.
+  let locked = cx.runtime_state("locked", false);
   cx.ipc("lock", "on", move |_| {
     locked.set(true);
     Ok(String::new())
@@ -55,43 +50,31 @@ pub fn lock_screen(cx: &Cx, locked: Signal<bool>, service: &str) {
   let state = pam.state();
   // One field's text, shared by every output's surface.
   let entry = cx.signal(String::new());
-  // Enter was pressed before PAM asked for the password.
-  let waiting = cx.signal(false);
   let notice = cx.signal(String::new());
-  {
-    let pam = pam.clone();
-    cx.effect(move || match state.get() {
-      PamState::Asking { .. } if waiting.get_untracked() => {
-        waiting.set(false);
-        pam.respond(entry.get_untracked());
-        entry.set(String::new());
-      }
-      PamState::Done(result) => {
-        waiting.set(false);
-        entry.set(String::new());
-        match result {
-          PamResult::Success => {
-            notice.set(String::new());
-            locked.set(false);
-          }
-          PamResult::Failure => notice.set(String::from("Wrong password")),
-          PamResult::Error { message, .. } => notice.set(message),
-          _ => notice.set(String::from("Authentication failed")),
-        }
-      }
-      _ => {}
-    });
-  }
-  let accept = move |_: &Cx, text: &str| match state.get_untracked() {
-    PamState::Asking { .. } => {
-      pam.respond(text);
+  cx.effect(move || match state.get() {
+    // Another question than the password's, such as a one-time code.
+    PamState::Asking { message, .. } => {
       entry.set(String::new());
+      notice.set(message);
     }
+    PamState::Done(result) => {
+      entry.set(String::new());
+      match result {
+        PamResult::Success => {
+          notice.set(String::new());
+          locked.set(false);
+        }
+        PamResult::Failure => notice.set(String::from("Wrong password")),
+        PamResult::Error { message, .. } => notice.set(message),
+        _ => notice.set(String::from("Authentication failed")),
+      }
+    }
+    _ => {}
+  });
+  let accept = move |_: &Cx, text: &str| match state.get_untracked() {
+    PamState::Asking { .. } => pam.respond(text),
     PamState::Busy => {}
-    _ => {
-      waiting.set(true);
-      pam.start(None);
-    }
+    _ => pam.check(text),
   };
   let accept = std::rc::Rc::new(accept);
   // Lock as the machine goes to sleep, which waits until the compositor

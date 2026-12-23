@@ -110,6 +110,10 @@ pub fn run(root: impl FnOnce(&Cx)) -> ! {
     std::env::var_os("HOME"),
     std::env::args_os().next(),
   );
+  let runtime = persist::runtime_file(
+    std::env::var_os("XDG_RUNTIME_DIR"),
+    std::env::args_os().next(),
+  );
   let ipc = crate::ipc::socket_path(
     std::env::var_os("XDG_RUNTIME_DIR").as_deref(),
     std::env::var_os("WAYLAND_DISPLAY").as_deref(),
@@ -124,7 +128,7 @@ pub fn run(root: impl FnOnce(&Cx)) -> ! {
   let built = Shell::build(
     event_loop,
     saved,
-    stored,
+    [stored, runtime],
     ipc,
     beside,
     renderer_override,
@@ -261,7 +265,7 @@ impl Shell {
     Shell::build(
       event_loop,
       serde_json::Map::new(),
-      None,
+      [None, None],
       None,
       false,
       None,
@@ -270,14 +274,14 @@ impl Shell {
   }
 
   /// [`new`](Self::new), with `cx.session_state` values starting from
-  /// `saved`, `cx.saved_state` values kept in `stored`, `cx.ipc` handlers
-  /// served at `ipc`, `beside` the old shell of a reload until the
+  /// `saved`, `cx.saved_state` and `cx.runtime_state` values kept in
+  /// `files`, `cx.ipc` handlers served at `ipc`, `beside` the old shell of a reload until the
   /// supervisor says `alone`, and an optional environment
   /// `renderer_override` from `CRABSHELL_RENDERER`.
   pub(crate) fn build(
     mut event_loop: EventLoop,
     mut saved: serde_json::Map<String, serde_json::Value>,
-    stored: Option<std::path::PathBuf>,
+    files: [Option<std::path::PathBuf>; 2],
     ipc: Option<std::path::PathBuf>,
     beside: bool,
     renderer_override: Option<RenderBackend>,
@@ -315,15 +319,18 @@ impl Shell {
     cx.provide(crabshell_ui::Accessibility::default());
     let state = Rc::new(RefCell::new(PerOutput::new()));
     let outputs = cx.signal(event_loop.platform().outputs().cloned().collect::<Vec<_>>());
+    let [stored_file, runtime_file] = files;
+    let stored = |call, file| {
+      let (idle, signal) = (idle_inserter(&event_loop), event_loop.signal());
+      Stored::new(cx.owner(), call, file, move |write| {
+        schedule(&idle, &signal, "a saved state's write", move |_| write());
+      })
+    };
     let service = cx.provide(Service {
       outputs: outputs.read_only(),
       persisted: Rc::new(Persisted::new(cx.owner(), saved)),
-      stored: {
-        let (idle, signal) = (idle_inserter(&event_loop), event_loop.signal());
-        Stored::new(cx.owner(), stored, move |write| {
-          schedule(&idle, &signal, "cx.saved_state's write", move |_| write());
-        })
-      },
+      stored: stored("cx.saved_state", stored_file),
+      runtime: stored("cx.runtime_state", runtime_file),
       per_output: Rc::clone(&state),
       scopes: Rc::default(),
       idle: idle_inserter(&event_loop),
@@ -474,6 +481,7 @@ impl Shell {
     let save = move |cx: &Cx| {
       // The new shell reads the state file as it starts.
       service.stored.finish();
+      service.runtime.finish();
       let mut values = service.persisted.save();
       if let Some(state) = crabshell_services::save_state(cx) {
         values.insert(persist::SERVICES_KEY.to_owned(), state);
@@ -713,6 +721,8 @@ pub(crate) struct Service {
   persisted: Rc<Persisted>,
   /// What `cx.saved_state` hands out, and keeps in the config's state file.
   stored: Rc<Stored>,
+  /// What `cx.runtime_state` hands out, and keeps until a reboot.
+  runtime: Rc<Stored>,
   per_output: Rc<RefCell<PerOutput<WindowId>>>,
   /// Active `cx.popover` and `cx.lazy_window` scopes, for `cx.after_hidden`.
   pub(crate) scopes: Rc<RefCell<crate::hidden::Scopes>>,
@@ -812,6 +822,7 @@ fn stop_services(cx: &Cx) {
   if let Some(service) = cx.service::<Service>() {
     service.ipc.remove_socket();
     service.stored.finish();
+    service.runtime.finish();
   }
   remove_clipboard_files(cx);
   crabshell_services::stop_programs(cx);

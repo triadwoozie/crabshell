@@ -96,15 +96,19 @@
             windows away on Hyprland, use a special workspace.
           </li>
           <li>
-            Click-outside comes from <code>hyprland-focus-grab-v1</code>, so it
-            works on Hyprland only; elsewhere Escape, the button that opened the
-            panel and IPC close it. Hyprland holds one grab at a time, and a
-            grab that starts can end the one before it. Give windows that are
-            open together one signal, and end a panel's grab as it starts to
-            close, not once it is gone, or the panel opening in its place loses
-            its own grab. <code>cx.popover</code> does both. The bar that opens
-            a popover needs no grab: on Hyprland 0.57, giving it the popover's
-            signal closed the popover as it opened.
+            Click-outside comes from <code>hyprland-focus-grab-v1</code>, so by
+            default it works on Hyprland only; elsewhere Escape, the button that
+            opened the panel and IPC close it, or a popover's
+            <a href="windows.html#popovers"
+              ><code>close_on_click_outside</code></a
+            >
+            catches the click with a transparent panel. Hyprland holds one grab
+            at a time, and a grab that starts can end the one before it. Give
+            windows that are open together one signal, and end a panel's grab as
+            it starts to close, not once it is gone, or the panel opening in its
+            place loses its own grab. <code>cx.popover</code> does both. The bar
+            that opens a popover needs no grab: on Hyprland 0.57, giving it the
+            popover's signal closed the popover as it opened.
           </li>
           <li>
             Layer shell tells a panel nothing about clicks on other surfaces.

@@ -28,6 +28,12 @@ impl IntoPanels for PanelWindow {
   }
 }
 
+impl IntoPanels for Option<PanelWindow> {
+  fn into_panels(self) -> Vec<PanelWindow> {
+    self.into_iter().collect()
+  }
+}
+
 impl IntoPanels for Vec<PanelWindow> {
   fn into_panels(self) -> Vec<PanelWindow> {
     self

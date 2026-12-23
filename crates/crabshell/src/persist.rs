@@ -172,6 +172,8 @@ type Job = (PathBuf, Vec<u8>);
 /// flush that changed one.
 pub(crate) struct Stored {
   root: Owner,
+  /// The method that hands out the values, for the log.
+  call: &'static str,
   file: Option<PathBuf>,
   /// Runs a closure on the loop's thread after the current flush.
   later: Rc<Later>,
@@ -192,11 +194,13 @@ impl Stored {
   /// closure on the loop's thread soon, after the current flush.
   pub(crate) fn new(
     root: Owner,
+    call: &'static str,
     file: Option<PathBuf>,
     later: impl Fn(Box<dyn FnOnce()>) + 'static,
   ) -> Rc<Stored> {
     Rc::new_cyclic(|me| Stored {
       root,
+      call,
       file,
       later: Rc::new(later),
       kept: OnceCell::new(),
@@ -234,9 +238,14 @@ impl Stored {
         }));
       });
       if self.file.is_none() {
-        tracing::warn!("no XDG_STATE_HOME or HOME, so cx.saved_state values last only this run");
+        let call = self.call;
+        tracing::warn!("no directory to keep {call} values in, so they last only this run");
       }
-      let saved = self.file.as_deref().map(read_stored).unwrap_or_default();
+      let saved = self
+        .file
+        .as_deref()
+        .map(|file| read_stored(file, self.call))
+        .unwrap_or_default();
       *self.last.borrow_mut() = serde_json::to_vec_pretty(&saved).unwrap_or_default();
       Persisted {
         changed: Some(changed),
@@ -252,9 +261,10 @@ impl Stored {
     let (Some(file), Some(kept)) = (&self.file, self.kept.get()) else {
       return;
     };
+    let call = self.call;
     let bytes = match serde_json::to_vec_pretty(&kept.save_all()) {
       Ok(bytes) => bytes,
-      Err(error) => return tracing::error!(%error, "cx.saved_state values can't be written"),
+      Err(error) => return tracing::error!(%error, "{call} values can't be written"),
     };
     if *self.last.borrow() == bytes {
       return;
@@ -264,7 +274,7 @@ impl Stored {
         tracing::error!(
           path = %file.display(),
           bytes = bytes.len(),
-          "cx.saved_state values are over {MAX_STORED} bytes, so they aren't written"
+          "{call} values are over {MAX_STORED} bytes, so they aren't written"
         );
       }
       return;
@@ -275,12 +285,12 @@ impl Stored {
       let (sender, receiver) = mpsc::channel::<Job>();
       match std::thread::Builder::new()
         .name("crabshell-state".into())
-        .spawn(move || write_on_thread(&receiver))
+        .spawn(move || write_on_thread(&receiver, call))
       {
         Ok(thread) => *writer = Some((sender, thread)),
         Err(error) => {
-          tracing::warn!(%error, "no thread to write cx.saved_state values; writing on the loop");
-          return report(write_bytes(file, &partial(file), &bytes), file);
+          tracing::warn!(%error, "no thread to write {call} values; writing on the loop");
+          return report(write_bytes(file, &partial(file), &bytes), file, call);
         }
       }
     }
@@ -305,7 +315,7 @@ impl Stored {
 
 /// The writer thread: writes the newest of what waits, until the shell
 /// drops its sender. A failure is logged once until a write works again.
-fn write_on_thread(receiver: &mpsc::Receiver<Job>) {
+fn write_on_thread(receiver: &mpsc::Receiver<Job>, call: &str) {
   let mut failed = false;
   while let Ok(mut write) = receiver.recv() {
     while let Ok(newer) = receiver.try_recv() {
@@ -316,16 +326,16 @@ fn write_on_thread(receiver: &mpsc::Receiver<Job>) {
       Ok(()) => failed = false,
       Err(error) if !failed => {
         failed = true;
-        report(Err(error), &file);
+        report(Err(error), &file, call);
       }
       Err(_) => {}
     }
   }
 }
 
-fn report(result: std::io::Result<()>, file: &Path) {
+fn report(result: std::io::Result<()>, file: &Path, call: &str) {
   if let Err(error) = result {
-    tracing::error!(path = %file.display(), %error, "can't write the cx.saved_state values");
+    tracing::error!(path = %file.display(), %error, "can't write the {call} values");
   }
 }
 
@@ -352,11 +362,27 @@ pub(crate) fn stored_file(
   Some(xdg.or_else(home)?.join(name).join("state.json"))
 }
 
-/// The values in `cx.saved_state`'s `path`; none when it is missing. One
+/// `cx.runtime_state`'s file: `crabshell/runtime-<name>.json` in
+/// `$XDG_RUNTIME_DIR`, named as [`stored_file`] is. `None` without them.
+/// The prefix keeps it apart from `cx.session_state`'s `state.json`.
+pub(crate) fn runtime_file(
+  runtime_dir: Option<OsString>,
+  program: Option<OsString>,
+) -> Option<PathBuf> {
+  let mut file = OsString::from("runtime-");
+  file.push(Path::new(&program?).file_name()?);
+  file.push(".json");
+  let dir = runtime_dir
+    .map(PathBuf::from)
+    .filter(|dir| dir.is_absolute())?;
+  Some(dir.join("crabshell").join(file))
+}
+
+/// The values in a state file at `path`, for `call`; none when it is missing. One
 /// that isn't a regular file, is over [`MAX_STORED`] or doesn't parse is
 /// logged, and moved to `state.json.bad` when it is a file, so it is
 /// logged once and a later write doesn't destroy it.
-fn read_stored(path: &Path) -> Map<String, Value> {
+fn read_stored(path: &Path, call: &str) -> Map<String, Value> {
   let read = || -> Result<Map<String, Value>, String> {
     let meta = std::fs::metadata(path).map_err(|error| error.to_string())?;
     if !meta.is_file() {
@@ -385,7 +411,7 @@ fn read_stored(path: &Path) -> Map<String, Value> {
       };
       tracing::warn!(
         path = %path.display(),
-        "the cx.saved_state values aren't read, so defaults are used: {why}; the file is kept {kept}"
+        "the {call} values aren't read, so defaults are used: {why}; the file is kept {kept}"
       );
       Map::new()
     }
