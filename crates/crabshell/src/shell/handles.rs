@@ -4,6 +4,8 @@
 use crabshell_reactive::ReadSignal;
 use crabshell_wayland::{Platform, Toplevel, Windowset, WindowsetProjection};
 
+#[cfg(doc)]
+use super::ShellExt;
 use super::{Requests, request};
 
 /// Every program's windows, from [`cx.toplevels()`](ShellExt::toplevels),

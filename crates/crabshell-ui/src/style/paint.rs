@@ -2,6 +2,8 @@
 //! padding, and layout quarter-turns.
 
 use super::Color;
+#[cfg(doc)]
+use super::Style;
 use crate::animation::Animate;
 use crate::geometry::{Point, Rect};
 

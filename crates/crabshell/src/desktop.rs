@@ -124,8 +124,8 @@ pub(crate) fn covered(cx: &Cx, output: &str) -> Rc<dyn Fn() -> bool> {
       })
     });
   }
-  // shortcut: a compositor that keeps a hidden workspace's windows on its
-  // output counts them as covering it; give such a compositor's IPC a branch above.
+  // shortcut: labwc keeps a hidden workspace's windows on its output, so they
+  // count as covering it; ask once the protocols name a window's workspace.
   let toplevels = cx.toplevels().list();
   Rc::new(move || {
     toplevels.with(|list| {

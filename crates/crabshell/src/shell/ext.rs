@@ -31,6 +31,8 @@ use crate::per_output::{self, IntoPanels};
 use crate::placement::Placement;
 use crate::popover::Popover;
 use crate::switcher::{self, WindowSwitcher};
+#[cfg(doc)]
+use crate::{EXIT_ROOT_PANICKED, run};
 
 /// What a context can ask of the shell. In the prelude, so `cx.per_output`
 /// works with no other import.

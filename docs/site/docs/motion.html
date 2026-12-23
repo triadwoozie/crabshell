@@ -557,9 +557,9 @@ let spin = cx.cycle(move || shown.get(), Transition::new(4000));</code></pre>
           Under Hyprland, niri and Sway the windows come from the compositor's
           IPC. Elsewhere they come from wlr-foreign-toplevel-management, where
           any window on the monitor that isn't minimized counts, even one on a
-          hidden workspace if the compositor keeps it there. The compositor
-          tells every change, so the signal wakes nothing while nothing changes.
-          A lock screen from another program isn't seen.
+          hidden workspace if the compositor keeps it there, as labwc does. The
+          compositor tells every change, so the signal wakes nothing while
+          nothing changes. A lock screen from another program isn't seen.
         </p>
       </article>
     </main>

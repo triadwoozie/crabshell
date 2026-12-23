@@ -128,9 +128,9 @@ impl ScreencopyView {
   /// says. The part is cut to the frame, and one wholly outside it draws
   /// nothing. `None`, the default, shows the whole frame. A view of a
   /// source with a crop asks for the source's whole frame, at its own
-  /// resolution, so the part stays sharp. A window's logical pixels are
-  /// taken at the largest output scale, so with outputs of mixed scales
-  /// a crop of a window on a smaller-scale one misses its mark.
+  /// resolution, so the part stays sharp. On Hyprland, a window's
+  /// logical pixels follow its output's scale once the config reads
+  /// `cx.toplevels()`, and the largest output's until then.
   pub fn crop(mut self, rect: impl IntoProp<Option<Rect>>) -> ScreencopyView {
     self.props.crop = Some(rect.into_prop());
     self
@@ -222,9 +222,8 @@ pub struct CaptureFrame {
   /// The source's whole width in logical pixels, which a
   /// [`crop`](ScreencopyView::crop) is given in. A frame scaled down for
   /// a small view keeps its source's. An output's is its logical size;
-  /// a window's is its pixels divided by the largest output scale, which
-  /// is wrong for a window on a smaller-scale output when scales are
-  /// mixed.
+  /// a window's is its size as the compositor draws it, told on Hyprland
+  /// as [`crop`](ScreencopyView::crop) says.
   pub logical_width: u32,
   /// The source's whole height in logical pixels, as for
   /// [`logical_width`](Self::logical_width).
