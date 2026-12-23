@@ -947,14 +947,16 @@ fn path_length(path: &Path) -> f32 {
 /// compared in order. Where a fill or a solid stroke keeps its paint, only
 /// the pieces of its path that changed count: outside them every point
 /// keeps its winding, so a drawer moving on a screen-sized canvas repaints
-/// around the drawer. A new paint, a dashed stroke, whose dashes all move
+/// around the drawer. A new paint or fill rule, a dashed stroke, whose dashes all move
 /// along, or an op added or gone counts its whole path.
 pub(crate) fn changed_area(old: &[CanvasOp], new: &[CanvasOp]) -> Option<Rect> {
   let mut area = Reach::default();
   for index in 0..old.len().max(new.len()) {
     match (old.get(index), new.get(index)) {
       (Some(a), Some(b)) if a == b => {}
-      (Some(CanvasOp::Fill(a, paint)), Some(CanvasOp::Fill(b, same))) if paint == same => {
+      (Some(CanvasOp::Fill(a, paint)), Some(CanvasOp::Fill(b, same)))
+        if paint == same && a.rule == b.rule =>
+      {
         area.add(changed_pieces(&pieces(a, true), &pieces(b, true)), 0.0);
       }
       (Some(CanvasOp::Stroke(a, stroke)), Some(CanvasOp::Stroke(b, same)))
@@ -964,7 +966,7 @@ pub(crate) fn changed_area(old: &[CanvasOp], new: &[CanvasOp]) -> Option<Rect> {
         area.add(changed, stroke_reach(stroke));
       }
       (Some(CanvasOp::Shadow(a, blur, color)), Some(CanvasOp::Shadow(b, same, too)))
-        if blur == same && color == too =>
+        if blur == same && color == too && a.rule == b.rule =>
       {
         let changed = changed_pieces(&pieces(a, true), &pieces(b, true));
         area.add(changed, shadow_reach(*blur));

@@ -908,3 +908,18 @@ fn a_moving_shadow_repaints_as_far_as_its_blur_reaches() {
     )]
   );
 }
+
+#[test]
+fn a_new_fill_rule_repaints_the_whole_path() {
+  let mut h = Harness::new();
+  let rule = h.cx.signal(FillRule::Nonzero);
+  let canvas = Canvas::new(move |pen| {
+    pen.fill(&square(10.0).fill_rule(rule.get()), RED);
+  })
+  .style(Style::new().width(100.0).height(40.0));
+  let window = h.window(h.panel().child(canvas), 100.0, 40.0);
+  window.take_damage();
+  rule.set(FillRule::EvenOdd);
+  h.frame(&window);
+  assert_eq!(window.take_damage(), [Rect::new(0.0, 0.0, 11.0, 11.0)]);
+}

@@ -2397,11 +2397,12 @@ impl Cx {
   pub fn path_animation(
     &self,
     path: impl IntoProp<Path>,
-    target: impl FnMut() -> f32 + 'static,
+    mut target: impl FnMut() -> f32 + 'static,
     transition: impl IntoProp<Transition>,
   ) -> PathAnimation {
     let label: Rc<str> = format!("cx.path_animation at {}", std::panic::Location::caller()).into();
-    let anim = self.follow("cx.path_animation", None, target, transition);
+    let first = guarded(&label, || untrack(&mut target)).unwrap_or(0.0);
+    let anim = self.follow("cx.path_animation", Some(first), target, transition);
     let path = path.into_prop().shared();
     let sampled = self.memo(move || {
       guarded(&label, &*path)

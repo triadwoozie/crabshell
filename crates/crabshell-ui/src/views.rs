@@ -477,7 +477,21 @@ where
       current.get().min(n - 1)
     }
   };
-  let center = cx.animate(move || clamped() as f32, move || transition());
+  // Where the center goes counts on past the ends while it wraps, so from
+  // the last item to the first is one place, not all the way back.
+  let mut place = 0.0_f32;
+  let center = cx.animate(
+    move || {
+      let to = clamped() as f32;
+      place = if wrap.get() {
+        place + short_way(to - place, count.get())
+      } else {
+        to
+      };
+      place
+    },
+    move || transition(),
+  );
 
   let visible = move || {
     let n = count.get();
@@ -520,9 +534,8 @@ where
           let vis = visible_count.get().max(1).min(n.max(1));
           let idx = slot.with(|s| s.index);
           let mut diff = idx as f32 - center.get();
-          if wrap.get() && n > 1 {
-            let nf = n as f32;
-            diff = (diff + nf * 0.5).rem_euclid(nf) - nf * 0.5;
+          if wrap.get() {
+            diff = short_way(diff, n);
           }
           let t = if vis <= 1 {
             0.5
@@ -566,6 +579,12 @@ where
     container = container.style(style);
   }
   Box::new(container).into_element()
+}
+
+/// `places` along a ring of `count` items, as the shorter way round.
+fn short_way(places: f32, count: usize) -> f32 {
+  let count = count.max(1) as f32;
+  (places + count * 0.5).rem_euclid(count) - count * 0.5
 }
 
 /// Column definition for [`TableView`]: header title, fixed width or flex

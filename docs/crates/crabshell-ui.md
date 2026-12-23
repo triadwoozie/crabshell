@@ -16,6 +16,8 @@ Unreleased
 
 - `animating()` sweeps stale sleepers and disposed exit watches, and keeps the animation clock active for a live watch only once its item's `running` count reaches 0. A leaving item whose animation is sleeping through a delay, hold, or `max_fps` rest sleeps off the clock instead of ticking every frame.
 - `Cx::follow` (`cx.animate`, `cx.animation`, `cx.spring`, `cx.path_animation`) and `Player` (`cx.sequence`, `cx.sequence_now`, `cx.sequence_loop`) tag running steps and cancel them immediately through `cancel_play` on jump, instant target, panic, or stop, while preserving `LAST_TICK` when a replacement step starts in the same turn.
+- `cx.animate` and its kin run `target` once as they are built, and a panic there is the builder's, since a `T` has no value to start from. `cx.path_animation` catches it and starts at 0.
+- A wrapping `PathView` animates a place that counts on past its ends, so each move goes the shorter way round. Its slots take that place modulo the count.
 - While an image transition's new picture is decoding (`image_source_decoding`), the transition parks off the animation clock until `Window::repaint_image` or `image_source_failed` resumes it. `image_source_failed` removes matching entries from `DECODING` before resuming. Image transition steps tag their owner and play generation so replacing the source or dropping the image cancels any sleeping delay timer immediately.
 - `FloatingWindow` tracks a real `shown` signal (starting `false`, written `true` on its first frame and `false` when hidden) and registers it with `cx.on_screen()`, so hidden floating windows do not keep `on_screen` feeds awake.
 

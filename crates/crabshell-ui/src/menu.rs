@@ -185,11 +185,10 @@ impl Widget for Menu {
       on_open_submenu: self.on_open_submenu,
     });
     let mut element = menu(look, shared(Some(self.entries), Vec::new()));
-    element.common.visible = self.common.visible;
-    element.common.geometry = self.common.geometry;
-    element.common.mapped_geometry = self.common.mapped_geometry;
-    element.common.accessible_name = self.common.accessible_name;
-    element.common.mask_region = self.common.mask_region;
+    element.common = Common {
+      style: element.common.style,
+      ..self.common
+    };
     element
   }
 }

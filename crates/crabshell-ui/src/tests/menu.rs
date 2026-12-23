@@ -6,7 +6,8 @@ use std::rc::Rc;
 
 use super::{Harness, capture_logs, node_at, rect_at};
 use crate::{
-  Button, Content, Icon, Menu, MenuEntry, MenuToggle, Point, PointerButton, PopupWindow, Window,
+  Align, Button, Column, Content, Icon, Menu, MenuEntry, MenuToggle, Point, PointerButton,
+  PopupWindow, Window,
 };
 
 fn entry(id: i32, label: &str) -> MenuEntry {
@@ -238,4 +239,18 @@ fn a_handler_that_panics_is_logged_with_its_entry_and_the_rest_still_work() {
   );
   click(&window, &[0, 2]);
   assert_eq!(activated.get(), [3]);
+}
+
+#[test]
+fn a_menu_shares_its_natural_size() {
+  let mut h = Harness::new();
+  let measured = h.cx.signal(crate::Size::default());
+  let column = Column::new().align(Align::Start);
+  let menu = Menu::new(entries()).measured(measured);
+  let window = h.window(h.panel().child(column.child(menu)), 300.0, 300.0);
+  let shown = super::rect_at(&window, &[0, 0]);
+  assert_eq!(
+    measured.get_untracked(),
+    crate::Size::new(shown.width, shown.height)
+  );
 }

@@ -208,3 +208,48 @@ fn path_view_panicking_path_closure_is_logged_and_contained() {
   });
   assert!(logs.contains("path view boom"), "{logs}");
 }
+
+#[test]
+fn a_wrapping_path_view_moves_the_short_way_round() {
+  let mut h = Harness::new();
+  let current = h.cx.signal(0_usize);
+  let line = Path::new()
+    .move_to(Point::new(0.0, 50.0))
+    .line_to(Point::new(200.0, 50.0));
+  let view = PathView::new(
+    line,
+    || (0..10_usize).collect::<Vec<_>>(),
+    |&i| i,
+    |_cx, item| Text::new(move || item.get().to_string()),
+  )
+  .current(current)
+  .visible_count(5)
+  .transition(Transition::new(100).easing(Easing::Linear))
+  .style(Style::new().width(200.0).height(100.0));
+  let window = h.window(h.panel().child(view), 200.0, 100.0);
+  h.frame(&window);
+  // Where the item at `current`, the middle of the five, is along x.
+  let middle = |window: &crate::Window| {
+    let view = window.view();
+    let layer = node_at(view.root(), &[0, 0, 0]);
+    let middle = layer.children().nth(2).expect("five items");
+    middle.transform().expect("placed").tx
+  };
+  let mut start = Instant::now();
+  // Item 9 comes from one place before the middle, 40 pixels a place, and
+  // going on from 9 to 0 comes from one place after it.
+  for (to, halfway) in [(9, 80.0), (0, 120.0), (1, 120.0), (9, 60.0)] {
+    current.set(to);
+    h.frame(&window);
+    advance_animations(start);
+    advance_animations(start + Duration::from_millis(50));
+    h.frame(&window);
+    let at = middle(&window);
+    assert!((at - halfway).abs() < 0.5, "to {to}: {at}, not {halfway}");
+    advance_animations(start + Duration::from_millis(100));
+    h.frame(&window);
+    assert!((middle(&window) - 100.0).abs() < 0.5, "to {to}");
+    assert!(!animating());
+    start += Duration::from_millis(200);
+  }
+}

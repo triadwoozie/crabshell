@@ -1596,6 +1596,20 @@ fn path_animation_follows_path_handles_panics_and_disposes() {
   });
   assert!(logs.contains("boom path"), "{logs}");
 
+  // So is a target that panics from the start.
+  let mut late = None;
+  let logs = capture_logs(|| {
+    let target = || -> f32 { panic!("boom target") };
+    let path = || Path::new().move_to(Point::new(5.0, 5.0));
+    late = Some(bad_cx.path_animation(path, target, Transition::new(100)));
+    h.runtime.flush();
+  });
+  let late = late.expect("built");
+  assert_eq!(late.point().get_untracked(), Point::new(5.0, 5.0));
+  assert!(!late.running().get_untracked());
+  assert!(logs.contains("cx.path_animation at "), "{logs}");
+  assert!(logs.contains("boom target"), "{logs}");
+
   bad_cx.owner().dispose();
   child_cx.owner().dispose();
   assert_eq!(h.runtime.node_count(), start_nodes);
