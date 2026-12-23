@@ -162,6 +162,16 @@ cx.ipc("lock", "on", move |_| {
   Ok(String::new())
 });</code></pre>
         <p>
+          Hyprland refuses the new lock after a crash unless its config sets
+          <code>misc:allow_session_lock_restore</code>, which is off by default.
+          Without it, the screen stays covered with nothing to type the password
+          into. Turn it on before you rely on this, in
+          <code>hyprland.conf</code>:
+        </p>
+        <pre><code>misc {
+  allow_session_lock_restore = true
+}</code></pre>
+        <p>
           Then <code>crabshell ipc lock on</code> locks, from a key binding or
           an idle daemon. To lock after five minutes away, use
           <a href="services.html#idle"><code>cx.idle_monitor</code></a

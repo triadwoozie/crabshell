@@ -393,17 +393,17 @@ pub trait ShellExt {
   /// and that is logged once.
   ///
   /// If this context goes, or the shell exits or crashes, while locked, the
-  /// session stays locked, as the protocol wants. So keep `locked` in a file
-  /// under `$XDG_RUNTIME_DIR` with
-  /// [`json_file`](crabshell_services::ServicesExt::json_file), and the next
-  /// shell locks again. [`session_state`](Self::session_state) covers a reload only.
+  /// session stays locked, as the protocol wants. So keep `locked` in
+  /// [`runtime_state`](Self::runtime_state), and the next shell locks
+  /// again. [`session_state`](Self::session_state) covers a reload only.
+  /// Hyprland refuses that lock after a crash unless its
+  /// `misc:allow_session_lock_restore` is on.
   ///
   /// ```no_run
   /// use crabshell::prelude::*;
   ///
   /// crabshell::run(|cx| {
-  ///     let dir = std::env::var_os("XDG_RUNTIME_DIR").unwrap_or_default();
-  ///     let locked = cx.json_file(std::path::Path::new(&dir).join("lock.json"), false);
+  ///     let locked = cx.runtime_state("locked", false);
   ///     // `crabshell ipc lock on`, as from an idle daemon.
   ///     cx.ipc("lock", "on", move |_| {
   ///         locked.set(true);

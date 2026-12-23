@@ -305,10 +305,13 @@ cx.effect(move || if is_open.get() { build() });</code></pre>
           <a href="lock.html#lock">lock setup</a>. Start the shell again in the
           locked Wayland session. If your config
           <a href="lock.html#stay-locked">remembers that it was locked</a>, it
-          can take the lock back and unlock. On a compositor that allows
-          replacing a crashed locker, you can also start a compatible recovery
-          locker with the locked session's <code>WAYLAND_DISPLAY</code> and
-          <code>XDG_RUNTIME_DIR</code> and unlock there.
+          can take the lock back and unlock. Hyprland allows that only with
+          <a href="lock.html#stay-locked"
+            ><code>misc:allow_session_lock_restore</code></a
+          >. On a compositor that allows replacing a crashed locker, you can
+          also start a compatible recovery locker with the locked session's
+          <code>WAYLAND_DISPLAY</code> and <code>XDG_RUNTIME_DIR</code> and
+          unlock there.
         </p>
         <h2 id="asleep">Is my shell asleep?</h2>
         <p>
