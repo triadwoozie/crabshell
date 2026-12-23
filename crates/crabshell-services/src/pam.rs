@@ -127,6 +127,8 @@ struct Inner {
   /// The user a start named while that thread ran, which begins once it
   /// returns.
   waiting: RefCell<Option<Option<String>>>,
+  /// The password [`Pam::check`] was given, until PAM asks for one.
+  ready: RefCell<Option<Secret>>,
   /// The number the next attempt gets.
   next: Cell<u64>,
 }
@@ -226,6 +228,7 @@ pub(crate) fn pam(cx: &Cx, service: &str) -> Pam {
     attempt: RefCell::default(),
     abandoned: RefCell::default(),
     waiting: RefCell::default(),
+    ready: RefCell::default(),
     next: Cell::new(0),
   });
   // Dropped with the asking context's owner, which ends the attempt.
@@ -315,6 +318,18 @@ impl Pam {
   pub fn start(&self, user: Option<&str>) {
     self.inner.abort();
     self.inner.start(user.map(str::to_owned));
+  }
+
+  /// Checks `password` for the user the shell runs as:
+  /// [`start`](Self::start), with its first hidden question answered as
+  /// soon as PAM asks it, so a lock screen calls this on Enter and waits
+  /// for [`Done`](PamState::Done). Any other question, such as a one-time
+  /// code, turns the state [`Asking`](PamState::Asking). The password is
+  /// kept and zeroed as [`respond`](Self::respond) does.
+  pub fn check(&self, password: impl Into<String>) {
+    self.inner.abort();
+    *self.inner.ready.borrow_mut() = Some(Secret(password.into().into_bytes()));
+    self.inner.start(None);
   }
 
   /// Answers the question asked, and the state turns
@@ -422,6 +437,10 @@ impl Inner {
         if let Some(attempt) = self.attempt.borrow_mut().as_mut() {
           attempt.asking = true;
         }
+        let ready = if visible { None } else { self.ready.take() };
+        if let Some(password) = ready {
+          return self.respond(password);
+        }
         set(self.state, PamState::Asking { message, visible });
       }
       Arrived::Msg(Event::Tell(message)) => {
@@ -466,6 +485,7 @@ impl Inner {
   /// thread return. A start waiting is dropped.
   fn abort(&self) {
     let waited = self.waiting.take().is_some();
+    self.ready.take();
     let attempt = self.attempt.borrow_mut().take();
     if let Some(attempt) = &attempt {
       *self.abandoned.borrow_mut() = Some(attempt.source);
@@ -491,6 +511,7 @@ impl Inner {
   /// dropping its sender refuses the question its thread waits on. Whether
   /// one ran.
   fn end(&self) -> bool {
+    self.ready.take();
     let Some(attempt) = self.attempt.borrow_mut().take() else {
       return false;
     };

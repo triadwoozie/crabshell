@@ -1361,6 +1361,51 @@ fn an_open_network_with_no_saved_connection_gets_a_new_one() {
   assert!(logs.contains("no saved connection"), "{logs}");
 }
 
+#[test]
+fn a_wired_device_connects_through_a_saved_connection_or_a_new_one() {
+  const WIRED: &str = "/org/freedesktop/NetworkManager/Devices/9";
+  let bus = PrivateBus::start();
+  let mut shell = Harness::new(online(&bus));
+  let nm = fake_nm(&mut shell, &bus);
+  let asked = Rc::new(RefCell::new(Vec::new()));
+  let sink = Rc::clone(&asked);
+  nm.on("ActivateConnection", move |call| {
+    let (connection, device, at): (OwnedObjectPath, OwnedObjectPath, OwnedObjectPath) =
+      call.body().deserialize().ok()?;
+    let mut asked = sink.borrow_mut();
+    asked.push(format!("saved {connection} {device} {at}"));
+    if asked.len() == 1 {
+      return reply(call, &ObjectPath::try_from(HOME_CONNECTION).ok()?);
+    }
+    let name = "org.freedesktop.NetworkManager.UnknownConnection";
+    Some(zbus::Message::error(&call.header(), name).build(&("no connection",)))
+  });
+  let sink = Rc::clone(&asked);
+  nm.on("AddAndActivateConnection", move |call| {
+    type Settings = HashMap<String, HashMap<String, OwnedVariant>>;
+    let (settings, device, at): (Settings, OwnedObjectPath, OwnedObjectPath) =
+      call.body().deserialize().ok()?;
+    let line = format!("new {} {device} {at}", settings.len());
+    sink.borrow_mut().push(line);
+    let made = ObjectPath::try_from(HOME_CONNECTION).ok()?;
+    reply(call, &(made.clone(), made))
+  });
+  let network = shell.cx.network();
+  let networks = network.wifi_networks();
+  wait_for(&mut shell, "the networks", || {
+    networks.get_untracked().len() == 3
+  });
+  let logs = capture_logs(|| network.connect_device("not a path"));
+  assert!(logs.contains("no such network device"), "{logs}");
+  network.connect_device(WIRED);
+  wait_for(&mut shell, "a call", || asked.borrow().len() == 1);
+  network.connect_device(WIRED);
+  wait_for(&mut shell, "a new connection", || asked.borrow().len() == 3);
+  let saved = format!("saved / {WIRED} /");
+  let new = format!("new 0 {WIRED} /");
+  assert_eq!(*asked.borrow(), [saved.clone(), saved, new]);
+}
+
 /// An access point's properties as the service keeps them, from
 /// `Flags`, `WpaFlags` and `RsnFlags`.
 fn point_props(flags: (u32, u32, u32)) -> crate::dbus::Props {

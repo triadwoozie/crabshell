@@ -450,9 +450,6 @@ impl Network {
     let (Ok(device), Ok(at)) = paths else {
       return tracing::info!(network.ssid, "no such Wi-Fi network; nothing sent");
     };
-    let Some(password) = password else {
-      return self.activate(network, device, at);
-    };
     // The access point's own bytes: `ssid` may have lost some.
     let ssid = self
       .service
@@ -464,6 +461,12 @@ impl Network {
       })
       .unwrap_or_else(|| network.ssid.clone().into_bytes());
     let wireless = HashMap::from([("ssid", Variant::from(ssid))]);
+    let Some(password) = password else {
+      // Only an open network can do with a connection made for it.
+      let settings = HashMap::from([("802-11-wireless", wireless)]);
+      let new = (!network.secured).then_some(settings);
+      return self.activate(device, at, new);
+    };
     // NetworkManager picks the key management, WPA2 or WPA3, from the
     // access point.
     let security = HashMap::from([("psk", Variant::from(password.to_owned()))]);
@@ -475,23 +478,32 @@ impl Network {
     self.call(NM_PATH, NM, "AddAndActivateConnection", body);
   }
 
-  /// Connects through a saved connection NetworkManager picks, and for
-  /// an open network with none, through a new one.
-  fn activate(&self, network: &WifiNetwork, device: ObjectPath<'static>, at: ObjectPath<'static>) {
+  /// Connects the device at `device`, its path, through the saved
+  /// connection NetworkManager picks for it, or a new one when it has
+  /// none, as `nmcli device connect` does. For wired devices: a Wi-Fi
+  /// network goes through [`connect`](Self::connect). A refusal, as with
+  /// no cable in, is logged.
+  pub fn connect_device(&self, device: &str) {
+    let Ok(path) = ObjectPath::try_from(device.to_owned()) else {
+      return tracing::info!(device, "no such network device; nothing sent");
+    };
+    let none = ObjectPath::from_static_str_unchecked("/");
+    self.activate(path, none, Some(HashMap::new()));
+  }
+
+  /// Connects `device` to `at`, its access point or `/`, through a saved
+  /// connection NetworkManager picks, and with none, through one made
+  /// from `new`, if given.
+  fn activate(
+    &self,
+    device: ObjectPath<'static>,
+    at: ObjectPath<'static>,
+    new: Option<HashMap<&'static str, HashMap<&'static str, Variant<'static>>>>,
+  ) {
     let Some((shared, connection)) = self.bus("ActivateConnection") else {
       return;
     };
-    let (spawner, open) = (Rc::clone(&shared), !network.secured);
-    let ssid = network.ssid.clone().into_bytes();
-    let ssid = self
-      .service
-      .as_ref()
-      .and_then(|service| {
-        let state = service.state.borrow();
-        let object = state.as_ref()?.objects.get(&network.access_point)?;
-        Some(self::ssid(object.access_point.as_ref()?, "Ssid"))
-      })
-      .unwrap_or(ssid);
+    let spawner = Rc::clone(&shared);
     spawner.spawn(async move {
       let pick = ObjectPath::from_static_str_unchecked("/");
       let body = (pick, &device, &at);
@@ -499,11 +511,9 @@ impl Network {
       let Err(error) = shared.timeout(CALL_TIMEOUT, call).await else {
         return;
       };
-      if !open {
+      let Some(settings) = new else {
         return tracing::warn!(%error, "no saved connection for that network");
-      }
-      let wireless = HashMap::from([("ssid", Variant::from(ssid))]);
-      let settings = HashMap::from([("802-11-wireless", wireless)]);
+      };
       let body = (settings, &device, &at);
       let method = "AddAndActivateConnection";
       let call = connection.call_method(Some(NM), NM_PATH, Some(NM), method, &body);

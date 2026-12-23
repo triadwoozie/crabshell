@@ -172,6 +172,19 @@ Row::new().gap(4).children_keyed(
         <pre><code class="rs">let occupied = cx.sway().occupied_workspaces();
 let dot = move |name: &amp;str| occupied.with(|names| names.iter().any(|n| n == name));</code></pre>
         <p>
+          <code>keyboard_layouts()</code> gives the keyboard's layout
+          <code>names</code>, such as <code>English (US)</code>, and
+          <code>current_idx</code>, the one in use. With several keyboards it is
+          the first that has more than one layout. It is <code>None</code> while
+          Sway isn't connected or has no keyboard. Requires Crabshell 1.4.0 or
+          later.
+        </p>
+        <pre><code class="rs">let layouts = cx.sway().keyboard_layouts();
+Button::new(Text::new(move || {
+  layouts.with(|l| l.as_ref().map(|l| l.names[l.current_idx as usize].clone()).unwrap_or_default())
+}))
+.on_click(|cx| cx.sway().dispatch("input type:keyboard xkb_switch_layout next"))</code></pre>
+        <p>
           <code>windows()</code> gives every window in Sway's tree as a
           <code>SwayWindow</code> with Sway's <code>id</code>,
           <code>app_id</code> (an X11 window's class), <code>title</code>,

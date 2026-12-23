@@ -1680,7 +1680,7 @@ struct RawKeyboard {
 }
 
 /// The most layouts kept; XKB itself has 4 groups.
-const MAX_LAYOUTS: usize = 32;
+pub(crate) const MAX_LAYOUTS: usize = 32;
 
 /// The main keyboard's layouts in a `j/devices` reply, or the first
 /// keyboard's on a Hyprland that marks none main.

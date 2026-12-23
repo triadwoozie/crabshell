@@ -7,7 +7,7 @@ use super::{
   Condition, Location, MAX_HOURS, Units, Weather, forecast_url, geocoding_url, parse_forecast,
   parse_place,
 };
-use crate::testing::{Harness, TempDir, offline, write_program};
+use crate::testing::{Harness, TempDir, capture_logs, offline, write_program};
 use crate::{Config, ServicesExt};
 
 /// A forecast as Open-Meteo writes one, with a null here and there.
@@ -182,7 +182,7 @@ fn a_place_is_looked_up_once_and_its_forecast_fetched_while_shown() {
   let nodes = Runtime::current().node_count();
   let (first, second) = (shell.cx.child(), shell.cx.child());
   let weather = first.weather(berlin(), Units::Metric);
-  assert_eq!(second.weather(berlin(), Units::Metric), weather, "shared");
+  let shared = second.weather(berlin(), Units::Metric);
   assert_eq!(weather.get_untracked(), Weather::default());
   shell.retry_until(
     "a forecast",
@@ -190,6 +190,7 @@ fn a_place_is_looked_up_once_and_its_forecast_fetched_while_shown() {
     |_| {},
   );
   let shown = weather.get_untracked();
+  assert_eq!(shared.get_untracked(), shown, "one forecast for both");
   assert_eq!(shown.place.as_deref(), Some("Berlin, Germany"));
   assert_eq!(
     (shown.hourly.len(), shown.daily.len(), shown.error),
@@ -232,7 +233,7 @@ fn a_place_is_looked_up_once_and_its_forecast_fetched_while_shown() {
   Runtime::current().flush();
   // Its curl ends first, so only the timer is left to stop.
   shell.wait_until("a fetch for the second", || {
-    weather.get_untracked().fetched != fetched
+    shared.get_untracked().fetched != fetched
   });
   second.owner().dispose();
   Runtime::current().flush();
@@ -282,6 +283,72 @@ fn a_restart_shows_the_cached_forecast_at_once_and_waits_out_its_age() {
   // Other units are another forecast, with nothing cached.
   let metric = shell.cx.weather(at, Units::Metric);
   assert_eq!(metric.get_untracked(), Weather::default());
+}
+
+#[test]
+fn a_bound_place_is_followed_and_none_fetches_nothing() {
+  let dir = TempDir::new();
+  let mut shell = Harness::new(fake(&dir));
+  let nodes = Runtime::current().node_count();
+  let cx = shell.cx.child();
+  let (place, other) = (cx.signal(None::<Location>), cx.signal(0));
+  let weather = cx.weather(
+    move || {
+      other.get();
+      place.get()
+    },
+    Units::Metric,
+  );
+  run(&mut shell, 100);
+  assert_eq!(weather.get_untracked(), Weather::default());
+  assert!(calls(&dir).is_empty(), "no place, no fetch");
+
+  place.set(Some(berlin()));
+  shell.retry_until(
+    "a forecast",
+    || weather.get_untracked().current.is_some(),
+    |_| {},
+  );
+  let made = calls(&dir).len();
+  other.set(1);
+  Runtime::current().flush();
+  assert!(weather.get_untracked().current.is_some());
+  assert_eq!(calls(&dir).len(), made, "the same place isn't asked again");
+
+  place.set(None);
+  Runtime::current().flush();
+  assert_eq!(weather.get_untracked(), Weather::default());
+  run(&mut shell, 300);
+  let made = calls(&dir).len();
+  run(&mut shell, 2500);
+  assert_eq!(calls(&dir).len(), made, "its timer stopped");
+  cx.owner().dispose();
+  assert_eq!(Runtime::current().node_count(), nodes);
+}
+
+#[test]
+fn a_panicking_place_is_logged_with_its_call_and_the_shell_goes_on() {
+  let dir = TempDir::new();
+  let mut shell = Harness::new(fake(&dir));
+  let broken = shell.cx.signal(true);
+  let place = move || {
+    assert!(!broken.get(), "place failure");
+    Some(berlin())
+  };
+  let mut weather = None;
+  let logs = capture_logs(|| weather = Some(shell.cx.weather(place, Units::Metric)));
+  assert!(
+    logs.contains("place failure") && logs.contains("weather/tests.rs"),
+    "{logs}"
+  );
+  let weather = weather.expect("a signal");
+  assert_eq!(weather.get_untracked(), Weather::default());
+  broken.set(false);
+  shell.retry_until(
+    "a forecast",
+    || weather.get_untracked().current.is_some(),
+    |_| {},
+  );
 }
 
 #[test]

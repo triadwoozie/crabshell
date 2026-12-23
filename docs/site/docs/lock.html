@@ -212,6 +212,15 @@ let state = pam.state();</code></pre>
               </td>
             </tr>
             <tr>
+              <td><code>check(password)</code></td>
+              <td>
+                Starts an attempt for the user the shell runs as and answers the
+                password question as soon as PAM asks it. Any other question
+                still turns the state <code>Asking</code>. Requires Crabshell
+                1.4.0 or later.
+              </td>
+            </tr>
+            <tr>
               <td><code>respond(text)</code></td>
               <td>Answers the question PAM asked.</td>
             </tr>

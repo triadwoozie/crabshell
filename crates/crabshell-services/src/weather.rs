@@ -7,6 +7,7 @@ mod tests;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::io::Read;
+use std::panic::{self, AssertUnwindSafe, Location as PanicLocation};
 use std::path::PathBuf;
 use std::rc::{Rc, Weak};
 use std::time::{Duration, Instant};
@@ -14,13 +15,14 @@ use std::time::{Duration, Instant};
 use calloop::RegistrationToken;
 use calloop::timer::TimeoutAction;
 use crabshell_reactive::{Owner, ReadSignal, Signal, untrack};
-use crabshell_ui::Cx;
+use crabshell_ui::{Cx, IntoProp, Prop};
 use jiff::Timestamp;
 use jiff::civil::{Date, DateTime};
 use serde::{Deserialize, Serialize};
 
 use crate::Shared;
 use crate::http::{self, Fetch, Sink};
+use crate::lines::panic_message;
 
 /// How often a forecast is fetched again while shown, and how long a
 /// cached one counts as new.
@@ -211,13 +213,18 @@ impl Condition {
 /// Every forecast shown, by location and units, and where they go.
 pub(crate) struct Service {
   shared: Rc<Shared>,
+  http: Option<Rc<http::Service>>,
   shown: RefCell<HashMap<String, Rc<RefCell<Forecast>>>>,
 }
 
 impl Service {
-  pub(crate) fn new(shared: Rc<Shared>) -> Service {
+  pub(crate) fn new(shared: Rc<Shared>, http: Option<Rc<http::Service>>) -> Service {
     let shown = RefCell::default();
-    Service { shared, shown }
+    Service {
+      shared,
+      http,
+      shown,
+    }
   }
 }
 
@@ -269,14 +276,86 @@ impl Drop for Release {
   }
 }
 
+impl IntoProp<Option<Location>> for Location {
+  fn into_prop(self) -> Prop<Option<Location>> {
+    Some(self).into_prop()
+  }
+}
+
+impl IntoProp<Units> for Units {
+  fn into_prop(self) -> Prop<Units> {
+    // Only `crabshell-ui` can make a plain value of a type it doesn't know.
+    (move || self).into_prop()
+  }
+}
+
 /// `cx.weather(location, units)`.
-pub(crate) fn weather(cx: &Cx, location: Location, units: Units) -> ReadSignal<Weather> {
+pub(crate) fn weather(
+  cx: &Cx,
+  location: Prop<Option<Location>>,
+  units: Prop<Units>,
+  at: &'static PanicLocation<'static>,
+) -> ReadSignal<Weather> {
+  let weather = cx.signal(Weather::default());
   let Some(service) = cx.service::<Service>() else {
     tracing::warn!("the weather asked for outside a shell stays empty");
-    return cx.signal(Weather::default()).read_only();
+    return weather.read_only();
   };
+  let (location, units) = (location.shared(), units.shared());
+  // A memo, so a closure that reads other signals fetches again only for
+  // another place or other units.
+  let wanted = cx.memo(move || {
+    panic::catch_unwind(AssertUnwindSafe(|| {
+      location().map(|location| (location, units()))
+    }))
+    .unwrap_or_else(|payload| {
+      let message = panic_message(payload.as_ref());
+      tracing::error!("cx.weather (called at {at}) panicked choosing its place: {message}");
+      None
+    })
+  });
+  // The scope counts as a user of the forecast shown, so another place or
+  // the owner going lets the old one stop.
+  let owner = cx.owner();
+  let mut held: Option<(Option<(Location, Units)>, Owner)> = None;
+  let mut follow = move || {
+    let wanted = wanted.get();
+    if held.as_ref().is_some_and(|(held, _)| *held == wanted) {
+      return;
+    }
+    if let Some((_, old)) = held.take() {
+      old.dispose();
+    }
+    let scope = owner.child();
+    if let Some((location, units)) = wanted.clone() {
+      let forecast = untrack(|| shown(&service, scope, location, units));
+      let show = move || {
+        let now = forecast.get();
+        update(weather, |weather| *weather = now);
+      };
+      untrack(show);
+      scope.effect(show);
+    } else {
+      update(weather, |weather| *weather = Weather::default());
+    }
+    held = Some((wanted, scope));
+  };
+  // Now, so a cached forecast shows at once, and then on each change.
+  untrack(&mut follow);
+  cx.effect(follow);
+  weather.read_only()
+}
+
+/// The forecast for `location` in `units`, shared by all who ask for it
+/// and fetched while the owner of one of them lives.
+fn shown(
+  service: &Rc<Service>,
+  owner: Owner,
+  location: Location,
+  units: Units,
+) -> ReadSignal<Weather> {
   let key = format!("{location:?} {units:?}");
-  cx.owner().signal(Release(Rc::clone(&service), key.clone()));
+  owner.signal(Release(Rc::clone(service), key.clone()));
   if let Some(forecast) = service.shown.borrow().get(&key) {
     let mut state = forecast.borrow_mut();
     state.users += 1;
@@ -309,7 +388,7 @@ pub(crate) fn weather(cx: &Cx, location: Location, units: Units) -> ReadSignal<W
   let signal = owner.signal(weather);
   let forecast = Rc::new(RefCell::new(Forecast {
     shared: Rc::clone(&service.shared),
-    http: cx.service::<http::Service>(),
+    http: service.http.clone(),
     owner,
     signal,
     location,

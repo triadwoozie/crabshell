@@ -148,7 +148,9 @@ pub use socket_server::SocketServer;
 #[doc(hidden)]
 pub use spawn::{FIRST_START, shell_gpu_env, shell_tunables};
 pub use stats::{DiskUsage, GpuStats, NetworkThroughput, SystemStats, Temperature};
-pub use sway::{Sway, SwayEvent, SwayEventKind, SwayOutput, SwayWindow, Workspace};
+pub use sway::{
+  Sway, SwayEvent, SwayEventKind, SwayKeyboardLayouts, SwayOutput, SwayWindow, Workspace,
+};
 pub use system_info::SystemInfo;
 #[cfg(feature = "dbus")]
 pub use tray::{
@@ -215,7 +217,7 @@ fn provide_with<D: 'static>(cx: &Cx, handle: &LoopHandle<'static, D>, config: Co
   #[cfg(feature = "dbus")]
   cx.provide(a11y::Service::new(Rc::clone(&shared)));
   cx.provide(video::Service::new(Rc::clone(&shared)));
-  cx.provide(weather::Service::new(Rc::clone(&shared)));
+  cx.provide(weather::Service::new(Rc::clone(&shared), cx.service()));
 }
 
 /// Lets the services ask the compositor for activation tokens for the
@@ -629,6 +631,25 @@ pub trait ServicesExt {
   ///
   /// The location, or the place name, goes to open-meteo.com.
   ///
+  /// Both take a value or a closure. While the closure's location is
+  /// `None`, the weather is empty and nothing is fetched, and another
+  /// place shows its own forecast, from the cache at once when it has one.
+  /// A closure that panics is logged and counts as `None`.
+  ///
+  /// ```no_run
+  /// use crabshell_reactive::Signal;
+  /// use crabshell_services::{Location, ServicesExt, Units};
+  /// use crabshell_ui::{Cx, Text};
+  ///
+  /// fn temperature(cx: &Cx, place: Signal<Option<String>>) -> Text {
+  ///   let weather = cx.weather(move || place.get().map(Location::Place), Units::Metric);
+  ///   Text::new(move || match weather.get().current {
+  ///     Some(now) => format!("{:.0}°", now.temperature),
+  ///     None => String::from("set a place"),
+  ///   })
+  /// }
+  /// ```
+  ///
   /// ```no_run
   /// use crabshell_services::{Location, ServicesExt, Units};
   /// use crabshell_ui::{Cx, Text};
@@ -641,7 +662,12 @@ pub trait ServicesExt {
   ///   })
   /// }
   /// ```
-  fn weather(&self, location: Location, units: Units) -> ReadSignal<Weather>;
+  #[track_caller]
+  fn weather(
+    &self,
+    location: impl IntoProp<Option<Location>>,
+    units: impl IntoProp<Units>,
+  ) -> ReadSignal<Weather>;
 
   /// greetd, for a greeter: makes a session for a user, answers its
   /// questions and starts it, over the socket `GREETD_SOCK` names. One
@@ -832,8 +858,14 @@ impl ServicesExt for Cx {
     system_info::system_info(self)
   }
 
-  fn weather(&self, location: Location, units: Units) -> ReadSignal<Weather> {
-    weather::weather(self, location, units)
+  #[track_caller]
+  fn weather(
+    &self,
+    location: impl IntoProp<Option<Location>>,
+    units: impl IntoProp<Units>,
+  ) -> ReadSignal<Weather> {
+    let at = std::panic::Location::caller();
+    weather::weather(self, location.into_prop(), units.into_prop(), at)
   }
 
   fn greetd(&self) -> Greetd {

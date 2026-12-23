@@ -24,7 +24,7 @@ use serde::Deserialize;
 use serde::de::IgnoredAny;
 
 use crate::Shared;
-use crate::hyprland::{MAX_LIST, cut};
+use crate::hyprland::{MAX_LAYOUTS, MAX_LIST, cut};
 use crate::lines::panic_message;
 use crate::unix::{Outbox, open};
 
@@ -90,6 +90,50 @@ pub struct SwayWindow {
   /// Where the window is, in the layout's logical pixels, without Sway's
   /// borders and title bar.
   pub rect: Rect,
+}
+
+/// A keyboard's layouts, from [`Sway::keyboard_layouts`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct SwayKeyboardLayouts {
+  /// Each layout's XKB name, such as `English (US)`, in the config's order.
+  pub names: Vec<String>,
+  /// Which of `names` is in use; always one of them.
+  pub current_idx: u32,
+}
+
+/// An input device as Sway sends it. Only a keyboard has the layouts.
+#[derive(Deserialize)]
+struct RawInput {
+  #[serde(rename = "type", default)]
+  kind: String,
+  #[serde(default)]
+  xkb_layout_names: Vec<String>,
+  #[serde(default)]
+  xkb_active_layout_index: u32,
+}
+
+/// The layouts of the first keyboard with more than one, else of the first
+/// keyboard: Sway lists power buttons as keyboards too, and marks none as
+/// the main one.
+fn keyboard_layouts(inputs: Vec<RawInput>) -> Option<SwayKeyboardLayouts> {
+  let mut keyboards = inputs
+    .into_iter()
+    .filter(|input| {
+      input.kind == "keyboard"
+        && (input.xkb_active_layout_index as usize) < input.xkb_layout_names.len().min(MAX_LAYOUTS)
+    })
+    .collect::<Vec<_>>();
+  let several = keyboards
+    .iter()
+    .position(|input| input.xkb_layout_names.len() > 1);
+  let index = several.or((!keyboards.is_empty()).then_some(0))?;
+  let keyboard = keyboards.swap_remove(index);
+  let names = keyboard.xkb_layout_names.into_iter();
+  Some(SwayKeyboardLayouts {
+    names: names.take(MAX_LAYOUTS).map(cut).collect(),
+    current_idx: keyboard.xkb_active_layout_index,
+  })
 }
 
 /// An output as Sway sends it. A non-desktop one, such as a VR headset,
@@ -282,6 +326,19 @@ impl Sway {
     }
   }
 
+  /// The keyboard layouts: those of the first keyboard that has more than
+  /// one, or of the first keyboard. `None` while Sway isn't connected, and
+  /// with no keyboard. Sway is asked on the first call and again after
+  /// each input event, so a config that never asks doesn't wake for one.
+  /// [`dispatch`](Self::dispatch)`("input type:keyboard xkb_switch_layout
+  /// next")` switches every keyboard to its next one.
+  pub fn keyboard_layouts(&self) -> ReadSignal<Option<SwayKeyboardLayouts>> {
+    match &self.service {
+      Some(service) => service.layouts(),
+      None => self.owner.signal(None).read_only(),
+    }
+  }
+
   /// When the workspace event that led to the current list arrived, so
   /// the shell can log how long a switch took to reach the screen.
   /// `None` for a list that followed no event, such as the first.
@@ -406,6 +463,9 @@ struct State {
   occupied: Option<Signal<Vec<String>>>,
   /// `None` until a config asks for the windows, as `occupied`.
   windows: Option<Signal<Vec<SwayWindow>>>,
+  /// `None` until a config asks for the keyboard layouts, so nothing else
+  /// subscribes to input events.
+  layouts: Option<Signal<Option<SwayKeyboardLayouts>>>,
   changed_at: Option<Instant>,
   /// The config's handlers, in the order given.
   listeners: Vec<Listener>,
@@ -558,6 +618,7 @@ impl Service {
       outputs: None,
       occupied: None,
       windows: None,
+      layouts: None,
       changed_at: None,
       listeners: Vec::new(),
       next_listener: 0,
@@ -627,6 +688,24 @@ impl Service {
       self.flush_with(state);
     }
     windows.read_only()
+  }
+
+  /// The keyboard layouts, asking Sway if this is the first ask.
+  fn layouts(self: &Rc<Self>) -> ReadSignal<Option<SwayKeyboardLayouts>> {
+    let mut state = self.state.borrow_mut();
+    let state = state.as_mut().expect("invariant: started by cx.sway()");
+    if let Some(layouts) = state.layouts {
+      return layouts.read_only();
+    }
+    let layouts = self.shared.root.signal(None);
+    state.layouts = Some(layouts);
+    let wanted = state.wanted();
+    if let Some(connection) = state.connection.as_mut() {
+      connection.subscribe(&wanted);
+      connection.request(ipc::GET_INPUTS, b"");
+      self.flush_with(state);
+    }
+    layouts.read_only()
   }
 
   /// Adds a handler, subscribing to the kinds no other wants yet. Its id.
@@ -786,6 +865,9 @@ impl Service {
     if state.reads_tree() {
       connection.request(ipc::GET_TREE, b"");
     }
+    if state.layouts.is_some() {
+      connection.request(ipc::GET_INPUTS, b"");
+    }
     state.connection = Some(connection);
     self.flush_with(&mut *state);
     true
@@ -930,6 +1012,9 @@ impl Service {
     if let Some(windows) = state.windows {
       replace(windows, Vec::new());
     }
+    if let Some(layouts) = state.layouts {
+      replace(layouts, None);
+    }
     self.retry_later();
   }
 
@@ -951,7 +1036,7 @@ impl Service {
 
 /// Sets `signal` to `list` unless it holds that already, so nothing reads
 /// an unchanged list again. Whether it changed.
-fn replace<T: PartialEq + 'static>(signal: Signal<Vec<T>>, list: Vec<T>) -> bool {
+fn replace<T: PartialEq + 'static>(signal: Signal<T>, list: T) -> bool {
   let changed = untrack(|| signal.try_with(|old| *old != list)) == Some(true);
   if changed {
     signal.set(list);
@@ -983,7 +1068,8 @@ impl Connection {
 
 impl State {
   /// The events the connection needs: workspace ones for the list, output
-  /// ones once a config reads the outputs, and the handlers' kinds.
+  /// ones once a config reads the outputs, and so on, and the handlers'
+  /// kinds.
   fn wanted(&self) -> Vec<&'static str> {
     let mut wanted = vec!["workspace"];
     if self.outputs.is_some() {
@@ -991,6 +1077,9 @@ impl State {
     }
     if self.reads_tree() {
       wanted.push("window");
+    }
+    if self.layouts.is_some() {
+      wanted.push("input");
     }
     for kind in self.listeners.iter().flat_map(|listener| &listener.kinds) {
       let name = kind.wire().1;
@@ -1019,6 +1108,7 @@ impl State {
     let now = Instant::now();
     let mut outputs_changed = false;
     let mut windows_moved = false;
+    let mut inputs_changed = false;
     while let Some((kind, payload)) = ipc::decode(&mut connection.inbox)? {
       // Events have the high bit set; anything else answers a request.
       if kind & 0x8000_0000 == 0 {
@@ -1059,6 +1149,14 @@ impl State {
           }
           Err(error) => tracing::warn!(%error, "a bad tree from Sway"),
         },
+        ipc::GET_INPUTS => match serde_json::from_slice::<Vec<RawInput>>(&payload) {
+          Ok(inputs) => {
+            if let Some(layouts) = self.layouts {
+              replace(layouts, keyboard_layouts(inputs));
+            }
+          }
+          Err(error) => tracing::warn!(%error, "a bad input list from Sway"),
+        },
         ipc::SUBSCRIBE => match serde_json::from_slice::<Outcome>(&payload) {
           Ok(Outcome { success: true, .. }) => {}
           Ok(Outcome { error, .. }) => {
@@ -1090,6 +1188,8 @@ impl State {
           let outputs = self.outputs.is_some()
             && matches!(kind, SwayEventKind::Workspace | SwayEventKind::Output);
           outputs_changed |= outputs;
+          let input = kind == SwayEventKind::Input && self.layouts.is_some();
+          inputs_changed |= input;
           // Only these change which workspaces hold windows; a title
           // change, the commonest, doesn't, but it changes the windows.
           let change = match kind {
@@ -1118,6 +1218,7 @@ impl State {
             }
           } else if kind != SwayEventKind::Workspace
             && !outputs
+            && !input
             && !(kind == SwayEventKind::Window && reads_tree)
           {
             connection.stale = true;
@@ -1132,6 +1233,9 @@ impl State {
     }
     if windows_moved {
       connection.request(ipc::GET_TREE, b"");
+    }
+    if inputs_changed {
+      connection.request(ipc::GET_INPUTS, b"");
     }
     Ok(events)
   }

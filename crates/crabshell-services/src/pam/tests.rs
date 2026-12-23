@@ -92,6 +92,37 @@ fn a_wrong_answer_then_failure() {
 }
 
 #[test]
+fn check_answers_the_first_hidden_question_and_shows_the_rest() {
+  let code = || Step::Ask(String::from("Code: "), true, "123");
+  let (mut shell, _) = shell(vec![code(), password(), password()]);
+  let pam = shell.cx.pam("lock");
+  let logs = capture_logs(|| {
+    pam.check("hunter2");
+    assert_eq!(state(&pam), PamState::Busy);
+    wait(&mut shell, "question", || state(&pam) != PamState::Busy);
+    assert_eq!(state(&pam), asking("Code: ", true), "it can show");
+    pam.respond("123");
+    wait(&mut shell, "question", || state(&pam) != PamState::Busy);
+    // The password went to the first of the two hidden questions.
+    assert_eq!(state(&pam), asking("Password: ", false));
+    pam.respond("hunter2");
+    wait(&mut shell, "result", || done(&pam));
+  });
+  assert_eq!(state(&pam), PamState::Done(PamResult::Success));
+  assert!(!logs.contains("hunter2"), "{logs}");
+
+  // An attempt that ends first takes the password with it.
+  pam.check("hunter2");
+  pam.abort();
+  assert!(pam.inner.ready.borrow().is_none());
+  pam.start(None);
+  wait(&mut shell, "question", || state(&pam) != PamState::Busy);
+  pam.respond("123");
+  wait(&mut shell, "question", || state(&pam) != PamState::Busy);
+  assert_eq!(state(&pam), asking("Password: ", false), "not answered");
+}
+
+#[test]
 fn info_and_error_messages_arrive_in_order() {
   let (mut shell, _) = shell(vec![
     Step::Info(String::from("one")),

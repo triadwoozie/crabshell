@@ -741,6 +741,14 @@ Text::new(move || {
               </td>
             </tr>
             <tr>
+              <td><code>connect_device(device)</code></td>
+              <td>
+                Connects a wired device, by its <code>path</code>, with the
+                connection saved for it or a new one. Requires Crabshell 1.4.0
+                or later.
+              </td>
+            </tr>
+            <tr>
               <td><code>disconnect(device)</code></td>
               <td>Disconnects a device.</td>
             </tr>
@@ -1166,6 +1174,15 @@ Row::new()
           failed fetch keeps the forecast and sets <code>error</code>;
           <code>fetched</code> says how old it is.
         </p>
+        <p>
+          For a place the user picks, pass a closure. While it gives
+          <code>None</code>, nothing is fetched and the weather is empty.
+          Another place shows its own forecast. Requires Crabshell 1.4.0 or
+          later. Before that, call <code>cx.weather</code> inside a
+          <code>children_keyed</code> item with the place as its key.
+        </p>
+        <pre><code class="rs">let place = cx.saved_state("weather_place", None::&lt;String&gt;);
+let weather = cx.weather(move || place.get().map(Location::Place), Units::Metric);</code></pre>
         <div class="warn">
           <p class="callout-title">Your location goes to open-meteo.com</p>
           <p>

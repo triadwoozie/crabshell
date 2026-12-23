@@ -12,6 +12,8 @@ pub(super) const SUBSCRIBE: u32 = 2;
 pub(super) const GET_OUTPUTS: u32 = 3;
 /// Asks for the whole tree of outputs, workspaces and windows.
 pub(super) const GET_TREE: u32 = 4;
+/// Asks for the input devices, the keyboards with their layouts.
+pub(super) const GET_INPUTS: u32 = 100;
 /// Sent on a workspace change. Events have the high bit set.
 pub(super) const WORKSPACE_EVENT: u32 = 0x8000_0000;
 /// Sent when an output is added, removed or changed.

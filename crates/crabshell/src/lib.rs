@@ -137,8 +137,8 @@ pub mod prelude {
     HyprlandKeyboardLayouts, HyprlandMonitor, HyprlandToplevel, HyprlandWorkspace, IntoCommand,
     Location, NetworkThroughput, Niri, NiriKeyboardLayouts, NiriWindow, NiriWorkspace, PipeWire,
     Precision, Process, PwLink, PwLinkGroup, PwLinkState, PwNode, ServicesExt, Socket,
-    SocketServer, Sway, SwayEvent, SwayEventKind, SwayOutput, SwayWindow, SystemInfo, SystemStats,
-    Temperature, Units, Video, Weather, Workspace,
+    SocketServer, Sway, SwayEvent, SwayEventKind, SwayKeyboardLayouts, SwayOutput, SwayWindow,
+    SystemInfo, SystemStats, Temperature, Units, Video, Weather, Workspace,
   };
   #[cfg(feature = "pam")]
   pub use crabshell_services::{Pam, PamError, PamMessage, PamResult, PamState};

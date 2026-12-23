@@ -1,5 +1,6 @@
 mod events;
 mod headless;
+mod layouts;
 mod occupied;
 mod outputs;
 mod windows;

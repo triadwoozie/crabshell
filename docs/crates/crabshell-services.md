@@ -219,3 +219,10 @@ Rules settled while building `crabshell-services` (1.3, off-screen gating and pr
 Rules settled for Cargo features:
 
 - `audio`, `dbus` and `pam` each gate their services whole. Code that only listens on D-Bus for a service that works without it has its own file: `clock/watch.rs`, `desktop_entries/activate.rs` and `spawn/scope.rs`. Without `dbus`, the clock resyncs only on its ticks, a `DBusActivatable` app runs its `Exec`, and only `systemd-run` puts a program in its own scope.
+
+Rules settled while filling gaps the presets worked around (1.4):
+
+- Weather: `cx.weather` takes a value or a closure for both. Each caller has a signal of its own, copied from the forecast callers of the same place and units share. The first copy is made at once, so a cached forecast shows in the first frame. Another place or units gives up the old forecast, as its context going does; `None` empties the signal and fetches nothing. A closure that panics is logged with its call site and counts as `None`.
+- Sway: `keyboard_layouts()` reads `GET_INPUTS` at its first call and again once per read that held an input event. It shows the first keyboard with more than one layout, else the first keyboard, since Sway lists power buttons as keyboards and marks none as the main one. A keyboard whose index names no layout is left out, and at most 32 layouts are kept.
+- Network: `connect_device(device)` asks for `ActivateConnection` with `/` for the connection, so NetworkManager picks a saved one. When it has none, `AddAndActivateConnection` with no settings makes one, as `nmcli device connect` does. A path that isn't one is logged and not sent.
+- PAM: `check(password)` is `start(None)` with the password kept, zeroed when dropped, until the first hidden question, which it answers. It doesn't answer a visible question or a second hidden one. The attempt's end, an abort or another start drops it.
