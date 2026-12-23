@@ -2521,15 +2521,17 @@ fn an_edit_during_the_background_first_build_rebuilds() {
   );
 }
 
-/// A running fake whose builds take 4 s more from now on, and one started
-/// by an edit.
-fn during_a_slow_rebuild(home: &Home) -> (common::Supervised, u32) {
+/// A running fake whose builds take `seconds` more from now on, and one
+/// started by an edit.
+fn during_a_slow_rebuild(home: &Home, seconds: u32) -> (common::Supervised, u32) {
   home.fake_config("stay");
   std::fs::write(
     home.config().join("build.rs"),
-    "fn main() {\n  println!(\"cargo::rerun-if-changed=src/main.rs\");\n  \
-     if std::path::Path::new(\"slow-build\").exists() {\n    \
-     std::thread::sleep(std::time::Duration::from_secs(4));\n  }\n}\n",
+    format!(
+      "fn main() {{\n  println!(\"cargo::rerun-if-changed=src/main.rs\");\n  \
+       if std::path::Path::new(\"slow-build\").exists() {{\n    \
+       std::thread::sleep(std::time::Duration::from_secs({seconds}));\n  }}\n}}\n"
+    ),
   )
   .expect("a build script");
   let supervised = home.supervise();
@@ -2548,7 +2550,8 @@ fn during_a_slow_rebuild(home: &Home) -> (common::Supervised, u32) {
 #[test]
 fn a_crash_and_a_stop_during_a_rebuild_dont_wait_for_it() {
   let home = Home::new("crash-while-rebuilding");
-  let (supervised, first) = during_a_slow_rebuild(&home);
+  // Longer than a busy machine takes to restart the shell.
+  let (supervised, first) = during_a_slow_rebuild(&home, 30);
   let killed = Command::new("kill")
     .args(["-KILL", &first.to_string()])
     .status();
@@ -2659,7 +2662,7 @@ fn a_lockfile_edited_during_the_first_build_doesnt_get_its_binary() {
 #[test]
 fn an_edit_and_a_report_during_a_rebuild_wait_for_it() {
   let home = Home::new("edit-while-rebuilding");
-  let (supervised, _) = during_a_slow_rebuild(&home);
+  let (supervised, _) = during_a_slow_rebuild(&home, 4);
   home.edit(|code| code + "// two\n");
   let waiting = ask_for_the_build(&home, &supervised);
   let log = supervised.log();
