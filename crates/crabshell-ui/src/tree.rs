@@ -10,6 +10,7 @@
 //! before the borrow and handlers after it, and user closures and values
 //! live in the reactive runtime rather than here, so the runtime drops them.
 
+use std::borrow::Cow;
 use std::cell::{Cell, RefCell, RefMut};
 use std::rc::{Rc, Weak};
 use std::time::Instant;
@@ -193,7 +194,8 @@ pub(crate) struct Node {
   pub(crate) turn_refused: bool,
   /// A style change fading in, and the count of fades started, which
   /// tells a fade's clock step whether it was replaced.
-  pub(crate) fade: Option<Fade>,
+  /// Boxed: its styles and runs take 3 KB, and few nodes fade at once.
+  pub(crate) fade: Option<Box<Fade>>,
   pub(crate) fades: u64,
   /// A layout property changed, so the node is repainted after the next
   /// layout even if it doesn't move.
@@ -210,7 +212,7 @@ pub(crate) struct Node {
   pub(crate) slides: u64,
   /// The slide under way on a spring, in its parent's coordinates, so the
   /// next one carries its speed on.
-  pub(crate) glide: Option<SpringMotion>,
+  pub(crate) glide: Option<Box<SpringMotion>>,
   /// Written with `rect` when a layout changes it.
   pub(crate) geometry: Option<Signal<Rect>>,
   /// What `geometry` was last written, so a layout that moves nothing
@@ -396,9 +398,10 @@ pub(crate) struct IconNode {
 }
 
 pub(crate) struct ButtonNode {
-  pub(crate) hover_style: Style,
-  pub(crate) pressed_style: Style,
-  pub(crate) focus_style: Style,
+  /// The state styles set, boxed as most buttons leave one out.
+  pub(crate) hover_style: Option<Box<Style>>,
+  pub(crate) pressed_style: Option<Box<Style>>,
+  pub(crate) focus_style: Option<Box<Style>>,
   /// Kept in the reactive runtime, which drops the user's closures when
   /// the button's owner goes.
   pub(crate) handlers: Signal<Handlers>,
@@ -633,18 +636,18 @@ impl Node {
 
   /// The style in effect: a button's focus, hover and pressed styles laid
   /// over its own, in that order.
-  pub(crate) fn effective_style(&self) -> Style {
+  pub(crate) fn effective_style(&self) -> Cow<'_, Style> {
+    let mut style = Cow::Borrowed(&self.style);
     let NodeKind::Button(button) = &self.kind else {
-      return self.style;
+      return style;
     };
-    let mut style = self.style;
-    if button.focused {
-      style = style.merge(button.focus_style);
-    }
-    if button.hovered {
-      style = style.merge(button.hover_style);
-      if button.pressed {
-        style = style.merge(button.pressed_style);
+    for (on, over) in [
+      (button.focused, &button.focus_style),
+      (button.hovered, &button.hover_style),
+      (button.hovered && button.pressed, &button.pressed_style),
+    ] {
+      if let Some(over) = over.as_deref().filter(|_| on) {
+        style = Cow::Owned(style.merge(*over));
       }
     }
     style
@@ -652,7 +655,7 @@ impl Node {
 
   /// The style as drawn: the style in effect, or partway to it while a
   /// change fades in.
-  pub(crate) fn shown_style(&self) -> Style {
+  pub(crate) fn shown_style(&self) -> Cow<'_, Style> {
     match &self.fade {
       Some(fade) => {
         let effective = self.effective_style();
@@ -668,7 +671,7 @@ impl Node {
             Some(_) => {}
           }
         }
-        shown
+        Cow::Owned(shown)
       }
       None => self.effective_style(),
     }
@@ -1194,9 +1197,9 @@ impl Tree {
         tint: None,
       }),
       ElementKind::Button(props) => NodeKind::Button(Box::new(ButtonNode {
-        hover_style: Style::new(),
-        pressed_style: Style::new(),
-        focus_style: Style::new(),
+        hover_style: None,
+        pressed_style: None,
+        focus_style: None,
         handlers: cx.signal(std::mem::take(&mut props.handlers)),
         hover_signal: props.hovered,
         pressed_signal: props.pressed,
@@ -1544,18 +1547,18 @@ impl Tree {
       ElementKind::Icon(props) => self.bind_icon(id, props),
       ElementKind::Button(props) => {
         self.bind_opt(id, props.hover_style, "hover_style", |tree, id, value| {
-          tree.update_button_style(id, |button| button.hover_style = value);
+          tree.update_button_style(id, |button| button.hover_style = Some(Box::new(value)));
         });
         self.bind_opt(
           id,
           props.pressed_style,
           "pressed_style",
           |tree, id, value| {
-            tree.update_button_style(id, |button| button.pressed_style = value);
+            tree.update_button_style(id, |button| button.pressed_style = Some(Box::new(value)));
           },
         );
         self.bind_opt(id, props.focus_style, "focus_style", |tree, id, value| {
-          tree.update_button_style(id, |button| button.focus_style = value);
+          tree.update_button_style(id, |button| button.focus_style = Some(Box::new(value)));
         });
         self.bind_opt(id, props.cursor, "cursor", |tree, id, value| {
           if let Some(NodeKind::Button(button)) = tree.node_mut(id).map(|node| &mut node.kind) {
@@ -1782,9 +1785,9 @@ impl Tree {
     let Some(node) = self.node_mut(id) else {
       return Change::None;
     };
-    let before = node.shown_style();
+    let before = *node.shown_style();
     let change = f(node);
-    let after = node.shown_style();
+    let after = *node.shown_style();
     if change != Change::None && !before.inherits_like(&after) {
       self.touch_inside(id);
     }
@@ -1827,12 +1830,12 @@ impl Tree {
   pub(crate) fn update_style(&mut self, id: NodeId, f: impl FnOnce(&mut Node)) -> Change {
     let mut restarted = None;
     let change = self.update_shown(id, |node| {
-      let shown = node.shown_style();
-      let before = node.effective_style();
+      let shown = *node.shown_style();
+      let before = *node.effective_style();
       // A state style showed over its own, and now none does.
       let was_over = before != node.style;
       f(node);
-      let after = node.effective_style();
+      let after = *node.effective_style();
       let back = was_over && after == node.style;
       if before == after {
         return Change::None;
@@ -1844,10 +1847,12 @@ impl Tree {
       // Each group whose target changed fades again from what showed; the
       // others keep their fade. A node not yet drawn shows its style at once.
       let drawn = node.rect.is_some();
-      let mut fade = node.fade.take().unwrap_or(Fade {
-        from: shown,
-        runs: [const { None }; Property::COUNT],
-        generation: 0,
+      let mut fade = node.fade.take().unwrap_or_else(|| {
+        Box::new(Fade {
+          from: shown,
+          runs: [const { None }; Property::COUNT],
+          generation: 0,
+        })
       });
       let mut started = false;
       for property in Property::ALL {
@@ -1921,7 +1926,7 @@ impl Tree {
         // When the next tick is needed: `None` for next frame.
         let mut rest = Some(None::<Instant>);
         tree.update_shown(id, |node| {
-          let effective = node.effective_style();
+          let effective = *node.effective_style();
           let Some(fade) = node
             .fade
             .as_mut()
@@ -2035,7 +2040,10 @@ impl Tree {
       let from = [location.x + by.x, location.y + by.y];
       let delay = std::time::Duration::from_millis(transition.delay.into());
       let goal = [location.x, location.y];
-      node.glide = Some(SpringMotion::new(spring, &from, &goal, delay, before));
+      let before = before.map(|before| *before);
+      node.glide = Some(Box::new(SpringMotion::new(
+        spring, &from, &goal, delay, before,
+      )));
     }
     node.displace = by;
     node.slides += 1;

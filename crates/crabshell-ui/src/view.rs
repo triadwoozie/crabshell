@@ -144,7 +144,7 @@ impl<'a> NodeView<'a> {
   /// over its own. Inherited fields aren't filled in;
   /// [`TextView::color`] has the color text is drawn in.
   pub fn style(&self) -> Style {
-    self.node.shown_style()
+    *self.node.shown_style()
   }
 
   /// The region the node and everything inside it show within, in its

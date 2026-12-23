@@ -143,3 +143,11 @@ fn focused_follows_the_keyboard_and_turns_false_when_hidden_or_dropped() {
   drop(window);
   assert!(!focused.get_untracked(), "dropped, it has no keyboard");
 }
+
+/// Every widget holds a `Node`, so a large field that few of them use goes
+/// in a box.
+#[test]
+fn a_node_stays_small() {
+  let size = size_of::<crate::tree::Node>();
+  assert!(size <= 2560, "a node takes {size} bytes");
+}

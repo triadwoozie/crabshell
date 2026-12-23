@@ -12,6 +12,7 @@
 //! its final width, and records as damage every node that moved, appeared
 //! or changed.
 
+use std::borrow::Cow;
 use std::rc::Rc;
 
 use cosmic_text::FontSystem;
@@ -570,7 +571,7 @@ impl Tree {
     let Some(node) = self.node_mut(id) else {
       return rect;
     };
-    let shown = node.shown_style();
+    let shown = *node.shown_style();
     if node.effective_style().rotate_layout.is_some()
       && turn.is_none()
       && !std::mem::replace(&mut node.turn_refused, true)
@@ -704,7 +705,7 @@ impl Tree {
     // overflow; otherwise it shows, as in CSS.
     let mut painted = rect;
     // A fading shadow is drawn anywhere between its start and its end.
-    let fading = node.fade.as_ref().map(|fade| fade.from);
+    let fading = node.fade.as_ref().map(|fade| Cow::Borrowed(&fade.from));
     for style in [Some(node.effective_style()), fading].into_iter().flatten() {
       if let Some(shadow) = style.shadow.filter(|shadow| !shadow.follow_content) {
         painted = painted.union(shadow.reach(rect));
@@ -862,7 +863,7 @@ pub(crate) fn rounded(layout: &taffy::Layout, cumulative: Point) -> taffy::Layou
 /// The content shadows `node` casts, a fading one's too, as steps out
 /// of it.
 fn content_shadows(node: &Node) -> Vec<Step> {
-  let fading = node.fade.as_ref().map(|fade| fade.from);
+  let fading = node.fade.as_ref().map(|fade| Cow::Borrowed(&fade.from));
   [Some(node.effective_style()), fading]
     .into_iter()
     .flatten()
