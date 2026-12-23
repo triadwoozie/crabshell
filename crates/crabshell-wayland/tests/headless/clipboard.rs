@@ -46,12 +46,14 @@ fn the_clipboard_watch_follows_wl_copy_without_the_keyboard_and_sets_what_wl_pas
     .event_loop
     .platform()
     .set_clipboard_text(String::from("from the shell"));
-  let mut paste = sway.client("wl-paste");
-  paste.arg("--no-newline");
-  assert_eq!(output_of(&mut shell, paste), "from the shell");
+  // Sway has the text once the shell hears it back, and a wl-paste started
+  // sooner can find the clipboard empty.
   run_until(&mut shell.event_loop, "its own text heard", |_| {
     last().text.as_deref() == Some("from the shell")
   });
+  let mut paste = sway.client("wl-paste");
+  paste.arg("--no-newline");
+  assert_eq!(output_of(&mut shell, paste), "from the shell");
 }
 
 #[test]
