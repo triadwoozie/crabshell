@@ -185,11 +185,8 @@ pub(super) fn blend_subpixel_mask(
 /// Whether a color glyph came from vector color layers (COLR), which swash
 /// renders premultiplied, rather than an embedded bitmap, which it hands
 /// over as stored: straight alpha.
-///
-/// cosmic-text doesn't re-export swash's `Source`, and swash isn't a
-/// dependency of this crate, so the variant is read from its name.
 pub(crate) fn is_color_outline(image: &SwashImage) -> bool {
-  format!("{:?}", image.source).starts_with("ColorOutline")
+  matches!(image.source, swash::scale::Source::ColorOutline(_))
 }
 
 /// Blends a color glyph's RGBA pixels at `opacity` out of 255. `rgba` says

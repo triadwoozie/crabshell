@@ -34,7 +34,7 @@ mod transition;
 pub(crate) use blend::BlurredBox;
 #[cfg(test)]
 pub(crate) use blend::{blend_transformed, composite, composite_within, floor_byte, over_word};
-use blend::{mul, over, overlap};
+use blend::{mul, over};
 use glyphs::SwashGlyphs;
 pub(crate) use kept::Kept;
 #[cfg(test)]

@@ -609,7 +609,7 @@ fn a_scaled_layer_blends_within_a_level_of_the_float_blend_it_replaced() {
 
 #[test]
 #[cfg(debug_assertions)]
-#[should_panic(expected = "floor_byte takes 0 to 255")]
+#[should_panic(expected = "floor_byte takes 0 to under 256")]
 fn a_level_past_255_is_refused_in_a_debug_build() {
   crate::draw::floor_byte(256.0);
 }

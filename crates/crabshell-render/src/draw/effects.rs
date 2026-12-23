@@ -8,6 +8,7 @@ use std::path::Path;
 use crabshell_ui::{Mask, NodeView, Rect, Region, RegionOp, RegionShape, Shadow, Style};
 use tiny_skia::{FillRule, MaskType, Paint, PathBuilder, Pixmap, PixmapMut, Transform};
 
+use super::blend::floor_byte;
 use super::{
   Corners, Grid, LAYER_LIMIT, LAYER_MARGIN, Painter, fit, mul, rounded_rect, straight_inside,
 };
@@ -740,15 +741,18 @@ impl Blur {
     match self {
       Blur::None => out.copy_from_slice(line),
       Blur::Weights(weights) => {
+        // A weight at a time over the whole line, which vectorizes.
         let reach = weights.len() / 2;
-        for (index, value) in out.iter_mut().enumerate() {
-          let mut sum = 0.0;
-          for (at, weight) in weights.iter().enumerate() {
-            if let Some(&near) = (index + at).checked_sub(reach).and_then(|i| line.get(i)) {
-              sum += weight * f32::from(near);
-            }
+        let mut sums = vec![0.0_f32; line.len()];
+        for (at, weight) in weights.iter().enumerate() {
+          let (skip, late) = (at.saturating_sub(reach), reach.saturating_sub(at));
+          let near = line.get(skip..).unwrap_or_default();
+          for (sum, &value) in sums.iter_mut().skip(late).zip(near) {
+            *sum += weight * f32::from(value);
           }
-          *value = sum.round().min(255.0) as u8;
+        }
+        for (value, sum) in out.iter_mut().zip(sums) {
+          *value = floor_byte((sum + 0.5).min(255.0));
         }
       }
       Blur::Boxes(boxes) => {
@@ -941,4 +945,30 @@ fn join(a: Cover, b: Cover, op: RegionOp) -> Cover {
     };
   }
   Part(a)
+}
+
+#[cfg(test)]
+mod tests {
+  use super::Blur;
+
+  /// A small blur weighs each value near a pixel, counting past either end
+  /// as 0, in lines longer and shorter than it reaches.
+  #[test]
+  fn a_small_blur_sums_its_weights_over_each_pixels_neighbors() {
+    let sigma = 1.5_f32;
+    let weight = |at: i32| (-(at * at) as f32 / (2.0 * sigma * sigma)).exp();
+    let total: f32 = (-5..=5).map(weight).sum();
+    for length in [1, 2, 4, 5, 6, 11, 12, 40] {
+      let line: Vec<u8> = (0..length).map(|at| (at * 97 % 256) as u8).collect();
+      let mut out = vec![0; line.len()];
+      Blur::new(sigma).line(&line, &mut out);
+      for (index, &got) in out.iter().enumerate() {
+        let near = line.iter().enumerate();
+        let near = near.map(|(at, &value)| (at as i32 - index as i32, f32::from(value)));
+        let near = near.filter(|(at, _)| at.abs() <= 5);
+        let want: f32 = near.map(|(at, value)| weight(at) / total * value).sum();
+        assert!((f32::from(got) - want).abs() <= 0.51, "{index} of {length}");
+      }
+    }
+  }
 }

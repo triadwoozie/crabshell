@@ -102,23 +102,19 @@ pub(crate) fn to_pixels(rect: Rect, scale: f32, width: u32, height: u32) -> Opti
 /// Merges overlapping rectangles into their bounding boxes until no two
 /// overlap, so every pixel is in at most one. Rectangles that only touch
 /// stay apart.
-pub(crate) fn merge(mut rects: Vec<PixelRect>) -> Vec<PixelRect> {
-  rects.retain(|rect| rect.area() > 0);
-  let mut merged = true;
-  while merged {
-    merged = false;
-    'outer: for i in 0..rects.len() {
-      for j in i + 1..rects.len() {
-        if rects[i].overlaps(&rects[j]) {
-          let other = rects.swap_remove(j);
-          rects[i] = rects[i].union(&other);
-          merged = true;
-          break 'outer;
-        }
-      }
+pub(crate) fn merge(rects: Vec<PixelRect>) -> Vec<PixelRect> {
+  let mut apart: Vec<PixelRect> = Vec::with_capacity(rects.len());
+  for mut rect in rects {
+    if rect.area() == 0 {
+      continue;
     }
+    // Each union can reach another that was apart until now.
+    while let Some(at) = apart.iter().position(|other| other.overlaps(&rect)) {
+      rect = rect.union(&apart.swap_remove(at));
+    }
+    apart.push(rect);
   }
-  rects
+  apart
 }
 
 /// The frame a buffer last held. Keep one next to each buffer, starting

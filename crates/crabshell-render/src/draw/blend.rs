@@ -254,14 +254,14 @@ pub(super) fn blend_scaled(
   }
 }
 
-/// `value as u8` for a value from 0 to 255, in steps that vectorize,
+/// `value as u8` for a value from 0 to under 256, in steps that vectorize,
 /// which a cast doesn't: adding 2^23 leaves the value rounded to a whole
 /// number in the low bits of the sum, one too many where it rounded up.
 /// Only that range: 256 and up wrap, and a negative value or NaN is junk.
 pub(crate) fn floor_byte(value: f32) -> u8 {
   debug_assert!(
-    (0.0..=255.0).contains(&value),
-    "floor_byte takes 0 to 255, not {value}"
+    (0.0..256.0).contains(&value),
+    "floor_byte takes 0 to under 256, not {value}"
   );
   const WHOLE: f32 = 8_388_608.0;
   let shifted = value + WHOLE;

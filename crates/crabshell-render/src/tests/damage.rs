@@ -53,8 +53,8 @@ fn overlapping_rectangles_merge_and_touching_ones_stay_apart() {
     merged,
     vec![
       PixelRect::new(0, 0, 15, 15),
-      PixelRect::new(40, 0, 5, 5),
       PixelRect::new(15, 0, 5, 5),
+      PixelRect::new(40, 0, 5, 5),
     ]
   );
   // A merge can make a rectangle overlap one it missed before.
@@ -64,6 +64,41 @@ fn overlapping_rectangles_merge_and_touching_ones_stay_apart() {
     PixelRect::new(3, 0, 20, 2),
   ]);
   assert_eq!(merged, vec![PixelRect::new(0, 0, 25, 5)]);
+}
+
+/// Whatever order they come in, a merge ends with the same areas: none
+/// overlapping, and each given one whole in one of them.
+#[test]
+fn a_merge_of_many_rectangles_is_the_same_in_any_order() {
+  let mut seed = 7_u32;
+  let mut next = |below: u32| {
+    seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+    (seed >> 16) % below
+  };
+  for count in [2, 10, 40, 80] {
+    for _ in 0..50 {
+      let mut rects: Vec<_> = (0..count)
+        .map(|_| PixelRect::new(next(400), next(400), 1 + next(40), 1 + next(40)))
+        .collect();
+      let sorted = |mut merged: Vec<PixelRect>| {
+        merged.sort_by_key(|rect| (rect.x, rect.y, rect.width, rect.height));
+        merged
+      };
+      let merged = sorted(merge(rects.clone()));
+      for (index, one) in merged.iter().enumerate() {
+        assert!(merged[..index].iter().all(|other| !one.overlaps(other)));
+      }
+      for rect in &rects {
+        let holds = |area: &&PixelRect| {
+          let (right, bottom) = (area.right() >= rect.right(), area.bottom() >= rect.bottom());
+          area.x <= rect.x && area.y <= rect.y && right && bottom
+        };
+        assert_eq!(merged.iter().filter(holds).count(), 1);
+      }
+      rects.reverse();
+      assert_eq!(sorted(merge(rects)), merged);
+    }
+  }
 }
 
 /// Plans a frame of `damage` in a 100 by 20 buffer at scale 1.

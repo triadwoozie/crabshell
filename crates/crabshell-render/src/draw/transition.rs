@@ -5,7 +5,7 @@
 use crabshell_ui::ImageTransition;
 use tiny_skia::{Pixmap, PixmapMut};
 
-use super::{over, overlap};
+use super::blend::{over_word, overlap};
 use crate::filters::block_middle;
 
 /// Draws the premultiplied `picture` at `left`, `top`: rows that are
@@ -145,7 +145,7 @@ fn target(stride: usize, (left, top): (i32, i32), x: usize, y: usize) -> usize {
 
 /// Blends the premultiplied `row` over `target`, copying it whole when it
 /// is opaque.
-fn put_row(target: &mut [u8], row: &[u8]) {
+pub(super) fn put_row(target: &mut [u8], row: &[u8]) {
   // Every alpha byte ANDed together, without stopping early, which
   // vectorizes: a 1080p picture's rows took a millisecond the other way.
   let alpha = row
@@ -157,12 +157,9 @@ fn put_row(target: &mut [u8], row: &[u8]) {
     target.copy_from_slice(row);
     return;
   }
-  for (index, pixel) in row.as_chunks::<4>().0.iter().enumerate() {
-    match pixel[3] {
-      0 => {}
-      255 => target[index * 4..index * 4 + 4].copy_from_slice(pixel),
-      _ => over(target, index * 4, *pixel),
-    }
+  let target = target.as_chunks_mut::<4>().0;
+  for (to, from) in target.iter_mut().zip(row.as_chunks::<4>().0) {
+    *to = over_word(u32::from_le_bytes(*to), u32::from_le_bytes(*from)).to_le_bytes();
   }
 }
 
