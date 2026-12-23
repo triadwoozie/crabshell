@@ -5,8 +5,8 @@ use std::rc::Rc;
 
 use cosmic_text::{FontSystem, LayoutGlyph, SwashCache, SwashContent};
 use crabshell_ui::{
-  Affine, CaptureView, Color, Content, IconView, ImageView, InputView, NodeView, Projective, Rect,
-  Shadow, Size, Span, Style, SubpixelOrder, TextView, synthetic_bold,
+  Affine, CaptureView, Color, Content, IconView, ImageFilters, ImageView, InputView, NodeView,
+  Projective, Rect, Shadow, Size, Span, Style, SubpixelOrder, TextView, synthetic_bold,
 };
 use tiny_skia::{
   FillRule, FilterQuality, LineCap, LineJoin, Mask, Paint, PathBuilder, PathSegment, Pixmap,
@@ -694,7 +694,7 @@ impl Painter<'_> {
       }
       Content::Icon(icon) => self.icon(pixmap, &icon),
       Content::Image(image) => self.image(pixmap, &image),
-      Content::Capture(capture) => self.capture(pixmap, &capture),
+      Content::Capture(capture) => self.capture(pixmap, &capture, &node.capture_filters()),
       Content::Input(input) => self.input(pixmap, &input),
       Content::Canvas(canvas) => self.canvas(pixmap, &canvas, style),
       Content::Shader(_) => {
@@ -1615,11 +1615,20 @@ impl Painter<'_> {
   }
 
   /// A screencopy view's frame, scaled to its box in pixels.
-  fn capture(&mut self, pixmap: &mut PixmapMut<'_>, capture: &CaptureView<'_>) {
+  fn capture(
+    &mut self,
+    pixmap: &mut PixmapMut<'_>,
+    capture: &CaptureView<'_>,
+    filters: &ImageFilters,
+  ) {
     let Some((x, y, width, height)) = self.picture_area(pixmap, capture.rect) else {
       return;
     };
-    if let Some(pixels) = self.icons.capture(capture, (width, height), true) {
+    if let Some(pixels) =
+      self
+        .icons
+        .capture(capture, (width, height), (filters, self.grid.scale), true)
+    {
       transition::blit(pixmap, (x, y), &pixels.pixmap);
     }
   }

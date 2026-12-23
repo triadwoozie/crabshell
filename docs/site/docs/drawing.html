@@ -602,7 +602,11 @@ Image::new(move || art_path.get())
           <code>Image::from_source</code> to stylize it. You can build a filter
           preset as a <code>const</code> with
           <code>ImageFilters::new()</code> and pass it to
-          <code>Image::filters</code> or
+          <code>Image::filters</code>,
+          <a href="compositors.html#capture-filters"
+            ><code>ScreencopyView::filters</code></a
+          >
+          or
           <a href="services.html#tray"><code>Tray::icon_filters</code></a> as a
           value or a closure.
         </p>

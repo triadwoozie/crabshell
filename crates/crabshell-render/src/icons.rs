@@ -273,6 +273,7 @@ struct Capture {
   height: u32,
   fit: Fit,
   crop: Option<IntRect>,
+  filters: FilterKey,
   /// `None` if the frame couldn't be scaled; drawn as nothing.
   pixmap: Option<CapturePixels>,
   used: u64,
@@ -1515,12 +1516,14 @@ impl Icons {
   }
 
   /// The drawable part of a capture, scaled to the box in pixels. Each
-  /// view keeps one copy, scaled again when its frame or box changes.
+  /// view keeps one copy, scaled and filtered again when its frame, box or
+  /// `filters` change.
   /// A screencopy view can snap a crop to its box to avoid resampling.
   pub(crate) fn capture(
     &mut self,
     capture: &CaptureView<'_>,
     (width, height): (u32, u32),
+    (filters, scale): (&ImageFilters, f32),
     snap_crop: bool,
   ) -> Option<&CapturePixels> {
     let view = capture.id;
@@ -1565,10 +1568,12 @@ impl Icons {
     };
     let shared = Shared(Rc::clone(&frame.rgba));
     let source_size = (frame.width, frame.height);
+    let key = FilterKey::new(filters, scale);
     let kept = self.captures.get(&view).is_some_and(|kept| {
       kept.frame == shared
         && kept.source_size == source_size
         && (kept.width, kept.height, kept.fit, kept.crop) == (width, height, fit, crop)
+        && kept.filters == key
     });
     if !kept {
       let scaled = PixmapRef::from_bytes(&frame.rgba, frame.width, frame.height)
@@ -1580,19 +1585,26 @@ impl Icons {
             frame.height
           )
         })
-        .and_then(|source| match crop {
+        .and_then(|source| {
           // The crop is cut to the frame, so the part is never empty.
-          Some(crop) => source
-            .clone_rect(crop)
-            .ok_or_else(|| format!("a crop of {crop:?} outside the frame"))
-            .and_then(
-              |part| match (part.width(), part.height()) == (width, height) {
-                // Already the box's size, as `scale` would copy it.
-                true => Ok(part),
-                false => crate::images::scale(part.as_ref(), width, height, fit),
-              },
-            ),
-          None => crate::images::scale(source, width, height, fit),
+          let part = crop
+            .map(|crop| {
+              source
+                .clone_rect(crop)
+                .ok_or_else(|| format!("a crop of {crop:?} outside the frame"))
+            })
+            .transpose()?;
+          if *filters != ImageFilters::new() {
+            // A whole frame is copied here, since `finish` takes a pixmap.
+            let picture = crate::images::Picture::Pixels(part.unwrap_or_else(|| source.to_owned()));
+            return crate::images::finish(&picture, (width, height), fit, filters, scale);
+          }
+          match part {
+            // Already the box's size, as `scale` would copy it.
+            Some(part) if (part.width(), part.height()) == (width, height) => Ok(part),
+            Some(part) => crate::images::scale(part.as_ref(), width, height, fit),
+            None => crate::images::scale(source, width, height, fit),
+          }
         });
       if let Err(error) = &scaled {
         tracing::warn!(%error, "couldn't draw a captured frame");
@@ -1606,6 +1618,7 @@ impl Icons {
           height,
           fit,
           crop,
+          filters: key,
           pixmap: scaled.ok().map(|pixmap| CapturePixels {
             pixmap,
             #[cfg(feature = "gpu")]

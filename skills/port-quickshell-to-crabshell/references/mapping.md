@@ -90,7 +90,7 @@ Verify exact method signatures against `https://w0x7y.dev/crabshell/docs/` (or `
 
 ## Known limits to flag as blockers when hit
 
-- **Custom GLSL shaders:** Crabshell uses WGSL (`ShaderEffect`) on the GPU backend only, and shaders cannot read compositor layers behind the window unless fed a screencopy capture.
+- **Custom GLSL shaders:** Crabshell uses WGSL (`ShaderEffect`) on the GPU backend only, and shaders cannot read compositor layers behind the window unless fed a screencopy capture. To blur or tint a capture, Crabshell 1.4 and later need no shader: use `ScreencopyView::filters`.
 - **Compositor window animations:** The compositor moves real windows. A shell can animate captured pictures in its own [Overview overlay](patterns.md#niri-overview).
 - **Click-outside to dismiss:** Works via `hyprland-focus-grab-v1` on Hyprland only; on Sway/niri/labwc use Escape, toggle buttons, IPC, or a full-output scrim `Button`.
 - **Floating window positioning:** xdg-shell does not let a client pick or read its screen coordinates.

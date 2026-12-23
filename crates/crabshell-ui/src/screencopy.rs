@@ -14,7 +14,7 @@ use crate::prop::{IntoProp, Prop};
 use crate::style::Style;
 use crate::tree::{Change, NodeId, NodeKind, Tree, borrow, replace};
 use crate::view::CaptureView;
-use crate::widgets::{Common, Element, ElementKind, Fit, Widget, visibility_methods};
+use crate::widgets::{Common, Element, ElementKind, Fit, ImageFilters, Widget, visibility_methods};
 use crate::window::Window;
 
 /// Numbers every view mounted, in every window, so a platform's capture
@@ -65,6 +65,7 @@ pub(crate) struct ScreencopyProps {
   pub(crate) live: Option<Prop<bool>>,
   pub(crate) paint_cursors: Option<Prop<bool>>,
   pub(crate) fit: Option<Prop<Fit>>,
+  pub(crate) filters: Option<Prop<ImageFilters>>,
 }
 
 /// Shows what an output or a window shows, captured by the compositor,
@@ -116,6 +117,7 @@ impl ScreencopyView {
         live: None,
         paint_cursors: None,
         fit: None,
+        filters: None,
       },
       common: Common::default(),
     }
@@ -174,6 +176,18 @@ impl ScreencopyView {
   /// Sets how the frame fills the view's box when their shapes differ.
   pub fn fit(mut self, fit: impl IntoProp<Fit>) -> ScreencopyView {
     self.props.fit = Some(fit.into_prop());
+    self
+  }
+
+  /// Draws the picture through [`ImageFilters`], such as a blur, as
+  /// [`Image::filters`](crate::Image::filters) does, without a shader or the
+  /// GPU. `thumbnail` does nothing here, since it is about files.
+  ///
+  /// The filters run on the main thread, once for each new frame, size or
+  /// value, and the result is kept. A blur of a whole 1080p frame takes
+  /// about 30 ms, so keep filters to small or one-shot views.
+  pub fn filters(mut self, filters: impl IntoProp<ImageFilters>) -> ScreencopyView {
+    self.props.filters = Some(filters.into_prop());
     self
   }
 
@@ -303,6 +317,7 @@ pub(crate) struct CaptureNode {
   pub(crate) paint_cursors: bool,
   pub(crate) fit: Fit,
   pub(crate) crop: Option<Rect>,
+  pub(crate) filters: ImageFilters,
   pub(crate) frame: Option<CaptureFrame>,
   pub(crate) shown: Option<Signal<bool>>,
   presented: Option<Signal<bool>>,
@@ -346,6 +361,7 @@ impl CaptureNode {
       paint_cursors: false,
       fit: Fit::default(),
       crop: None,
+      filters: ImageFilters::new(),
       frame: None,
       shown: None,
       presented: None,
@@ -394,8 +410,8 @@ impl CaptureNode {
 }
 
 impl Tree {
-  /// Applies a view's properties. Only the source and fit change what
-  /// shows; the platform reads the rest when it next captures.
+  /// Applies a view's properties. `live` and `paint_cursors` don't change
+  /// what shows; the platform reads them when it next captures.
   pub(crate) fn bind_capture(&mut self, id: NodeId, props: ScreencopyProps) {
     self.captures.push(id);
     if let Some(shown) = props.shown {
@@ -453,6 +469,13 @@ impl Tree {
     );
     self.bind_opt(id, props.fit, "fit", |tree, id, value| {
       tree.update_capture(id, |capture| match replace(&mut capture.fit, value) {
+        Change::None => Change::None,
+        _ => Change::Paint,
+      });
+    });
+    self.bind_opt(id, props.filters, "filters", |tree, id, value| {
+      let value = value.sanitized();
+      tree.update_capture(id, |capture| match replace(&mut capture.filters, value) {
         Change::None => Change::None,
         _ => Change::Paint,
       });
