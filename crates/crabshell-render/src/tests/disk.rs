@@ -112,18 +112,36 @@ fn a_kept_picture_cut_short_or_of_another_key_is_made_again() {
 }
 
 #[test]
-fn plain_small_and_bundled_pictures_are_not_kept() {
+fn a_picture_compiled_into_the_config_is_kept_by_what_its_bytes_hold() {
+  let home = scratch("bundled");
+  // Two builds hold the same bytes at two addresses.
+  let bundled = |name| {
+    let bytes = std::fs::read(fixture(name)).expect("fixture");
+    Encoded::Bytes(crate::images::Static(Vec::leak(bytes)))
+  };
+  let made = make(&home, &bundled("stripes.png"), &WASHED);
+  let [entry] = &kept(&home)[..] else {
+    panic!("one picture kept: {:?}", kept(&home));
+  };
+  let mut bytes = std::fs::read(entry).expect("kept");
+  let at = bytes.len() - made.data().len();
+  bytes[at..at + 4].copy_from_slice(&[1, 2, 3, 255]);
+  std::fs::write(entry, &bytes).expect("rewritten");
+  let read = make(&home, &bundled("stripes.png"), &WASHED);
+  assert_eq!(read.data()[..4], [1, 2, 3, 255], "read back");
+  // Other bytes are another picture.
+  assert!(make(&home, &bundled("bands.png"), &WASHED).data() != made.data());
+  assert_eq!(kept(&home).len(), 2);
+  let _ = std::fs::remove_dir_all(&home);
+}
+
+#[test]
+fn plain_and_small_pictures_are_not_kept() {
   let home = scratch("not-kept");
   let file = Encoded::File(fixture("stripes.png"));
   let plain = ImageFilters::new().decode_size((100, 100));
   make(&home, &file, &plain);
   kept_or_filtered(Some(&home), &file, (255, 256), Fit::Cover, &WASHED, 1.0).expect("small");
-  let bytes = std::fs::read(fixture("stripes.png")).expect("fixture");
-  make(
-    &home,
-    &Encoded::Bytes(crate::images::Static(Vec::leak(bytes))),
-    &WASHED,
-  );
   assert!(kept(&home).is_empty(), "{:?}", kept(&home));
   let _ = std::fs::remove_dir_all(&home);
 }

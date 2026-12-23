@@ -14,6 +14,7 @@ use crabshell_ui::{Fit, ImageFilters};
 use tiny_skia::{IntSize, Pixmap};
 
 use crate::images::Encoded;
+use crate::thumbnails::{hex, md5};
 
 /// The most bytes the kept pictures take together; past it, the ones
 /// used longest ago go.
@@ -30,9 +31,9 @@ const STALE_PART: Duration = Duration::from_secs(60 * 60);
 pub(crate) const MAGIC: &[u8] = b"crabshell picture 1\n";
 
 /// `source` made as [`crate::thumbnails::filtered`] makes it, read from the pictures kept
-/// under `home` when one was made for the same file, size and filters, or
-/// made and kept there. Without a `home`, or for bytes, a small picture
-/// or one with no filter, it is made each time.
+/// under `home` when one was made for the same file or bytes, size and
+/// filters, or made and kept there. Without a `home`, or for a small
+/// picture or one with no filter, it is made each time.
 pub(crate) fn kept_or_filtered(
   home: Option<&Path>,
   source: &Encoded,
@@ -58,7 +59,8 @@ pub(crate) fn kept_or_filtered(
 
 /// Where the picture of `source` at `size` through `filters` is kept,
 /// and the key it is kept under: the file's path, modification time and
-/// length, the size, fit, filters and scale, and this version.
+/// length, or the MD5 and length of bytes compiled into the config, the
+/// size, fit, filters and scale, and this version.
 fn entry(
   home: &Path,
   source: &Encoded,
@@ -67,25 +69,29 @@ fn entry(
   filters: &ImageFilters,
   scale: f32,
 ) -> Option<(PathBuf, String)> {
-  // shortcut: bytes compiled into the config aren't kept; hash them if a
-  // config filters a large bundled picture.
-  let Encoded::File(file) = source else {
-    return None;
-  };
   let mut unfiltered = ImageFilters::default();
   unfiltered.decode_size = filters.decode_size;
   unfiltered.thumbnail = filters.thumbnail;
   if *filters == unfiltered || u64::from(size.0) * u64::from(size.1) < MIN_PIXELS {
     return None;
   }
-  let metadata = fs::metadata(file).ok()?;
-  let modified = metadata.modified().ok()?.duration_since(UNIX_EPOCH).ok()?;
+  // Hashed only for a picture that is kept: an absolute path never reads
+  // as a hash does.
+  let (name, modified, length) = match source {
+    Encoded::File(file) => {
+      let metadata = fs::metadata(file).ok()?;
+      let modified = metadata.modified().ok()?.duration_since(UNIX_EPOCH).ok()?;
+      (
+        file.display().to_string(),
+        modified.as_nanos(),
+        metadata.len(),
+      )
+    }
+    Encoded::Bytes(data) => (format!("md5:{}", hex(&md5(data.0))), 0, data.0.len() as u64),
+  };
   let key = format!(
-    "{}\n{}\n{}\n{}\n{}x{}\n{fit:?}\n{filters:?}\n{}\n",
+    "{}\n{name}\n{modified}\n{length}\n{}x{}\n{fit:?}\n{filters:?}\n{}\n",
     env!("CARGO_PKG_VERSION"),
-    file.display(),
-    modified.as_nanos(),
-    metadata.len(),
     size.0,
     size.1,
     scale.to_bits(),

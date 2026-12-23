@@ -399,11 +399,13 @@ Icon::new(IconSource::pixels(VOLUME, INK)).size(14).tint(move || Some(accent.get
         <p>
           Files past 64 KiB, pictures drawn larger than 256 by 256 pixels and
           blurred ones are decoded on a worker thread, so a wallpaper never
-          stalls the shell. Until the picture comes in, the image shows a cached
-          copy of the same file or what it showed before (keeping its aspect
-          ratio under <code>Fit::Cover</code>). A window's first frame waits up
-          to 250 ms for its pictures, so a wallpaper or a lock screen never
-          shows its background color alone.
+          stalls the shell. A shader's <code>image</code> and
+          <code>image2</code> and large raw pixels go there too. Until the
+          picture comes in, the image shows a cached copy of the same file or
+          what it showed before (keeping its aspect ratio under
+          <code>Fit::Cover</code>). A window's first frame waits up to 250 ms
+          for its pictures, so a wallpaper or a lock screen never shows its
+          background color alone.
         </p>
         <p>
           A picture is made at its box's size, so a thumbnail keeps only a

@@ -457,6 +457,30 @@ fn a_picture_left_that_another_image_still_draws_stays_cached() {
   assert_eq!(icons.cached(), 1, "and dropped once that ends");
 }
 
+#[cfg(feature = "gpu")]
+#[test]
+fn a_picture_left_that_a_shader_still_samples_stays_cached() {
+  let dir = dir("sampled");
+  let a = picture(&dir, "a.png", (4, 4), |_, _| RED);
+  let b = picture(&dir, "b.png", (4, 4), |_, _| BLUE);
+  let mut icons = icons();
+  icons.shader_input(
+    (9, 0),
+    &crabshell_ui::IconSource::File(a.clone()),
+    (4, 4),
+    1.0,
+  );
+  icons.image(&view(&b, Some((&a, 0.5))), (4, 4), 1.0);
+  assert_eq!(
+    icons.cached(),
+    2,
+    "one picture for the image and the shader"
+  );
+  icons.end_frame();
+  icons.image(&view(&b, None), (4, 4), 1.0);
+  assert_eq!(icons.cached(), 2, "still sampled by the shader");
+}
+
 #[test]
 fn a_source_that_cant_load_keeps_the_old_picture_with_no_transition() {
   let dir = dir("missing");

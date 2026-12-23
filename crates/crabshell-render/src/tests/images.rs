@@ -494,3 +494,75 @@ fn oversized_image_and_icon_widgets_are_skipped_without_rasterizing() {
     "oversized Image and Icon widgets must be skipped before rasterizing"
   );
 }
+
+#[test]
+fn a_fill_squashing_one_side_averages_what_it_drops() {
+  // One white line in eight, squashed 64 times across the lines.
+  let line = |at: u32| if at.is_multiple_of(8) { 255 } else { 0 };
+  let across = pixmap_of(1280, 40, |x, _| line(x));
+  let down = pixmap_of(40, 1280, |_, y| line(y));
+  for (name, picture) in [("across", across), ("down", down)] {
+    let scaled = scale(picture.as_ref(), 20, 20, Fit::Fill).expect("scaled");
+    for pixel in scaled.pixels() {
+      assert!(
+        pixel.red().abs_diff(32) <= 2 && pixel.alpha() == 255,
+        "{name}: {pixel:?}"
+      );
+    }
+  }
+}
+
+/// A gray `width` by `height` pixmap, each pixel as `gray` says.
+fn pixmap_of(width: u32, height: u32, gray: impl Fn(u32, u32) -> u8) -> tiny_skia::Pixmap {
+  let mut pixmap = tiny_skia::Pixmap::new(width, height).expect("a pixmap");
+  for (at, pixel) in pixmap
+    .data_mut()
+    .as_chunks_mut::<4>()
+    .0
+    .iter_mut()
+    .enumerate()
+  {
+    let gray = gray(at as u32 % width, at as u32 / width);
+    *pixel = [gray, gray, gray, 255];
+  }
+  pixmap
+}
+
+/// A chunk of a WebP file.
+#[cfg(feature = "webp")]
+fn chunk(name: &[u8; 4], body: &[u8]) -> Vec<u8> {
+  let mut chunk = [name, &(body.len() as u32).to_le_bytes()[..], body].concat();
+  chunk.resize(chunk.len() + body.len() % 2, 0);
+  chunk
+}
+
+#[cfg(feature = "webp")]
+#[test]
+fn a_webp_frame_larger_than_its_canvas_is_refused_before_it_is_decoded() {
+  let decode = |canvas: u32, animated: bool| {
+    // A lossy 5000 by 5000 picture, past the file's header and its own.
+    let file = std::fs::read(fixture("too-many.webp")).expect("fixture");
+    let mut frame = chunk(b"VP8 ", &file[20..]);
+    let side = &(canvas - 1).to_le_bytes()[..3];
+    let mut flags = 0;
+    if animated {
+      flags = 2;
+      let header = [&[0; 6][..], side, side, &[0; 4]].concat();
+      let frames = chunk(b"ANMF", &[header, frame].concat());
+      frame = [chunk(b"ANIM", &[0; 6]), frames].concat();
+    }
+    let extended = chunk(b"VP8X", &[&[flags, 0, 0, 0], side, side].concat());
+    let body = [&b"WEBP"[..], &extended, &frame].concat();
+    let source =
+      crate::images::Encoded::Bytes(crate::images::Static(Vec::leak(chunk(b"RIFF", &body))));
+    crate::images::decode(&source, |_, _| 8).map(drop)
+  };
+  for animated in [false, true] {
+    let error = decode(10, animated).expect_err("refused");
+    assert!(
+      error.contains("frame of 5000x5000 is larger than its 10x10 canvas"),
+      "{animated}: {error}"
+    );
+    decode(5000, animated).unwrap_or_else(|error| panic!("{animated}: {error}"));
+  }
+}

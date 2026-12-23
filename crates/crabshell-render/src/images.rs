@@ -68,6 +68,24 @@ pub(crate) fn halvings(mut source: (u32, u32), target: (u32, u32), fit: Fit) -> 
   }
 }
 
+/// Raw pixels as [`finish`] draws a picture, with hard edges if they are
+/// `pixel_art`.
+pub(crate) fn of_pixels(
+  pixmap: Pixmap,
+  pixel_art: bool,
+  size: (u32, u32),
+  fit: Fit,
+  filters: &ImageFilters,
+  scale: f32,
+) -> Result<Pixmap, String> {
+  // Placed with hard edges first, so `finish` keeps them.
+  let pixmap = match pixel_art {
+    true => hard_edged(pixmap.as_ref(), size, fit)?,
+    false => pixmap,
+  };
+  finish(&Picture::Pixels(pixmap), size, fit, filters, scale)
+}
+
 /// `picture` scaled to `width` by `height` as `fit` says, through
 /// `filters` at `scale`. With a decode size, in logical pixels, smaller
 /// than the box, the picture is made at that size times `scale`, the box's
@@ -80,48 +98,17 @@ pub(crate) fn finish(
   scale: f32,
 ) -> Result<Pixmap, String> {
   check(width, height)?;
-  if let Some(sides) = filters.decode_size {
+  let shrink = filters.decode_size.map_or(1.0, |sides| {
     // A side of 0 doesn't limit that side; the size is logical, as the box's.
     let limit = |most: u32, side: u32| match most {
       0 => 1.0,
       _ => most as f32 * scale / side as f32,
     };
-    let factor = limit(sides.0, width).min(limit(sides.1, height));
-    if factor < 1.0 {
-      // `as` saturates, and each side is at least a pixel.
-      let small = (
-        ((width as f32 * factor).round() as u32).max(1),
-        ((height as f32 * factor).round() as u32).max(1),
-      );
-      // The stylizing filters run at the box's size, so they stay crisp.
-      // shortcut: they are laid from the box's corner, so a contained
-      // picture's edge may move by half a block; stylize the picture alone
-      // if a config needs both.
-      let mut plain = *filters;
-      plain.decode_size = None;
-      plain.pixelate = 0.0;
-      plain.halftone = 0.0;
-      plain.min_dot = 0.0;
-      plain.dither = 0;
-      let made = finish(picture, small, fit, &plain, scale * factor)?;
-      let mut pixmap = Pixmap::new(width, height).ok_or("an image with no pixels")?;
-      let paint = PixmapPaint {
-        quality: FilterQuality::Bilinear,
-        ..PixmapPaint::default()
-      };
-      let stretch = Transform::from_scale(
-        width as f32 / small.0 as f32,
-        height as f32 / small.1 as f32,
-      );
-      pixmap.draw_pixmap(0, 0, made.as_ref(), &paint, stretch, None);
-      crate::filters::stylize(&mut pixmap, filters, scale);
-      return Ok(pixmap);
-    }
-  }
-  if fit != Fit::Contain || (filters.blur == 0.0 && !crate::filters::stylizes(filters)) {
-    let mut pixmap = draw(picture, width, height, fit)?;
-    crate::filters::apply(&mut pixmap, filters, scale);
-    return Ok(pixmap);
+    limit(sides.0, width).min(limit(sides.1, height))
+  });
+  let blurred = filters.blur != 0.0 && shrink >= 1.0;
+  if fit != Fit::Contain || !(blurred || crate::filters::stylizes(filters)) {
+    return filled(picture, (width, height), fit, filters, (scale, shrink));
   }
   // A contained picture is blurred or stylized on its own, in whole
   // pixels, before it is centered, so its edges blur against themselves,
@@ -132,8 +119,7 @@ pub(crate) fn finish(
     ((source_width * x).round() as u32).clamp(1, width),
     ((source_height * y).round() as u32).clamp(1, height),
   );
-  let mut inside = draw(picture, inner.0, inner.1, Fit::Fill)?;
-  crate::filters::apply(&mut inside, filters, scale);
+  let inside = filled(picture, inner, Fit::Fill, filters, (scale, shrink))?;
   let mut pixmap = Pixmap::new(width, height).ok_or("an image with no pixels")?;
   pixmap.draw_pixmap(
     ((width - inner.0) / 2) as i32,
@@ -143,6 +129,47 @@ pub(crate) fn finish(
     Transform::identity(),
     None,
   );
+  Ok(pixmap)
+}
+
+/// [`finish`] for a picture filtered over its whole box, made at `shrink`
+/// times the box's size when that is less than 1.
+fn filled(
+  picture: &Picture,
+  (width, height): (u32, u32),
+  fit: Fit,
+  filters: &ImageFilters,
+  (scale, shrink): (f32, f32),
+) -> Result<Pixmap, String> {
+  if shrink >= 1.0 {
+    let mut pixmap = draw(picture, width, height, fit)?;
+    crate::filters::apply(&mut pixmap, filters, scale);
+    return Ok(pixmap);
+  }
+  // `as` saturates, and each side is at least a pixel.
+  let small = (
+    ((width as f32 * shrink).round() as u32).max(1),
+    ((height as f32 * shrink).round() as u32).max(1),
+  );
+  // The stylizing filters run at the box's size, so they stay crisp.
+  let mut plain = *filters;
+  plain.decode_size = None;
+  plain.pixelate = 0.0;
+  plain.halftone = 0.0;
+  plain.min_dot = 0.0;
+  plain.dither = 0;
+  let made = finish(picture, small, fit, &plain, scale * shrink)?;
+  let mut pixmap = Pixmap::new(width, height).ok_or("an image with no pixels")?;
+  let paint = PixmapPaint {
+    quality: FilterQuality::Bilinear,
+    ..PixmapPaint::default()
+  };
+  let stretch = Transform::from_scale(
+    width as f32 / small.0 as f32,
+    height as f32 / small.1 as f32,
+  );
+  pixmap.draw_pixmap(0, 0, made.as_ref(), &paint, stretch, None);
+  crate::filters::stylize(&mut pixmap, filters, scale);
   Ok(pixmap)
 }
 
@@ -605,10 +632,41 @@ fn webp(_: &[u8], _: impl Fn(u32, u32) -> u32) -> Result<Pixmap, String> {
   off("WebP", "webp")
 }
 
+/// Refuses a WebP holding a lossy frame larger than its `canvas`: image-webp
+/// 0.2.5 makes room for one as its own header sizes it, up to 16383 a side,
+/// before it checks it against the canvas.
+#[cfg(feature = "webp")]
+fn frames_within_canvas(data: &[u8], canvas: (u32, u32)) -> Result<(), String> {
+  // Past `RIFF`, the file's size and `WEBP`, a list of chunks: a name, a
+  // size and as many bytes, padded to an even number.
+  let mut chunks = data.get(12..).unwrap_or_default();
+  while let Some((header, body)) = chunks.split_first_chunk::<8>() {
+    let [name @ .., a, b, c, d] = header;
+    let size = u32::from_le_bytes([*a, *b, *c, *d]) as usize;
+    // An animation's frame holds chunks of its own after 16 bytes.
+    let next = if name == b"ANMF" {
+      16
+    } else {
+      size.saturating_add(size % 2)
+    };
+    // A frame's size follows 6 bytes, 14 bits a side.
+    if name == b"VP8 "
+      && let Some(&[w0, w1, h0, h1]) = body.get(6..10)
+    {
+      let [width, height] = [[w0, w1], [h0, h1]].map(|side| u16::from_le_bytes(side) & 0x3fff);
+      if u32::from(width) > canvas.0 || u32::from(height) > canvas.1 {
+        return Err(format!(
+          "a WebP frame of {width}x{height} is larger than its {}x{} canvas",
+          canvas.0, canvas.1
+        ));
+      }
+    }
+    chunks = body.get(next..).unwrap_or_default();
+  }
+  Ok(())
+}
+
 /// A WebP, or the first frame of an animated one.
-// shortcut: image-webp sizes a lossy frame from its own header, up to
-// 16383 a side, before checking it against the canvas size checked here;
-// cap it in image-webp or parse the VP8 header if that matters.
 #[cfg(feature = "webp")]
 fn webp(data: &[u8], halvings: impl Fn(u32, u32) -> u32) -> Result<Pixmap, String> {
   let mut decoder =
@@ -617,6 +675,7 @@ fn webp(data: &[u8], halvings: impl Fn(u32, u32) -> u32) -> Result<Pixmap, Strin
   within(width, height, MAX_FILE_SIDE, "WebP")?;
   let channels = if decoder.has_alpha() { 4 } else { 3 };
   whole(width, height, channels as u64, "WebP")?;
+  frames_within_canvas(data, (width, height))?;
   let mut shrink = Shrink::new((width, height), halvings(width, height))?;
   decoder.set_memory_limit(MAX_DECODED as usize);
   let size = decoder
@@ -698,7 +757,8 @@ pub(crate) fn svg(tree: &svg::Tree, width: u32, height: u32, fit: Fit) -> Result
 
 /// `image` scaled into a `width` by `height` pixmap as `fit` says. An
 /// image more than twice the size is first halved, averaging each 2 by 2
-/// block, so detail shrinks smoothly instead of flickering.
+/// block, so detail shrinks smoothly instead of flickering. A `Fill` that
+/// squashes one side past half more than the other halves that one alone.
 pub(crate) fn scale(
   image: PixmapRef<'_>,
   width: u32,
@@ -718,12 +778,11 @@ pub(crate) fn scale(
       (width, height),
       fit,
     );
-    // shortcut: halves only while both axes shrink past half, so a Fill
-    // squashing one axis alone can alias; halve per axis if that shows.
-    if x >= 0.5 || y >= 0.5 {
+    let past_half = (x < 0.5, y < 0.5);
+    if past_half == (false, false) {
       break;
     }
-    halved = halve(image)?;
+    halved = halve(image, past_half)?;
     image = halved.as_ref();
   }
   let mut pixmap = Pixmap::new(width, height).ok_or("an image with no pixels")?;

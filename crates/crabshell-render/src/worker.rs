@@ -1,6 +1,7 @@
-//! Decoding image files off the loop's thread. One worker thread takes the
-//! jobs in turn; it starts with the first job and ends once none is left,
-//! so a shell decoding nothing has no thread waiting and nothing to wake.
+//! Decoding image files, and scaling raw pixels, off the loop's thread. One
+//! worker thread takes the jobs in turn; it starts with the first job and
+//! ends once none is left, so a shell decoding nothing has no thread waiting
+//! and nothing to wake.
 
 use std::collections::VecDeque;
 use std::panic::AssertUnwindSafe;
@@ -10,10 +11,18 @@ use crabshell_ui::{Fit, ImageFilters};
 
 use crate::animation::Frames;
 
-/// What to decode: `path`, a file or bytes, as
-/// [`crate::animation::frames`] draws it.
+/// What a job makes its picture from.
+pub(crate) enum Input {
+  /// A file or bytes, as [`crate::animation::frames`] draws it.
+  Encoded(crate::images::Encoded),
+  /// Raw pixels, copied since the thread can't share an `Rc`, and whether
+  /// they are pixel art, as [`crate::images::of_pixels`] draws them.
+  Pixels(tiny_skia::Pixmap, bool),
+}
+
+/// What to decode or scale.
 pub(crate) struct Job {
-  pub(crate) path: crate::images::Encoded,
+  pub(crate) input: Input,
   /// Its size in bytes, used to decode smaller files ahead of large ones.
   pub(crate) bytes: u64,
   pub(crate) size: (u32, u32),
@@ -94,7 +103,10 @@ impl Worker {
   /// for tests.
   #[cfg(test)]
   pub(crate) fn hold(&mut self) {
-    lock(&self.queue).running = true;
+    // A worker that just woke the loop still looks for one more job.
+    while std::mem::replace(&mut lock(&self.queue).running, true) {
+      std::thread::yield_now();
+    }
   }
 
   /// Starts the jobs [`hold`](Self::hold) left waiting, for tests.
@@ -154,7 +166,7 @@ fn work(queue: &Mutex<Queue>) {
       return;
     };
     let Job {
-      path,
+      input,
       bytes: _,
       size,
       fit,
@@ -164,8 +176,13 @@ fn work(queue: &Mutex<Queue>) {
       home,
     } = job;
     // A decoder's bug ends this job, not the thread or the shell.
-    let frames = std::panic::catch_unwind(AssertUnwindSafe(|| {
-      crate::animation::frames(&path, size, fit, &filters, scale, room, home.as_deref())
+    let frames = std::panic::catch_unwind(AssertUnwindSafe(|| match input {
+      Input::Encoded(path) => {
+        crate::animation::frames(&path, size, fit, &filters, scale, room, home.as_deref())
+      }
+      Input::Pixels(pixmap, pixel_art) => {
+        crate::images::of_pixels(pixmap, pixel_art, size, fit, &filters, scale).map(Frames::still)
+      }
     }))
     .unwrap_or_else(|_| Err(String::from("the decoder panicked")));
     let wake = {

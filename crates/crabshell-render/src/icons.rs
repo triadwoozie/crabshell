@@ -1,7 +1,7 @@
 //! Icons: SVG and PNG files or bytes and raw tray pixels, rasterized at
 //! the size they are drawn at and cached.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, hash_map};
 use std::hash::{Hash, Hasher};
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -18,7 +18,7 @@ use crate::animation::Frames;
 use crate::images::{Encoded, Format, Static};
 use crate::picture::Ready;
 use crate::theme::{IconLookup, Lookup, Themes};
-use crate::worker::{Job, Worker};
+use crate::worker::{Input, Job, Worker};
 
 /// How many rasterized icons stay cached. Past that, icons no draw used
 /// within the last [`RECENT`] draws are dropped.
@@ -89,6 +89,9 @@ pub(crate) struct Icons {
   modified: HashMap<PathBuf, (Option<std::time::SystemTime>, u64)>,
   /// The picture each image last drew as its own, and when.
   shows: HashMap<u64, (Key, u64)>,
+  /// The picture each texture of a shader last sampled, by the shader and
+  /// the texture's number, and when, to sample while its next one is decoded.
+  samples: HashMap<(Waiter, usize), (Key, u64)>,
   /// The damage history of the window being drawn.
   window: u64,
   /// The tile being drawn, by row and column.
@@ -99,9 +102,9 @@ pub(crate) struct Icons {
   /// Decodes large image files off the loop's thread; `None` decodes
   /// each as it is first drawn.
   worker: Option<Worker>,
-  /// The pictures the worker decodes: each one's job, and the images
-  /// waiting for it with the source each shows.
-  pending: HashMap<Key, (u64, Vec<(u64, IconSource)>)>,
+  /// The pictures the worker decodes: each one's job, and the images and
+  /// shaders waiting for it with the source each shows.
+  pending: HashMap<Key, (u64, Vec<(Waiter, IconSource)>)>,
   /// Images whose picture came in, to repaint.
   ready: Vec<u64>,
   /// How many jobs the worker did, for tests.
@@ -127,6 +130,22 @@ pub(crate) struct Icons {
   /// The cache home filtered pictures are kept under, or `None` to keep
   /// none on disk.
   home: Option<PathBuf>,
+}
+
+/// An image or a shader that draws a picture, which the platform repaints
+/// by its `id` when the picture comes in.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct Waiter {
+  id: u64,
+  /// The damage history of a shader's window: shaders in two windows can
+  /// have one id, an image's is its own.
+  window: Option<u64>,
+}
+
+impl Waiter {
+  fn image(id: u64) -> Waiter {
+    Waiter { id, window: None }
+  }
 }
 
 /// The pictures an image showed in a draw: its own and the one its
@@ -395,6 +414,16 @@ impl Key {
     }
   }
 
+  /// Whether both are of one file or bytes, whenever modified, or of the same
+  /// raw pixels.
+  fn same_source(&self, other: &Key) -> bool {
+    match (self, other) {
+      (Key::Image { path, .. }, Key::Image { path: other, .. }) => path == other,
+      (Key::Picture { data, .. }, Key::Picture { data: other, .. }) => data == other,
+      _ => false,
+    }
+  }
+
   /// Whether both are the same image file, as last modified.
   fn same_file(&self, other: &Key) -> bool {
     match (self, other) {
@@ -432,6 +461,7 @@ impl Icons {
       transitions: HashMap::new(),
       modified: HashMap::new(),
       shows: HashMap::new(),
+      samples: HashMap::new(),
       window: 0,
       tile: (0, 0),
       masked: HashMap::new(),
@@ -521,9 +551,10 @@ impl Icons {
         .remove(&key)
         .map(|(_, images)| images)
         .unwrap_or_default();
-      ready.extend(images.iter().map(|(id, _)| *id));
-      let path = match &key {
-        Key::Image { path, .. } => path.to_string(),
+      ready.extend(images.iter().map(|(waiter, _)| waiter.id));
+      let what = match (&key, images.first()) {
+        (Key::Image { path, .. }, _) => format!("image {path}"),
+        (_, Some((_, source))) => describe(source),
         _ => String::new(),
       };
       let mut frames = frames;
@@ -539,7 +570,7 @@ impl Icons {
           .sum();
         if bytes > MAX_CACHED_BYTES.saturating_sub(self.bytes_in_use()) {
           tracing::warn!(
-            image = %path,
+            source = %what,
             "keeping a GIF's frames is past what the picture cache has left, so it shows its first"
           );
           gif.frames.truncate(1);
@@ -550,12 +581,13 @@ impl Icons {
         Ok(_) => ImageStatus::Ready,
         Err(_) => ImageStatus::Failed,
       };
-      self.store(key.clone(), frames, || format!("image {path}"));
-      // Told now, as an image that isn't drawn would never tell it.
-      for (id, source) in &images {
-        crabshell_ui::image_status(*id, source, status);
+      self.store(key.clone(), frames, || what);
+      // Told now, as an image that isn't drawn would never tell it. A
+      // shader has no status.
+      for (waiter, source) in images.iter().filter(|(waiter, _)| waiter.window.is_none()) {
+        crabshell_ui::image_status(waiter.id, source, status);
         if status == ImageStatus::Ready {
-          self.unshown(*id, &key);
+          self.unshown(waiter.id, &key);
         }
       }
     }
@@ -751,7 +783,14 @@ impl Icons {
         _ => Drawn::One(to),
       });
     }
-    let key = self.load(image.source, image, size, scale, true, Some(image.id));
+    let key = self.load(
+      image.source,
+      image,
+      size,
+      scale,
+      true,
+      Some(Waiter::image(image.id)),
+    );
     if self.pending.contains_key(&key) {
       return self.waiting(image, &key, size, scale);
     }
@@ -822,7 +861,14 @@ impl Icons {
         crabshell_ui::image_source_failed(image.id, image.source);
       }
       let good = shown.good.clone()?;
-      let key = self.load(&good, image, size, scale, true, Some(image.id));
+      let key = self.load(
+        &good,
+        image,
+        size,
+        scale,
+        true,
+        Some(Waiter::image(image.id)),
+      );
       self.show(image.id, &key);
       return frame(&self.cache, &key, 0).map(Drawn::One);
     }
@@ -912,12 +958,19 @@ impl Icons {
     let sent = self.pending.values().any(|(_, waiting)| {
       waiting
         .iter()
-        .any(|(id, source)| *id == image.id && source == image.source)
+        .any(|(waiter, source)| *waiter == Waiter::image(image.id) && source == image.source)
     });
     if sent {
       return;
     }
-    let key = self.load(image.source, image, size, scale, true, Some(image.id));
+    let key = self.load(
+      image.source,
+      image,
+      size,
+      scale,
+      true,
+      Some(Waiter::image(image.id)),
+    );
     if let Some(entry) = self.cache.get(&key) {
       let status = match entry.frames {
         Some(_) => ImageStatus::Ready,
@@ -953,11 +1006,15 @@ impl Icons {
     frame(&self.cache, &key, 0)
   }
 
-  /// What a shader samples as `source`: an icon theme's icon, or any
-  /// picture an `Image` shows, stretched to the shader's box of `size`.
+  /// What `shader`, by its id, samples as `source` in its texture number
+  /// `texture`: an icon theme's icon, or any picture an `Image` shows,
+  /// stretched to the shader's box of `size`. While the worker decodes it,
+  /// another size of it, or else what the texture last sampled, or else
+  /// nothing, which [`blank_wait`](Self::blank_wait) tells.
   #[cfg(feature = "gpu")]
   pub(crate) fn shader_input(
     &mut self,
+    (shader, texture): (u64, usize),
     source: &IconSource,
     size: (u32, u32),
     scale: f32,
@@ -967,10 +1024,29 @@ impl Icons {
       let logical = (side as f32 / scale).round().max(1.0) as u32;
       return self.get(source, (side, logical, scale.ceil().max(1.0) as u32), None);
     }
-    // shortcut: a large photo decodes on the loop's thread the first time;
-    // give the shader a waiter as images have if that is seen to stall.
-    let key = self.load(source, &still(source), size, scale, true, None);
+    let waiter = Waiter {
+      id: shader,
+      window: Some(self.window),
+    };
+    let at = (waiter, texture);
+    let mut key = self.load(source, &still(source), size, scale, true, Some(waiter));
+    if self.pending.contains_key(&key) {
+      self.waited = true;
+      let before = self
+        .cached_other_size(&key)
+        .or_else(|| self.samples.get(&at).map(|(before, _)| before.clone()))
+        .filter(|before| self.cache.contains_key(before));
+      let Some(before) = before else {
+        self.blank_wait = true;
+        return None;
+      };
+      key = before;
+    }
     self.cache.get_mut(&key)?.used = self.frame;
+    // A shader's end isn't told, and a key of raw pixels would keep them.
+    if key.pixels().is_none() && frame(&self.cache, &key, 0).is_some() {
+      self.samples.insert(at, (key.clone(), self.frame));
+    }
     frame(&self.cache, &key, 0)
   }
 
@@ -1018,7 +1094,14 @@ impl Icons {
       Some((before, drawn)) if before == named => drawn.clone(),
       _ => {
         let good = shown.good.clone();
-        let left = self.load(named, image, size, scale, true, Some(image.id));
+        let left = self.load(
+          named,
+          image,
+          size,
+          scale,
+          true,
+          Some(Waiter::image(image.id)),
+        );
         if self.pending.contains_key(&left) {
           // Looked at again once it is decoded.
           return Leaving::Pending;
@@ -1036,7 +1119,14 @@ impl Icons {
     let nothing = drawn.is_none();
     let left = match drawn {
       Some(drawn) => {
-        let left = self.load(&drawn, image, size, scale, true, Some(image.id));
+        let left = self.load(
+          &drawn,
+          image,
+          size,
+          scale,
+          true,
+          Some(Waiter::image(image.id)),
+        );
         if self.pending.contains_key(&left) {
           return Leaving::Pending;
         }
@@ -1156,14 +1246,18 @@ impl Icons {
 
   /// Drops the picture cached under `key`, which image `id`'s transition
   /// no longer leaves, unless `id` now shows it as `current`, another
-  /// image or a mask used it within the last [`RECENT`] draws, or another
-  /// transition still leaves it. The image's own earlier showing doesn't
-  /// count: that is the picture it left.
+  /// image, a mask or a shader used it within the last [`RECENT`] draws, or
+  /// another transition still leaves it. The image's own earlier showing
+  /// doesn't count: that is the picture it left.
   fn forget(&mut self, key: Key, id: u64, current: Option<&Key>) {
     let recent = self.frame.saturating_sub(RECENT - 1);
     let kept = current == Some(&key)
       || self.preloads.values().any(|preloaded| *preloaded == key)
       || self.masked.get(&key).is_some_and(|&when| when >= recent)
+      || self
+        .samples
+        .values()
+        .any(|(sampled, when)| *sampled == key && *when >= recent)
       || self
         .shows
         .iter()
@@ -1283,10 +1377,10 @@ impl Icons {
 
   /// The key of `source` drawn as `image` is, decoded into the cache on
   /// first use, marked used by this draw. A failure is logged only with
-  /// `log`. For a `waiter`, the image that draws it, a large file goes to
-  /// the worker, if there is one, and stays out of the cache until it
-  /// comes back; without, it is decoded at once, taking over a job the
-  /// worker hasn't started. Pixels are scaled at once.
+  /// `log`. For a `waiter`, the image or shader that draws it, a large file
+  /// goes to the worker, if there is one, as do raw pixels drawn large or
+  /// blurred, and stays out of the cache until it comes back; without, it is
+  /// decoded at once, taking over a job the worker hasn't started.
   fn load(
     &mut self,
     source: &IconSource,
@@ -1294,7 +1388,7 @@ impl Icons {
     size: (u32, u32),
     scale: f32,
     log: bool,
-    waiter: Option<u64>,
+    waiter: Option<Waiter>,
   ) -> Key {
     let (key, length) = self.key(source, image, size, scale);
     if !self.cache.contains_key(&key) {
@@ -1315,41 +1409,52 @@ impl Icons {
         return key;
       }
       let room = MAX_CACHED_BYTES.saturating_sub(self.bytes_in_use());
-      let small = length <= SMALL_FILE
+      // Raw pixels have nothing to decode, whatever their length.
+      let small = (length <= SMALL_FILE || matches!(key, Key::Picture { .. }))
         && image.filters.blur == 0.0
         && u64::from(size.0) * u64::from(size.1) <= SMALL_PIXELS;
-      // shortcut: pixels are `Rc`, so they are scaled and blurred on the
-      // loop's thread; copy them into the job if a large blurred one stalls.
-      if let (Some(worker), Some(id), false, Key::Image { path, .. }) =
-        (&mut self.worker, waiter, small, &key)
-      {
-        let (_, images) = self.pending.entry(key.clone()).or_insert_with(|| {
-          let job = Job {
-            path: path.clone(),
-            bytes: length,
-            size,
-            fit: image.fit,
-            filters: image.filters,
-            scale,
-            room,
-            home: self.home.clone(),
+      if let (Some(worker), Some(id), false) = (&mut self.worker, waiter, small) {
+        if let hash_map::Entry::Vacant(slot) = self.pending.entry(key.clone()) {
+          let input = match (&key, source) {
+            (Key::Image { path, .. }, _) => Some(Input::Encoded(path.clone())),
+            // Bad pixels fail below.
+            (_, IconSource::Pixels(pixels)) => from_argb(pixels)
+              .ok()
+              .map(|pixmap| Input::Pixels(pixmap, pixels.pixel_art)),
+            _ => None,
           };
-          (worker.send(job), Vec::new())
-        });
-        if !images
-          .iter()
-          .any(|(waiting, shown)| *waiting == id && shown == source)
-        {
-          images.push((id, source.clone()));
-          self.leave_other_jobs(id, &key);
+          if let Some(input) = input {
+            let job = Job {
+              input,
+              bytes: length,
+              size,
+              fit: image.fit,
+              filters: image.filters,
+              scale,
+              room,
+              home: self.home.clone(),
+            };
+            slot.insert((worker.send(job), Vec::new()));
+          }
         }
-        return key;
+        if let Some((_, images)) = self.pending.get_mut(&key) {
+          if !images
+            .iter()
+            .any(|(waiting, shown)| *waiting == id && shown == source)
+          {
+            images.push((id, source.clone()));
+            self.leave_other_jobs(id, &key);
+          }
+          return key;
+        }
       }
       if let Some((job, images)) = self.pending.remove(&key) {
         if let Some(worker) = &mut self.worker {
           worker.cancel(job);
         }
-        self.ready.extend(images.iter().map(|(id, _)| *id));
+        self
+          .ready
+          .extend(images.iter().map(|(waiter, _)| waiter.id));
       }
       let rasterized = match (&key, source) {
         (Key::Image { path, .. }, _) => {
@@ -1358,13 +1463,8 @@ impl Icons {
         }
         (_, IconSource::Pixels(pixels)) => from_argb(pixels)
           .and_then(|pixmap| {
-            // Placed with hard edges first, so `finish` keeps them.
-            let pixmap = match pixels.pixel_art {
-              true => crate::images::hard_edged(pixmap.as_ref(), size, image.fit)?,
-              false => pixmap,
-            };
-            let picture = crate::images::Picture::Pixels(pixmap);
-            crate::images::finish(&picture, size, image.fit, &image.filters, scale)
+            let art = pixels.pixel_art;
+            crate::images::of_pixels(pixmap, art, size, image.fit, &image.filters, scale)
           })
           .map(Frames::still),
         (_, source) => Err(format!("no icon {} in the theme", describe(source))),
@@ -1381,16 +1481,13 @@ impl Icons {
     key
   }
 
-  /// Takes image `id` off the jobs for its file other than `key`'s, such
+  /// Takes `id` off the jobs for its source other than `key`'s, such
   /// as the sizes a box went through while it waited, and cancels each
   /// left with no image waiting, so the last one comes in sooner.
-  fn leave_other_jobs(&mut self, id: u64, key: &Key) {
-    let Key::Image { path, .. } = key else {
-      return;
-    };
+  fn leave_other_jobs(&mut self, id: Waiter, key: &Key) {
     let mut abandoned = Vec::new();
     for (other, (job, images)) in &mut self.pending {
-      if other != key && matches!(other, Key::Image { path: file, .. } if file == path) {
+      if other != key && other.same_source(key) {
         images.retain(|(waiting, _)| *waiting != id);
         if images.is_empty() {
           abandoned.push((other.clone(), *job));
@@ -1764,6 +1861,9 @@ impl Icons {
     if self.shows.len() > CAPACITY {
       self.shows.retain(|_, (_, when)| *when >= recent);
     }
+    if self.samples.len() > CAPACITY {
+      self.samples.retain(|_, (_, when)| *when >= recent);
+    }
     self.masked.retain(|_, when| *when >= recent);
     let bytes: usize = self
       .cache
@@ -2009,7 +2109,7 @@ fn fit(image: &Pixmap, side: u32) -> Result<Pixmap, String> {
   let mut halved;
   let mut image = image;
   while image.width().max(image.height()) > side * 2 {
-    halved = halve(image.as_ref())?;
+    halved = halve(image.as_ref(), (true, true))?;
     image = &halved;
   }
   let mut pixmap = empty(side)?;
@@ -2048,11 +2148,15 @@ fn whole_cells(image: &Pixmap, side: u32) -> Result<Pixmap, String> {
   Ok(pixmap)
 }
 
-/// `image` at half its size, rounded up, each pixel the average of the 2 by
-/// 2 block it covers. Premultiplied pixels average correctly.
-pub(crate) fn halve(image: PixmapRef<'_>) -> Result<Pixmap, String> {
+/// `image` at half its size, rounded up, along the sides `across` and `down`
+/// say, each pixel the average of the 2 by 2, 2 by 1 or 1 by 2 block it
+/// covers. Premultiplied pixels average correctly.
+pub(crate) fn halve(image: PixmapRef<'_>, (across, down): (bool, bool)) -> Result<Pixmap, String> {
   let (width, height) = (image.width(), image.height());
-  let (half_width, half_height) = (width.div_ceil(2), height.div_ceil(2));
+  // How many pixels of the image one covers. Along a side kept, the sum
+  // below counts its pixel twice, which leaves the average as it is.
+  let (step_x, step_y) = (1 + u32::from(across), 1 + u32::from(down));
+  let (half_width, half_height) = (width.div_ceil(step_x), height.div_ceil(step_y));
   let mut half = Pixmap::new(half_width, half_height).ok_or("an icon with no pixels")?;
   let source = image.data();
   let target = half.data_mut();
@@ -2061,8 +2165,8 @@ pub(crate) fn halve(image: PixmapRef<'_>) -> Result<Pixmap, String> {
       let mut sum = [0_u32; 4];
       for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
         // At an odd edge, the last pixel stands in for the missing one.
-        let sx = (x * 2 + dx).min(width - 1);
-        let sy = (y * 2 + dy).min(height - 1);
+        let sx = (x * step_x + dx * u32::from(across)).min(width - 1);
+        let sy = (y * step_y + dy * u32::from(down)).min(height - 1);
         let index = (sy * width + sx) as usize * 4;
         for (total, &value) in sum.iter_mut().zip(&source[index..index + 4]) {
           *total += u32::from(value);

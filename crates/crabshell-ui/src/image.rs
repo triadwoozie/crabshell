@@ -710,7 +710,10 @@ impl Tree {
 impl Window {
   /// Repaints the box of image `id`, as when the renderer says a GIF's
   /// next frame is due or a picture it decoded came in, which also ends
-  /// its transition's wait for it, and returns whether it did. An image in
+  /// its transition's wait for it, and returns whether it did. `id` can
+  /// also be a [`ShaderEffect`](crate::ShaderEffect)'s
+  /// [`ShaderView::id`](crate::ShaderView::id), whose `image` or `image2`
+  /// came in. An image or a shader in
   /// another window, removed, hidden, not laid out yet, or at opacity 0 or
   /// under a widget at opacity 0 repaints nothing: the renderer skips it.
   pub fn repaint_image(&self, id: u64) -> bool {
@@ -718,6 +721,13 @@ impl Window {
     let found = tree.images.iter().copied().find(|&node| {
       matches!(tree.node(node), Some(node) if node.rect.is_some()
         && matches!(&node.kind, NodeKind::Image(image) if image.id == id))
+    });
+    // A shader's id is its node's, past 32 bits, where no image's gets; the
+    // tree would take a smaller one for the node in that slot.
+    let shader = NodeId::from(id);
+    let found = found.or_else(|| {
+      let node = tree.node(shader).filter(|_| id > u64::from(u32::MAX))?;
+      (node.rect.is_some() && matches!(node.kind, NodeKind::Shader(_))).then_some(shader)
     });
     // A picture that came in ends any wait for it.
     decoded(id);

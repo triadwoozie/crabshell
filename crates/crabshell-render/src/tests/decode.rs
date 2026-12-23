@@ -4,30 +4,17 @@
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
-use std::sync::mpsc;
 use std::time::Duration;
 
 use crabshell_ui::{Align, Content, Fit, Image, Mask, Row, Stack, Style, Window};
 
-use super::{Buffer, Scene, capture_logs, fixture};
+use super::{Buffer, Scene, capture_logs, fixture, wait};
 
 /// A scene whose renderer decodes off the thread.
 fn scene() -> Scene {
   let mut scene = Scene::new();
   scene.renderer.decode_off_thread();
   scene
-}
-
-/// Waits for the worker to say a picture came in, and takes them.
-fn wait(scene: &mut Scene) -> Vec<u64> {
-  let (sender, woken) = mpsc::channel();
-  scene.renderer.wake_when_decoded(move || {
-    let _ = sender.send(());
-  });
-  woken
-    .recv_timeout(Duration::from_secs(20))
-    .expect("the worker wakes the loop");
-  scene.renderer.take_decoded()
 }
 
 /// Waits for the worker thread to end, as it does once no job is left.

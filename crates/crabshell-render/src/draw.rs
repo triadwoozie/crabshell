@@ -42,7 +42,7 @@ pub(crate) use kept::{KEPT_LIMIT, PATCHES};
 use painter::Painter;
 pub(crate) use shapes::{Corners, corner_points, fit_dash, rounded_rect, straight_inside};
 #[cfg(feature = "gpu")]
-pub(crate) use shapes::{border_widths, inset, spread_corners};
+pub(crate) use shapes::{border_widths, clip_within, inset, spread_corners};
 #[cfg(test)]
 pub(crate) use shapes::{fill_all, fill_opaque, straight_rows};
 use shapes::{fit, visible};
@@ -477,11 +477,12 @@ impl Renderer {
 
   /// From now on, decodes image files on a worker thread, which starts
   /// with the first and ends once none is left: a GIF's frames, a blurred
-  /// picture, and any file past 64 KiB or drawn past 256 by 256 pixels.
-  /// Until its picture comes in, an image draws the picture its
-  /// transition leaves, or the one it drew before at its size, or
-  /// nothing. Without this, as for a snapshot, each is decoded as it is
-  /// first drawn.
+  /// picture, and any file past 64 KiB or drawn past 256 by 256 pixels,
+  /// for an image or a shader. Raw pixels an image draws blurred or that
+  /// large are scaled there too. Until its picture comes in, an image draws
+  /// the picture its transition leaves, or the one it drew before at its
+  /// size, or nothing. Without this, as for a snapshot, each is decoded as
+  /// it is first drawn.
   ///
   /// The platform then follows [`decoding`](Self::decoding), and while it
   /// holds asks to be woken with
@@ -491,15 +492,15 @@ impl Renderer {
     self.icons.decode_off_thread();
   }
 
-  /// Keeps filtered pictures of image files, such as a dithered or
-  /// washed wallpaper, under `home`, an XDG cache home such as
-  /// `~/.cache`, in `crabshell/images`, so a later start reads them
-  /// instead of decoding and filtering the file again; `None`, the
+  /// Keeps filtered pictures of image files, and of image bytes compiled
+  /// into the config, such as a dithered or washed wallpaper, under `home`,
+  /// an XDG cache home such as `~/.cache`, in `crabshell/images`, so a later
+  /// start reads them instead of decoding and filtering again; `None`, the
   /// default, keeps none on disk. A picture is kept when it has a filter
   /// and at least 256 by 256 pixels, keyed by the file's path,
-  /// modification time and length and the size, fit, filters and scale.
-  /// The pictures kept take at most 256 MiB, the ones used longest ago
-  /// going first.
+  /// modification time and length, or the bytes' MD5 and length, and the
+  /// size, fit, filters and scale. The pictures kept take at most 256 MiB,
+  /// the ones used longest ago going first.
   pub fn set_cache_home(&mut self, home: Option<PathBuf>) {
     self.icons.set_cache_home(home);
   }
@@ -529,14 +530,15 @@ impl Renderer {
     self.icons.wake_when_decoded(Box::new(wake));
   }
 
-  /// Whether the last draw drew an image whose picture is still being
-  /// decoded, so the platform can hold a window's first frame for it.
+  /// Whether the last draw drew an image or a shader whose picture is still
+  /// being decoded, so the platform can hold a window's first frame for it.
   pub fn waits_for_pictures(&self) -> bool {
     self.icons.waited()
   }
 
-  /// Whether the last draw had a decoding image with no fallback picture
-  /// cached, so the platform can hold a commit instead of flashing blank.
+  /// Whether the last draw had a decoding image or shader with no fallback
+  /// picture cached, so the platform can hold a commit instead of flashing
+  /// blank.
   pub fn blank_wait(&self) -> bool {
     self.icons.blank_wait()
   }
@@ -556,8 +558,8 @@ impl Renderer {
   }
 
   /// Caches the pictures decoded since the last call, logging each
-  /// failure once, and returns the ids of the images that wait for them,
-  /// for the platform to repaint with
+  /// failure once, and returns the ids of the images and shaders that wait
+  /// for them, for the platform to repaint with
   /// [`Window::repaint_image`](crabshell_ui::Window::repaint_image) in
   /// every window.
   pub fn take_decoded(&mut self) -> Vec<u64> {

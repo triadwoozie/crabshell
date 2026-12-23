@@ -248,3 +248,54 @@ fn a_skipped_scroll_view_or_one_inside_a_scroll_view_loads_only_what_it_shows() 
     );
   }
 }
+
+#[test]
+fn a_skipped_transformed_strip_loads_what_shows_near_its_clip() {
+  // The same strip of tiles 100 wide through three transforms, in a clip 100
+  // wide: what shows, and as much again on each side.
+  type Turn = fn(Style) -> Style;
+  let turns: [(&str, Turn, usize); 3] = [
+    ("moved", |style| style.translate(-1000.0, 0.0), 3),
+    ("halved", |style| style.scale(0.5).origin(0.0, 0.0), 4),
+    ("turned", |style| style.rotate(90.0).origin(0.0, 0.0), 1),
+  ];
+  let backends = [
+    crate::RenderBackend::Cpu,
+    #[cfg(feature = "gpu")]
+    crate::RenderBackend::Gpu,
+  ];
+  let cases = turns
+    .into_iter()
+    .flat_map(|turn| backends.map(|backend| (turn, backend)));
+  for ((name, turn, loaded), backend) in cases {
+    let mut scene = Scene::new();
+    scene.renderer.set_backend_now(backend);
+    let shown = scene.cx.signal(false);
+    let opacity = opacity(shown);
+    // Each of its own height, so each is a picture of its own.
+    let strip = (0..20).fold(Row::new().align(Align::Start), |strip, at| {
+      let image = Image::new(fixture("stripes.png"));
+      strip.child(
+        Row::new()
+          .style(Style::new().shrink(0.0))
+          .child(image.width(100).height(10 + at)),
+      )
+    });
+    let strip = strip.style(move || turn(Style::new().shrink(0.0).opacity(opacity())));
+    let clip = Style::new().width(100.0).height(50.0).clip(true);
+    let clip = Row::new().align(Align::Start).style(clip).child(strip);
+    let window = scene.window(
+      scene
+        .panel()
+        .child(Row::new().align(Align::Start).child(clip)),
+      300.0,
+      100.0,
+    );
+    scene.full(&window, 1.0);
+    assert_eq!(
+      scene.renderer.rasterized_icons(),
+      loaded,
+      "{name}, {backend:?}"
+    );
+  }
+}

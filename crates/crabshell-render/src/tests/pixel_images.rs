@@ -429,3 +429,73 @@ fn filtered_tray_pixmaps_draw_at_every_scale_and_keep_size_caps() {
     "{logs}"
   );
 }
+
+#[test]
+fn blurred_raw_pixels_are_made_on_the_worker_and_small_plain_ones_at_once() {
+  let data: Rc<[u8]> = Rc::from((0..64 * 64 * 4).map(|at| at as u8).collect::<Vec<_>>());
+  let build = |scene: &mut Scene, data: Rc<[u8]>, side: u32, blur: f32| {
+    let image = Image::from_source(IconSource::Pixels(IconPixels::new(64, 64, data)))
+      .width(side)
+      .height(side)
+      .fit(Fit::Cover)
+      .blur(blur);
+    let row = Row::new().align(Align::Start).child(image);
+    scene.window(scene.panel().child(row), side as f32, side as f32)
+  };
+  let mut scene = Scene::new();
+  scene.renderer.decode_off_thread();
+  let small = build(&mut scene, Rc::clone(&data), 40, 0.0);
+  scene.full(&small, 1.0);
+  assert!(!scene.renderer.decoding(), "in the first frame");
+
+  for (side, blur) in [(40, 6.0), (300, 0.0)] {
+    let window = build(&mut scene, Rc::clone(&data), side, blur);
+    let mut history = crate::DamageHistory::new();
+    let mut buffer = super::Buffer::new(&window, 1.0);
+    scene.draw(&window, &mut history, &mut buffer);
+    assert!(scene.renderer.decoding(), "{side}: sent to the worker");
+    assert!(scene.renderer.waits_for_pictures());
+    // Drawn again meanwhile, it waits for the same job.
+    scene.full(&window, 1.0);
+    let ids = super::wait(&mut scene);
+    assert_eq!(ids.len(), 1, "{side}");
+    assert!(!scene.renderer.decoding());
+    assert!(window.repaint_image(ids[0]));
+    scene.draw(&window, &mut history, &mut buffer);
+    let at_once = build(&mut Scene::new(), Rc::clone(&data), side, blur);
+    assert!(
+      buffer.pixels == Scene::new().full(&at_once, 1.0).pixels,
+      "{side}: as made at once"
+    );
+  }
+  assert_eq!(scene.renderer.decoded_off_thread(), 2);
+}
+
+#[test]
+fn raw_pixels_shown_at_a_new_size_draw_stretched_while_the_worker_makes_them() {
+  let mut scene = Scene::new();
+  scene.renderer.decode_off_thread();
+  let side = scene.cx.signal(300);
+  let pixels = IconPixels::new(2, 2, Rc::from([255, 200, 0, 0].repeat(4)));
+  let image = Image::from_source(IconSource::Pixels(pixels))
+    .width(move || side.get())
+    .height(300)
+    .fit(Fit::Fill);
+  let row = Row::new().align(Align::Start).child(image);
+  let window = scene.window(scene.panel().child(row), 500.0, 300.0);
+  scene.full(&window, 1.0);
+  super::wait(&mut scene);
+  // Two sizes on the way to the last: the first one's job is left.
+  scene.renderer.decoder().hold();
+  for width in [400, 500] {
+    side.set(width);
+    scene.frame(&window);
+    let buffer = scene.full(&window, 1.0);
+    assert_near(buffer.pixel(390, 150), [200, 0, 0, 255], "stretched");
+  }
+  scene.renderer.decoder().release();
+  while scene.renderer.decoding() {
+    super::wait(&mut scene);
+  }
+  assert_eq!(scene.renderer.decoded_off_thread(), 2, "one job was left");
+}

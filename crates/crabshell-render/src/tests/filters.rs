@@ -685,3 +685,31 @@ fn a_least_dot_keeps_dark_cells_dotted_and_clear_ones_clear() {
   let white = dots([255; 4], 4.0, 1.0);
   assert_eq!(ink(&white), ink(&dots([255; 4], 0.0, 1.0)));
 }
+
+#[test]
+fn a_contained_picture_made_small_is_stylized_from_its_own_corner() {
+  // The 40 by 20 stripes in a 40 by 42 box: rows 11 to 31.
+  let mut icons = crate::icons::Icons::with_themes(crate::theme::Themes::new(Vec::new()));
+  for filters in [NONE.pixelate(4.0), NONE.pixelate(4.0).decode_size((20, 0))] {
+    let pixmap = icons
+      .picture(&view(Fit::Contain, filters), (40, 42), 1.0)
+      .expect("drawn")
+      .clone();
+    let decode_size = filters.decode_size;
+    for y in 0..42 {
+      let inside = (11..31).contains(&y);
+      for x in 0..40 {
+        let pixel = pixmap.pixel(x, y).expect("inside");
+        assert_eq!(
+          pixel.alpha(),
+          if inside { 255 } else { 0 },
+          "{decode_size:?} at {x}, {y}"
+        );
+        if inside {
+          let corner = pixmap.pixel(x / 4 * 4, (y - 11) / 4 * 4 + 11);
+          assert_eq!(Some(pixel), corner, "{decode_size:?} at {x}, {y}");
+        }
+      }
+    }
+  }
+}

@@ -61,6 +61,61 @@ fn shader_releases_capture_from_a_disposed_context() {
 }
 
 #[test]
+fn the_platform_repaints_one_shader_by_its_id() {
+  let mut h = Harness::new();
+  let shown = h.cx.signal(true);
+  let opacity = h.cx.signal(1.0);
+  let present = h.cx.signal(true);
+  let shader = || ShaderEffect::liquid_glass();
+  let size = || Style::new().width(20.0).height(20.0);
+  let row = Row::new()
+    .child(shader().style(size()))
+    .child(
+      shader()
+        .style(move || size().opacity(opacity.get()))
+        .visible(move || shown.get()),
+    )
+    .child_when(move || present.get(), move |_| shader().style(size()));
+  let window = h.window(h.panel().child(row), 200.0, 30.0);
+  let id = |index: usize| {
+    let view = window.view();
+    let Content::Shader(shader) = node_at(view.root(), &[0, index]).content() else {
+      panic!("expected a shader");
+    };
+    shader.id
+  };
+  let (first, second, third) = (id(0), id(1), id(2));
+  let rect = super::rect_at(&window, &[0, 0]);
+  window.take_damage();
+
+  assert!(window.repaint_image(first));
+  assert_eq!(window.take_damage(), vec![rect]);
+  assert!(!window.needs_layout());
+
+  // An image's id is a small number, never the node in that slot.
+  assert!(!window.repaint_image(first & u64::from(u32::MAX)));
+  // Another widget's node, or one of a tree with more nodes.
+  assert!(!window.repaint_image(first - 1));
+  assert!(!window.repaint_image(first + 1000));
+  // At opacity 0, hidden or removed.
+  opacity.set(0.0);
+  h.frame(&window);
+  window.take_damage();
+  assert!(!window.repaint_image(second));
+  opacity.set(1.0);
+  shown.set(false);
+  h.frame(&window);
+  window.take_damage();
+  assert!(!window.repaint_image(second));
+  assert!(window.repaint_image(third));
+  present.set(false);
+  h.frame(&window);
+  window.take_damage();
+  assert!(!window.repaint_image(third));
+  assert!(!window.has_damage());
+}
+
+#[test]
 fn shader_capture_is_paint_only_and_panicking_binding_keeps_the_last_frame() {
   use crate::{Capture, CaptureFrame, dropped_captures, wanted_captures};
 

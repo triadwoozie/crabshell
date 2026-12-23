@@ -939,6 +939,182 @@ mod accelerated {
     }
   }
 
+  /// A `side` by `side` shader blending `image` and `image2` half and half.
+  fn blend(
+    image: impl crabshell_ui::IntoProp<Option<crabshell_ui::IconSource>>,
+    image2: impl crabshell_ui::IntoProp<Option<crabshell_ui::IconSource>>,
+    side: f32,
+  ) -> crabshell_ui::ShaderEffect {
+    crabshell_ui::ShaderEffect::new(
+      "fn shade(uv: vec2<f32>) -> vec4<f32> {
+         return mix(textureSample(tex0, samp, uv), textureSample(tex1, samp, uv), 0.5);
+       }",
+    )
+    .image(image)
+    .image2(image2)
+    .style(Style::new().width(side).height(side))
+  }
+
+  fn photo(name: &str) -> Option<crabshell_ui::IconSource> {
+    Some(crabshell_ui::IconSource::File(fixture(name)))
+  }
+
+  fn shader_id(window: &crabshell_ui::Window) -> u64 {
+    match super::super::node_at(window.view().root(), &[0]).content() {
+      crabshell_ui::Content::Shader(shader) => shader.id,
+      _ => panic!("no shader"),
+    }
+  }
+
+  #[test]
+  fn gpu_shader_photos_decode_on_the_worker_and_repaint_it_once() {
+    let build = |gpu: &mut Scene| {
+      let shader = blend(photo("stripes.png"), photo("bands.png"), 300.0);
+      let panel = gpu.panel().child(shader);
+      gpu.window(panel, 300.0, 300.0)
+    };
+    let mut gpu = gpu_scene();
+    gpu.renderer.decode_off_thread();
+    // Both pictures wait, so the test sees the state before either is in.
+    gpu.renderer.decoder().hold();
+    let window = build(&mut gpu);
+    let mut history = DamageHistory::new();
+    let mut buffer = Buffer::new(&window, 1.0);
+    gpu.draw(&window, &mut history, &mut buffer);
+    assert!(gpu.renderer.decoding());
+    assert!(gpu.renderer.waits_for_pictures() && gpu.renderer.blank_wait());
+    assert_eq!(gpu.renderer.rasterized_icons(), 0, "nothing decoded here");
+
+    gpu.renderer.decoder().release();
+    let id = shader_id(&window);
+    while gpu.renderer.decoding() {
+      assert_eq!(super::super::wait(&mut gpu), [id]);
+      assert!(window.repaint_image(id));
+    }
+    assert_eq!(gpu.renderer.decoded_off_thread(), 2, "image and image2");
+    gpu.draw(&window, &mut history, &mut buffer);
+    let mut at_once = gpu_scene();
+    let other = build(&mut at_once);
+    assert!(buffer.pixels == at_once.full(&other, 1.0).pixels);
+    assert!(buffer.pixel(150, 150)[3] > 0);
+
+    // Then it sleeps: nothing to draw, decode or wait for.
+    gpu.frame(&window);
+    assert!(!window.has_damage());
+    assert!(!gpu.renderer.decoding());
+    assert!(!gpu.renderer.waits_for_pictures());
+    assert_eq!(
+      gpu.renderer.next_image_frame(std::time::Instant::now()),
+      None
+    );
+  }
+
+  #[test]
+  fn gpu_shader_photo_that_fails_is_decoded_and_logged_once() {
+    let mut gpu = gpu_scene();
+    gpu.renderer.decode_off_thread();
+    let missing = || {
+      Some(crabshell_ui::IconSource::File(
+        "/nonexistent/photo.png".into(),
+      ))
+    };
+    let panel = gpu.panel().child(blend(missing(), None, 300.0));
+    let window = gpu.window(panel, 300.0, 300.0);
+    let logs = super::super::capture_logs(|| {
+      gpu.full(&window, 1.0);
+      assert_eq!(super::super::wait(&mut gpu), [shader_id(&window)]);
+      for _ in 0..3 {
+        gpu.full(&window, 1.0);
+        assert!(!gpu.renderer.decoding(), "not asked for again");
+        assert!(!gpu.renderer.waits_for_pictures());
+      }
+    });
+    assert_eq!(gpu.renderer.decoded_off_thread(), 1);
+    assert_eq!(logs.matches("couldn't draw").count(), 1, "{logs}");
+  }
+
+  #[test]
+  fn gpu_shader_keeps_each_textures_photo_while_its_next_one_decodes() {
+    let mut gpu = gpu_scene();
+    gpu.renderer.decode_off_thread();
+    let (first, second) = (gpu.cx.signal("stripes.png"), gpu.cx.signal("bands.png"));
+    let side = gpu.cx.signal(300.0);
+    let shader = blend(
+      move || photo(first.get()),
+      move || photo(second.get()),
+      300.0,
+    )
+    .style(move || Style::new().width(side.get()).height(300.0));
+    let panel = gpu.panel().child(Row::new().child(shader));
+    let window = gpu.window(panel, 400.0, 300.0);
+    // One history, as a window keeps: it tells windows apart.
+    let mut history = DamageHistory::new();
+    let mut draw = |gpu: &mut Scene| {
+      let mut buffer = Buffer::new(&window, 1.0);
+      gpu.draw(&window, &mut history, &mut buffer);
+      buffer
+    };
+    draw(&mut gpu);
+    while gpu.renderer.decoding() {
+      super::super::wait(&mut gpu);
+    }
+    let before = draw(&mut gpu);
+    for (texture, old, new) in [
+      (first, "stripes.png", "swatches.png"),
+      (second, "bands.png", "disc.png"),
+    ] {
+      texture.set(new);
+      gpu.frame(&window);
+      let meanwhile = draw(&mut gpu);
+      assert!(gpu.renderer.waits_for_pictures());
+      assert!(!gpu.renderer.blank_wait(), "the old photo shows");
+      assert!(meanwhile.pixels == before.pixels);
+      super::super::wait(&mut gpu);
+      let after = draw(&mut gpu);
+      assert!(after.pixels != before.pixels, "the new one came in");
+      texture.set(old);
+      gpu.frame(&window);
+      draw(&mut gpu);
+      while gpu.renderer.decoding() {
+        super::super::wait(&mut gpu);
+      }
+    }
+    // Another size of the same photos shows stretched meanwhile.
+    side.set(400.0);
+    gpu.frame(&window);
+    draw(&mut gpu);
+    assert!(gpu.renderer.waits_for_pictures() && !gpu.renderer.blank_wait());
+  }
+
+  #[test]
+  fn gpu_shaders_with_one_id_in_two_windows_dont_cancel_each_others_decode() {
+    let mut gpu = gpu_scene();
+    gpu.renderer.decode_off_thread();
+    gpu.renderer.decoder().hold();
+    let windows = [300.0, 400.0].map(|side| {
+      let panel = gpu.panel().child(blend(photo("stripes.png"), None, side));
+      gpu.window(panel, side, side)
+    });
+    assert_eq!(shader_id(&windows[0]), shader_id(&windows[1]));
+    // Both animate, so each draws again while the other's photo waits.
+    let mut histories = [DamageHistory::new(), DamageHistory::new()];
+    for _ in 0..2 {
+      for (window, history) in windows.iter().zip(&mut histories) {
+        let mut buffer = Buffer::new(window, 1.0);
+        gpu.draw(window, history, &mut buffer);
+      }
+    }
+    gpu.renderer.decoder().release();
+    while gpu.renderer.decoding() {
+      super::super::wait(&mut gpu);
+    }
+    assert_eq!(gpu.renderer.decoded_off_thread(), 2);
+    for window in &windows {
+      gpu.full(window, 1.0);
+      assert!(!gpu.renderer.waits_for_pictures(), "each has its photo");
+    }
+  }
+
   #[test]
   fn gpu_emoji_fade_with_the_texts_color() {
     let mut gpu = gpu_scene();

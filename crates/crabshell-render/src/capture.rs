@@ -56,7 +56,7 @@ pub fn capture_frame(
   // Halving averages, so the fourth byte can be filled in after it, in
   // a quarter of the pixels; bicubic scaling would clamp to it first.
   let mut first = if kept_width * 2 <= width && kept_height * 2 <= height {
-    halve(source).ok()?
+    halve(source, (true, true)).ok()?
   } else {
     source.to_owned()
   };

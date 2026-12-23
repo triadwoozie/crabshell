@@ -34,7 +34,7 @@ fn halved_whole(source: &Encoded, times: u32) -> tiny_skia::Pixmap {
     panic!("decodes whole");
   };
   for _ in 0..times {
-    pixmap = crate::icons::halve(pixmap.as_ref()).expect("halves");
+    pixmap = crate::icons::halve(pixmap.as_ref(), (true, true)).expect("halves");
   }
   pixmap
 }

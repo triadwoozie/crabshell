@@ -3,7 +3,7 @@
 
 use super::blend::mul;
 use super::sides;
-use crabshell_ui::{Color, Radii, Style};
+use crabshell_ui::{Affine, Color, Radii, Rect, Style};
 use tiny_skia::{FillRule, Paint, PathBuilder, PathSegment, PixmapMut, StrokeDash, Transform};
 
 /// Whether the rectangle `shape` with `corners` covers every pixel of the
@@ -379,4 +379,31 @@ pub(super) fn keep_near(
       PathSegment::Close => kept.close(),
     }
   }
+}
+
+/// The part of a `transform`ed node's own coordinates a reveal may soon show
+/// within `clip`, in its parent's: `clip` and as much again on each side,
+/// since a transform often slides in as it shows. `None`, for all of it, when
+/// the transform flattens the node, so it can't be undone.
+pub(crate) fn clip_within(clip: Rect, transform: Affine) -> Option<Rect> {
+  let Affine {
+    sx,
+    ky,
+    kx,
+    sy,
+    tx,
+    ty,
+  } = transform;
+  let (width, height) = (clip.width, clip.height);
+  let near =
+    tiny_skia::Rect::from_xywh(clip.x - width, clip.y - height, width * 3.0, height * 3.0)?;
+  let inner = Transform::from_row(sx, ky, kx, sy, tx, ty)
+    .invert()
+    .and_then(|undo| near.transform(undo))?;
+  Some(Rect::new(
+    inner.x(),
+    inner.y(),
+    inner.width(),
+    inner.height(),
+  ))
 }

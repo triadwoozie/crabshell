@@ -20,8 +20,9 @@ use super::blend::{
 use super::glyphs::{SwashGlyphs, blend_rgba, blend_subpixel_mask, is_color_outline};
 use super::kept::{Area, Kept, Layer, Seen, Want};
 use super::shapes::{
-  Corners, border_widths, corner, covers, dash_into, fill, fill_all, fill_opaque, fit, inset,
-  keep_near, ltrb, rect_of, rounded_rect, spread_corners, straight_inside, straight_rows, visible,
+  Corners, border_widths, clip_within, corner, covers, dash_into, fill, fill_all, fill_opaque, fit,
+  inset, keep_near, ltrb, rect_of, rounded_rect, spread_corners, straight_inside, straight_rows,
+  visible,
 };
 use super::{Grid, LAYER_LIMIT, Work, canvas, effects, patched, sides, tile_side, transition};
 use crate::icons::{Drawn, Icons};
@@ -210,9 +211,10 @@ impl Painter<'_> {
     self.work.skipped += 1;
     if let Some(transform) = node.transform() {
       (grid.linear, grid.zoom, grid.scale) = grid.through(transform);
-      // shortcut: the clip isn't carried into a transform's coordinates, so
-      // a transformed subtree loads what clips cut away; map it if that costs.
-      clip = None;
+      // A kept layer holds more than what shows now, so it keeps it all.
+      clip = clip
+        .filter(|_| !captures)
+        .and_then(|clip| clip_within(clip, transform));
     } else if let Some(proj) = node.projective() {
       let zoom = (grid.zoom * proj.layer_zoom(node.inner_bounds())).clamp(1.0, 4.0);
       grid.scale = grid.scale / grid.zoom * zoom;

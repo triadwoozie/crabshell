@@ -198,6 +198,18 @@ fn cpu_time() -> std::time::Duration {
   std::time::Duration::from_nanos(nanos)
 }
 
+/// Waits for the worker to say a picture came in, and takes them.
+fn wait(scene: &mut Scene) -> Vec<u64> {
+  let (sender, woken) = std::sync::mpsc::channel();
+  scene.renderer.wake_when_decoded(move || {
+    let _ = sender.send(());
+  });
+  woken
+    .recv_timeout(std::time::Duration::from_secs(20))
+    .expect("the worker wakes the loop");
+  scene.renderer.take_decoded()
+}
+
 /// The node at `path` under `root`, as a list of child indexes.
 fn node_at<'a>(root: crabshell_ui::NodeView<'a>, path: &[usize]) -> crabshell_ui::NodeView<'a> {
   path.iter().fold(root, |node, &index| {
