@@ -23,6 +23,7 @@ inotify.workspace = true
 nix.workspace = true
 rustix.workspace = true
 serde_json.workspace = true
+signal-hook.workspace = true
 zbus.workspace = true
 
 [dev-dependencies]

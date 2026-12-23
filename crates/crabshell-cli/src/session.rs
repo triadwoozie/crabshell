@@ -11,8 +11,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-use calloop::signals::{Signal, Signals};
-use calloop::{Dispatcher, EventLoop};
+use calloop::EventLoop;
 
 use crate::supervise;
 
@@ -60,9 +59,6 @@ pub(crate) fn find(name: &str) -> Option<PathBuf> {
   find_in(&std::env::var_os("PATH")?, name)
 }
 
-/// The signals that stop a session early.
-const STOP_SIGNALS: [Signal; 2] = [Signal::SIGINT, Signal::SIGTERM];
-
 /// How long the shell gets to say `ready`, and the compositor to start.
 const START_LIMIT: Duration = Duration::from_secs(30);
 
@@ -96,7 +92,6 @@ pub(crate) struct Session {
   /// The bus, the compositor, then the shell; stopped in reverse.
   children: Vec<Child>,
   event_loop: EventLoop<'static, bool>,
-  signals: Dispatcher<'static, Signals, bool>,
   stopped: bool,
   /// The shell's control connection, kept open so it doesn't run alone.
   control: Option<UnixStream>,
@@ -113,13 +108,7 @@ impl Session {
   ) -> Result<Session, String> {
     let event_loop: EventLoop<'static, bool> =
       EventLoop::try_new().map_err(|error| format!("can't make the event loop: {error}"))?;
-    let signals =
-      Signals::new(&STOP_SIGNALS).map_err(|error| format!("can't watch for signals: {error}"))?;
-    let signals = Dispatcher::new(signals, |_, _, stopped: &mut bool| *stopped = true);
-    event_loop
-      .handle()
-      .register_dispatcher(signals.clone())
-      .map_err(|error| format!("can't watch for signals: {error}"))?;
+    supervise::watch_stop_signals(&event_loop.handle(), |stopped| *stopped = true)?;
     // Short and under /tmp: a socket's path holds at most 108 bytes.
     let dir = PathBuf::from(format!("/tmp/crabshell-{name}-{}", std::process::id()));
     std::fs::DirBuilder::new()
@@ -132,7 +121,6 @@ impl Session {
       swaysock: None,
       children: Vec::new(),
       event_loop,
-      signals,
       stopped: false,
       control: None,
     };
@@ -142,15 +130,6 @@ impl Session {
       Compositor::Labwc { labwc, randr } => session.start_labwc(labwc, randr, size, scale)?,
     }
     Ok(session)
-  }
-
-  /// Starts `command` with the stop signals unblocked, as a child would
-  /// otherwise inherit them blocked and ignore Ctrl-C.
-  pub(crate) fn spawn(&mut self, command: &mut Command) -> std::io::Result<Child> {
-    let _ = self.signals.as_source_mut().remove_signals(&STOP_SIGNALS);
-    let child = command.spawn();
-    let _ = self.signals.as_source_mut().add_signals(&STOP_SIGNALS);
-    child
   }
 
   /// Waits for `time`, or fails if a stop signal came.
@@ -185,15 +164,13 @@ impl Session {
     let config = self.dir.join("bus.conf");
     std::fs::write(&config, bus_config(&self.dir))
       .map_err(|error| format!("can't write {}: {error}", config.display()))?;
-    let mut child = self
-      .spawn(
-        Command::new("dbus-daemon")
-          .arg(format!("--config-file={}", config.display()))
-          .args(["--nofork", "--print-address"])
-          .env_clear()
-          .stdin(Stdio::null())
-          .stdout(Stdio::piped()),
-      )
+    let mut child = Command::new("dbus-daemon")
+      .arg(format!("--config-file={}", config.display()))
+      .args(["--nofork", "--print-address"])
+      .env_clear()
+      .stdin(Stdio::null())
+      .stdout(Stdio::piped())
+      .spawn()
       .map_err(|error| format!("can't start dbus-daemon: {error}"))?;
     let stdout = child.stdout.take();
     self.children.push(child);
@@ -283,8 +260,8 @@ impl Session {
       .arg(scale.to_string())
       .stdout(Stdio::null())
       .stderr(Stdio::piped());
-    let done = self
-      .spawn(&mut randr)
+    let done = randr
+      .spawn()
       .and_then(Child::wait_with_output)
       .map_err(|error| format!("can't run wlr-randr: {error}"))?;
     if !done.status.success() {
@@ -303,8 +280,8 @@ impl Session {
     command: &mut Command,
     ipc: Option<&Path>,
   ) -> Result<(), String> {
-    let child = self
-      .spawn(command)
+    let child = command
+      .spawn()
       .map_err(|error| format!("can't start {:?}: {error}", command.get_program()))?;
     self.children.push(child);
     let deadline = Instant::now() + START_LIMIT;
@@ -400,8 +377,8 @@ impl Session {
     for (name, value) in supervise::gpu_env() {
       command.env(name, value);
     }
-    let child = self
-      .spawn(&mut command)
+    let child = command
+      .spawn()
       .map_err(|error| format!("can't start {}: {error}", program.display()))?;
     let pid = child.id();
     self.children.push(child);

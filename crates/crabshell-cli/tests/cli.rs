@@ -2675,13 +2675,37 @@ fn a_report_asked_right_after_an_edit_is_for_the_build_after_it() {
   let log = supervised.log();
   assert!(log.contains("(from cache)"), "{log}");
   drop(waiting);
-  // Stopped once the reload is over: a signal just as a shell starts can end
-  // the supervisor without its handler.
-  let limit = Duration::from_secs(20);
-  wait_in_log_times(&supervised, "the old shell ended", 2, limit);
   supervised.signal("-TERM");
   let (code, log) = supervised.wait(Duration::from_secs(5));
   assert_eq!(code, Some(0), "{log}");
+}
+
+/// The stop signals are caught the whole time and never blocked, so one that
+/// arrives as a program starts still ends the shell too, and no program
+/// inherits them blocked or ignored.
+#[test]
+fn run_always_catches_its_stop_signals_and_leaves_its_programs_theirs() {
+  let home = Home::new("signals");
+  home.fake_config("stay");
+  let supervised = home.supervise();
+  let shell = home.wait_for_starts(1, Duration::from_secs(60))[0].1;
+  // SIGINT is signal 2 and SIGTERM 15, each one bit of these masks.
+  let stop_signals = 1 << 1 | 1 << 14;
+  let mask = |pid: u32, name: &str| {
+    let status = std::fs::read_to_string(format!("/proc/{pid}/status")).expect("it runs");
+    let line = status.lines().find_map(|line| line.strip_prefix(name));
+    let mask = line.expect("a mask").trim_start_matches(':').trim();
+    u64::from_str_radix(mask, 16).expect("hex") & stop_signals
+  };
+  assert_eq!(mask(supervised.pid(), "SigCgt"), stop_signals, "caught");
+  for name in ["SigBlk", "SigIgn"] {
+    assert_eq!(mask(supervised.pid(), name), 0, "the supervisor's {name}");
+    assert_eq!(mask(shell, name), 0, "the shell's {name}");
+  }
+  supervised.signal("-TERM");
+  let (code, log) = supervised.wait(Duration::from_secs(5));
+  assert_eq!(code, Some(0), "{log}");
+  assert!(!alive(shell));
 }
 
 /// A `cargo update` while cargo compiles is an edit, not cargo's own write
@@ -2771,7 +2795,6 @@ fn a_lockfile_edited_during_the_first_build_doesnt_get_its_binary() {
   let bins = home.0.join("cache/crabshell/bins");
   assert!(!bins.exists(), "the old program is kept under the new lock");
   std::fs::write(home.0.join("checked"), "").expect("written");
-  // Nothing starts from here on: a signal while a program starts isn't caught.
   wait_in_log(&supervised, "nothing in the build changed", limit);
   supervised.signal("-TERM");
   let (code, log) = supervised.wait(Duration::from_secs(5));

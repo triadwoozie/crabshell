@@ -21,10 +21,10 @@ use std::time::{Duration, Instant};
 
 use calloop::futures::Scheduler;
 use calloop::generic::Generic;
-use calloop::signals::{Signal, Signals};
 use calloop::timer::{TimeoutAction, Timer};
-use calloop::{Dispatcher, EventLoop, Interest, LoopHandle, Mode, PostAction, RegistrationToken};
+use calloop::{EventLoop, Interest, LoopHandle, Mode, PostAction, RegistrationToken};
 use rustix::process::{Pid, PidfdFlags};
+use signal_hook::consts::{SIGINT, SIGTERM};
 
 use crate::build::{self, Built};
 use crate::cache;
@@ -39,9 +39,6 @@ const CONTROL: &str = "CRABSHELL_CONTROL";
 /// reload, which waits for `alone` before it takes what only one process
 /// can hold.
 const BESIDE: &str = "CRABSHELL_BESIDE";
-
-/// The signals that stop `crabshell run`, and the shell with it.
-const STOP_SIGNALS: [Signal; 2] = [Signal::SIGINT, Signal::SIGTERM];
 
 /// How long the files must be quiet after an edit before a rebuild, so a
 /// save that writes several files builds once.
@@ -119,8 +116,6 @@ struct Supervisor {
   handle: LoopHandle<'static, Supervisor>,
   /// Runs the notifications' D-Bus calls on the loop.
   scheduler: Scheduler<()>,
-  /// The stop signals, which `start` unblocks around each spawn.
-  signals: Dispatcher<'static, Signals, Supervisor>,
   /// The program the config built; `None` if the first build failed and
   /// `last-good` runs instead.
   build: Option<PathBuf>,
@@ -302,14 +297,7 @@ pub(crate) fn run(config: &Path, target: &Path) -> Result<(), String> {
       },
     )
     .map_err(|error| format!("can't listen for the shell: {}", error.error))?;
-  let signals =
-    Signals::new(&STOP_SIGNALS).map_err(|error| format!("can't watch for signals: {error}"))?;
-  let signals = Dispatcher::new(signals, |_, _, supervisor: &mut Supervisor| {
-    supervisor.stop()
-  });
-  handle
-    .register_dispatcher(signals.clone())
-    .map_err(|error| format!("can't watch for signals: {error}"))?;
+  watch_stop_signals(&handle, Supervisor::stop)?;
 
   let (executor, scheduler) =
     calloop::futures::executor().map_err(|error| format!("can't make the executor: {error}"))?;
@@ -348,7 +336,6 @@ pub(crate) fn run(config: &Path, target: &Path) -> Result<(), String> {
   let mut supervisor = Supervisor {
     handle,
     scheduler,
-    signals,
     build,
     build_key,
     built_from,
@@ -439,17 +426,7 @@ impl Supervisor {
         tunables(std::env::var_os("GLIBC_TUNABLES")),
       )
       .stdin(Stdio::null());
-    // A child inherits the blocked signals signalfd needs, so they are
-    // unblocked while it starts; one arriving just then ends the
-    // supervisor as if it had no handler, so nothing else belongs in between.
-    if let Err(error) = self.signals.as_source_mut().remove_signals(&STOP_SIGNALS) {
-      log(&format!("can't unblock signals for the shell: {error}"));
-    }
-    let spawned = command.spawn();
-    if let Err(error) = self.signals.as_source_mut().add_signals(&STOP_SIGNALS) {
-      log(&format!("can't watch for signals again: {error}"));
-    }
-    let mut child = match spawned {
+    let mut child = match command.spawn() {
       Ok(child) => child,
       Err(error) => {
         let how = format!("{} didn't start: {error}", program.display());
@@ -515,14 +492,7 @@ impl Supervisor {
     asked: bool,
     key: Option<String>,
   ) -> Result<RunningBuild, String> {
-    if let Err(error) = self.signals.as_source_mut().remove_signals(&STOP_SIGNALS) {
-      log(&format!("can't unblock signals for cargo: {error}"));
-    }
-    let spawned = build::spawn(&self.config, &self.target);
-    if let Err(error) = self.signals.as_source_mut().add_signals(&STOP_SIGNALS) {
-      log(&format!("can't watch for signals again: {error}"));
-    }
-    let mut child = spawned?;
+    let mut child = build::spawn(&self.config, &self.target)?;
     let pipe = child.stdout.take().expect("spawn piped cargo stdout");
     let watched = rustix::io::ioctl_fionbio(&pipe, true)
       .map_err(|error| error.to_string())
@@ -1534,6 +1504,33 @@ impl Supervisor {
       self.result = Some(Ok(()));
     }
   }
+}
+
+/// Calls `stop` on the loop at each SIGINT or SIGTERM. The handler only
+/// writes to a socket the loop reads. No signal is blocked, since the
+/// programs started here would inherit that.
+pub(crate) fn watch_stop_signals<T>(
+  handle: &LoopHandle<'static, T>,
+  stop: impl Fn(&mut T) + 'static,
+) -> Result<(), String> {
+  let failed = |error: std::io::Error| format!("can't watch for signals: {error}");
+  let (read, write) = UnixStream::pair().map_err(failed)?;
+  read.set_nonblocking(true).map_err(failed)?;
+  for signal in [SIGINT, SIGTERM] {
+    let write = write.try_clone().map_err(failed)?;
+    signal_hook::low_level::pipe::register(signal, write).map_err(failed)?;
+  }
+  let source = Generic::new(read, Interest::READ, Mode::Level);
+  handle
+    .insert_source(source, move |_, read, state| {
+      let mut read: &UnixStream = read;
+      if matches!(read.read(&mut [0; 16]), Ok(1..)) {
+        stop(state);
+      }
+      Ok(PostAction::Continue)
+    })
+    .map(drop)
+    .map_err(|error| failed(error.error.into()))
 }
 
 /// Reads the shell's lines from `stream` on the loop, and keeps a copy to

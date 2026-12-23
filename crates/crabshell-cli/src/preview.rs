@@ -90,8 +90,8 @@ fn capture(session: &mut Session, path: &Path) -> Result<(), String> {
     .arg(path)
     .stdout(Stdio::null())
     .stderr(Stdio::piped());
-  let grim = session
-    .spawn(&mut grim)
+  let grim = grim
+    .spawn()
     .and_then(Child::wait_with_output)
     .map_err(|error| format!("can't run grim: {error}"))?;
   if !grim.status.success() {
