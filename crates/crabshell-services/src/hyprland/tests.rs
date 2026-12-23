@@ -417,7 +417,7 @@ fn workspaces_hyprland_0_57_leaves_unnumbered_are_matched_by_address() {
     (
       "j/clients",
       r#"[{"address":"0x5a1","workspace":{"address":"web","type":"normal","name":"web"},"floating":false,"monitor":0,"class":"kitty","title":"vim","fullscreen":false},
-          {"address":"0x5b2","workspace":{"address":"1","id":1,"type":"normal","name":"1"},"floating":false,"monitor":0,"class":"foot","title":"maximized","fullscreen":1}]"#,
+          {"address":"0x5b2","workspace":{"address":null,"id":1,"type":"normal","name":"1"},"floating":false,"monitor":0,"class":"foot","title":"maximized","fullscreen":1}]"#,
     ),
     ("j/activewindow", "{}"),
   ]);

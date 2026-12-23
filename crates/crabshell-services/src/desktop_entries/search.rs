@@ -113,6 +113,11 @@ fn score(query: &[char], text: &str) -> Option<f32> {
 /// query character at `j`, and `from[i][j]` where query character `i - 1`
 /// was then.
 fn placed(query: &[char], text: &str) -> Option<(f32, Vec<usize>)> {
+  // Most texts don't match, and this finds out without allocating.
+  let mut rest = text.chars().map(lower);
+  if !query.iter().all(|c| rest.any(|other| other == *c)) {
+    return None;
+  }
   let text: Vec<char> = text.chars().collect();
   let (m, n) = (query.len(), text.len());
   if m == 0 || m > n {

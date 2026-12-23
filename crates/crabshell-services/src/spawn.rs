@@ -471,12 +471,14 @@ fn icd_library_path(path: &Path) -> Option<String> {
 /// the time it first started, and the activation token the shell was
 /// started with, unless `command` was given one of its own.
 pub(crate) fn untune(command: &mut Command) {
-  untune_from(
-    command,
-    std::env::var_os("GLIBC_TUNABLES"),
-    computed_gpu_env(),
-    |name| std::env::var_os(name),
-  );
+  let env = |name: &OsStr| std::env::var_os(name);
+  // Reading the drivers' manifests takes milliseconds from a cold disk, and
+  // only tells whether these are the shell's own.
+  let filtered = ["VK_DRIVER_FILES", "__EGL_VENDOR_LIBRARY_FILENAMES"]
+    .iter()
+    .any(|name| env(OsStr::new(name)).is_some());
+  let gpu = if filtered { computed_gpu_env() } else { &[] };
+  untune_from(command, std::env::var_os("GLIBC_TUNABLES"), gpu, env);
 }
 
 /// [`untune`], given the shell's `GLIBC_TUNABLES` and computed GPU overrides.

@@ -13,7 +13,7 @@ use crabshell_ui::Cx;
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp, Zoned};
 
-use crate::Shared;
+use crate::{Shared, set_changed};
 
 #[cfg(test)]
 mod tests;
@@ -174,10 +174,8 @@ impl Clocks {
       clock.watchers += 1;
       if clock.watchers == 1 {
         let (shown, deadline) = current(precision, &self.zone());
-        // A set notifies even with the same value.
-        if clock.signal.try_with(|old| *old != shown) == Some(true) {
-          clock.signal.try_set(shown);
-        }
+        // Untracked, or the effect calling this would follow the clock.
+        set_changed(clock.signal, shown);
         clock.timer = self.timer(precision, deadline);
       }
       return;

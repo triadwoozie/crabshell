@@ -1648,7 +1648,7 @@ fn text<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> 
 }
 
 fn some_text<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<String>, D::Error> {
-  text(deserializer).map(Some)
+  Ok(Option::<String>::deserialize(deserializer)?.map(cut))
 }
 
 fn stable_id<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<String>, D::Error> {
