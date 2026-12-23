@@ -3,7 +3,6 @@
 ## Unreleased
 
 - Added `ScreencopyView::filters`, which draws a capture through the same `ImageFilters` as an `Image`, such as a blur or a tint, without the `gpu` feature or a shader. The filters run once for each new frame, on the main thread.
-||||||| 353f35eb
 - Added `Niri::actions` in `crabshell-services`, which sends niri a batch of actions in order, each once niri has run the one before. The first one that fails ends the batch, and the log says how many were left.
 - Fixed a rare crash in `crabshell-render` with the `gpu` feature on NVIDIA. Reopening GPU windows quickly could start the driver on two threads at once, which its setup doesn't survive. Vulkan instances are now made one at a time.
 - Reloads no longer wait for `crabshell run` to remove old build output and measure the build cache. Both now run on a thread of their own.
