@@ -12,7 +12,7 @@ use crate::{
   Stack, Style, Transition, Window, advance_animations, animating, fire_timers,
 };
 
-/// The horizontal body's track and handle layer, under the slider's
+/// The body, holding the track and the handle's layer, under the slider's
 /// button and its cell.
 const BODY: [usize; 5] = [0, 0, 0, 0, 0];
 
@@ -176,15 +176,37 @@ fn a_vertical_slider_runs_from_the_bottom_up() {
   let window = h.window(h.panel().child(row), 200.0, 200.0);
   vertical.set(true);
   h.frame(&window);
-  // The vertical body is the second; its handle layer, its handle.
-  let path = [0, 0, 0, 0, 0, 1, 1];
-  assert_eq!(rect_at(&window, &[0, 0, 0, 0, 0, 0]).height, 120.0);
-  assert_eq!(rect_at(&window, &path), Rect::new(0.0, 78.0, 16.0, 16.0));
+  assert_eq!(rect_at(&window, &at(&[0])).height, 120.0);
+  assert_eq!(handle(&window), Rect::new(0.0, 78.0, 16.0, 16.0));
   press(&window, 8.0, 112.0);
   assert_eq!(value.get(), 0.0);
   window.pointer_motion(Point::new(8.0, 8.0));
   assert_eq!(value.get(), 104.0);
   release(&window);
+}
+
+#[test]
+fn only_the_shown_body_is_built_and_turning_frees_the_other() {
+  let mut h = Harness::new();
+  let value = h.cx.signal(26.0);
+  let vertical = h.cx.signal(false);
+  let styled = Counter::default();
+  let counted = styled.clone();
+  let slider = pixels_slider(value)
+    .vertical(move || vertical.get())
+    .fill_style(move || {
+      counted.hit();
+      Style::new()
+    });
+  let window = window(&mut h, slider);
+  assert_eq!(styled.get(), 1, "one body reads the fill's style");
+  let nodes = h.runtime.node_count();
+  for turned in [true, false] {
+    vertical.set(turned);
+    h.frame(&window);
+    assert_eq!(h.runtime.node_count(), nodes, "the other body is freed");
+  }
+  assert_eq!(styled.get(), 3);
 }
 
 #[test]
@@ -467,7 +489,7 @@ fn a_panicking_limit_or_wheel_step_is_logged_with_its_path_and_the_window_runs_o
 }
 
 /// The rectangle of the first widget built inside the part layer at
-/// `layer`, a path from the horizontal body.
+/// `layer`, a path from the body.
 fn part(window: &Window, layer: &[usize]) -> Rect {
   let mut path = at(layer);
   path.extend([0]);
@@ -602,6 +624,8 @@ fn a_panicking_style_or_vertical_is_logged_with_its_path_and_the_window_runs_on(
       .child(pixels_slider(other));
     let window = h.window(h.panel().child(row), 400.0, 140.0);
     h.frame(&window);
+    let handle = rect_at(&window, &[0, 1, 0, 0, 0, 1, 1]);
+    assert_eq!(handle.width, 16.0, "one that can't say lies flat");
     let last = rect_at(&window, &[0, 2]);
     press(&window, last.x + 60.0, last.y + 8.0);
     release(&window);

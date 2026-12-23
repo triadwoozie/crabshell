@@ -520,7 +520,7 @@ fn build(cx: &Cx, props: SliderProps, style: StyleFn, vertical: Rc<dyn Fn() -> b
     if drag.phase == DragPhase::End {
       return;
     }
-    let vertical = untrack(|| vertical.get());
+    let vertical = untrack(|| vertical.try_get()) == Some(true);
     let handle = untrack(|| handle.get());
     let (at, length, size) = if vertical {
       (drag.position.y, drag.size.height, handle.height)
@@ -577,25 +577,26 @@ fn build(cx: &Cx, props: SliderProps, style: StyleFn, vertical: Rc<dyn Fn() -> b
     true
   };
 
-  let body = |column: bool| {
-    let [track, fill, knob] = parts.clone().map(|part| layer(part, vertical, column));
-    let parts = Parts {
-      style: Rc::clone(&style),
-      fill_style: Rc::clone(&fill_style),
-      handle,
-      fraction,
-      column,
-      layers: [track, fill, knob],
-    };
-    parts.area().visible(move || vertical.get() == column)
-  };
-  // A button centers its child, so the bodies stretch to it by hand.
+  // A button centers its child, so the body stretches to it by hand.
   const FILL: Style = Style::new().grow(1.0).align_self(Align::Stretch);
-  let bodies = Stack::new()
-    .style(FILL)
-    .child(body(false))
-    .child(body(true));
-  let mut button = Button::new(bodies)
+  // Keyed by the orientation, so only the shown body is built. It lies
+  // flat when `vertical` panicked.
+  let body = Stack::new().style(FILL).children_keyed(
+    move || vec![vertical.try_get() == Some(true)],
+    |column| *column,
+    move |_, column| {
+      let parts = Parts {
+        style: Rc::clone(&style),
+        fill_style: Rc::clone(&fill_style),
+        handle,
+        fraction,
+        column: column.get_untracked(),
+        layers: parts.clone().map(layer),
+      };
+      parts.area()
+    },
+  );
+  let mut button = Button::new(body)
     .on_drag(on_drag)
     .on_wheel(on_wheel)
     .on_key(on_key);
@@ -709,22 +710,17 @@ fn boxed<W: Widget>(part: impl Fn(&Cx) -> W + 'static) -> Part {
 }
 
 /// A box stretched over its parent's, out of its flow, holding what
-/// `part` builds while the body for `column` shows. A track's goes first
-/// among its parent's children, so it draws under the fill.
-fn layer(part: Option<Part>, vertical: Memo<bool>, column: bool) -> Option<Stack> {
+/// `part` builds. A track's goes first among its parent's children, so it
+/// draws under the fill.
+fn layer(part: Option<Part>) -> Option<Stack> {
   const OVER: Style = Style::new().left(0.0).top(0.0).right(0.0).bottom(0.0);
   let part = part?;
-  Some(Stack::new().style(OVER).children_keyed(
-    move || {
-      if vertical.get() == column {
-        vec![()]
-      } else {
-        vec![]
-      }
-    },
-    |_| (),
-    move |cx, _| part(cx),
-  ))
+  // A list of one, so a part that panics takes only itself down.
+  Some(
+    Stack::new()
+      .style(OVER)
+      .children_keyed(|| vec![()], |_| (), move |cx, _| part(cx)),
+  )
 }
 
 /// `prop` as a closure for a memo, or `default` when unset.
