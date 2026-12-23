@@ -1,7 +1,7 @@
 //! Font loading through fontconfig, and fallback fonts.
 
-use crate::Font;
-use crate::text::{Fonts, TextNode, face_number, fc_weight};
+use crate::text::{FALLBACKS_TRIED, Fonts, TextNode, face_number, fc_weight};
+use crate::{Font, Rect};
 
 #[test]
 fn css_weights_map_onto_fontconfigs_scale() {
@@ -188,4 +188,43 @@ fn a_variable_font_draws_heavier_at_a_heavier_weight() {
     bold > light + light / 10,
     "weight 300 ink {light}, weight 700 ink {bold}"
   );
+}
+
+#[test]
+fn a_text_keeps_its_size_until_it_is_laid_out_or_shaped_again() {
+  let mut text = Fonts::new();
+  let mut node = TextNode::new();
+  node.set_max_lines(9);
+  node.set_content("some words that wrap".into());
+  node.prepare(Font::DEFAULT, &mut text);
+  let whole = node.width();
+  assert_eq!(node.width(), whole);
+
+  // Another width wraps it, and back again.
+  let place = |width| Rect::new(0.0, 0.0, width, 100.0);
+  node.finish(place(60.0), text.font_system());
+  assert!(node.width() <= 60.0, "{} wide", node.width());
+  let wrapped = node.ink_box().height;
+  node.finish(place(500.0), text.font_system());
+  assert_eq!(node.width(), whole);
+  assert!(node.ink_box().height < wrapped);
+
+  // Other text in the same width.
+  node.set_content("some".into());
+  node.prepare(Font::DEFAULT, &mut text);
+  node.finish(place(500.0), text.font_system());
+  assert!(node.width() < whole);
+}
+
+#[test]
+fn the_list_of_looked_up_characters_has_an_end() {
+  let mut text = Fonts::new();
+  let font = Font::DEFAULT;
+  text.fallback_tried = (0..FALLBACKS_TRIED as u32)
+    .map(|n| (char::from_u32(0xf0000 + n).unwrap_or(' '), "", 0, false))
+    .collect();
+  let mut node = TextNode::new();
+  node.set_content("\u{4e2d}".into());
+  node.prepare(font, &mut text);
+  assert_eq!(text.fallback_tried.len(), 1);
 }

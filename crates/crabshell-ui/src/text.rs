@@ -125,6 +125,10 @@ pub struct TextMetrics {
   pub ink: Rect,
 }
 
+/// How many characters [`Fonts`] remembers looking a fallback font up
+/// for, at about 40 bytes each; past it the list starts again.
+pub(crate) const FALLBACKS_TRIED: usize = 4096;
+
 /// How many glyphs' ink boxes [`Fonts`] keeps, at about 50 bytes each;
 /// past it the cache starts again.
 pub(crate) const INK_GLYPHS: usize = 4096;
@@ -229,7 +233,8 @@ pub(crate) struct Fonts {
   files: HashSet<PathBuf>,
   /// Characters a fallback font was already looked up for, by the family,
   /// weight and slant asked for: fontconfig's answer depends on all three.
-  fallback_tried: HashSet<(char, &'static str, u16, bool)>,
+  /// At most [`FALLBACKS_TRIED`].
+  pub(crate) fallback_tried: HashSet<(char, &'static str, u16, bool)>,
   /// The weights each bundled face draws, lowest and highest: one, or a
   /// variable font's whole weight axis.
   bundled: HashMap<ID, (u16, u16)>,
@@ -630,6 +635,11 @@ impl Fonts {
   /// database gained a face, so the text should be shaped again.
   fn load_fallbacks(&mut self, font: &Font, missing: &[char]) -> bool {
     let faces = self.fonts.db().len();
+    // Other programs' text can hold any character. One forgotten here is
+    // looked up again, and its font is already read.
+    if self.fallback_tried.len() >= FALLBACKS_TRIED {
+      self.fallback_tried.clear();
+    }
     for &ch in missing {
       if !self
         .fallback_tried
@@ -980,6 +990,13 @@ fn font_size(font: &Font) -> f32 {
   }
 }
 
+/// The size of a text's lines, and the width they were laid out in.
+#[derive(Clone, Copy, Debug)]
+struct Extent {
+  within: Option<f32>,
+  size: (f32, f32),
+}
+
 /// The text of one [`Text`](crate::Text) widget, shaped and laid out by
 /// cosmic-text. Layout measures with this buffer and the renderer draws from
 /// it, so the measured and drawn sizes are the same.
@@ -1010,6 +1027,8 @@ pub(crate) struct TextNode {
   /// is. A text area's setting.
   pub(crate) wrap: bool,
   pub(crate) buffer: Buffer,
+  /// What [`extent`](Self::extent) last found.
+  extent: Cell<Option<Extent>>,
   /// The style the buffer was shaped with; `None` until the first layout.
   style: Option<TextStyle>,
   /// Effective hinting mode the buffer was shaped with.
@@ -1058,6 +1077,7 @@ impl TextNode {
         buffer.set_tab_width(4);
         buffer
       },
+      extent: Cell::new(None),
       style: None,
       hinting: TextHinting::None,
       fonts_added: 0,
@@ -1281,6 +1301,7 @@ impl TextNode {
       line.set_align(align);
     }
     self.buffer.shape_until_scroll(text.font_system(), false);
+    self.extent.set(None);
   }
 
   /// Characters that need a fallback font, by the font they were asked
@@ -1591,7 +1612,24 @@ impl TextNode {
   }
 
   pub(crate) fn width(&self) -> f32 {
-    self.runs().map(|run| run.line_w).fold(0.0, f32::max)
+    self.extent().0
+  }
+
+  /// The longest line's width and the lines' height together. Kept until
+  /// the text is shaped again or laid out in another width, since each
+  /// frame of a scroll or a move asks for it.
+  fn extent(&self) -> (f32, f32) {
+    let within = self.buffer.size().0;
+    if let Some(extent) = self.extent.get()
+      && extent.within == within
+    {
+      return extent.size;
+    }
+    let size = self.runs().fold((0.0, 0.0), |(width, height), run| {
+      (run.line_w.max(width), height + run.line_height)
+    });
+    self.extent.set(Some(Extent { within, size }));
+    size
   }
 
   /// Whether the text, laid out in a box `width` wide, doesn't fit: it
@@ -1610,7 +1648,7 @@ impl TextNode {
   }
 
   fn height(&self) -> f32 {
-    self.runs().map(|run| run.line_height).sum()
+    self.extent().1
   }
 }
 

@@ -680,7 +680,7 @@ impl InputNode {
     let (x, top, height) = self
       .caret_spot(caret, upstream)
       .unwrap_or((0.0, 0.0, content.height));
-    let width = self.text.runs().map(|run| run.line_w).fold(0.0, f32::max);
+    let width = self.text.width();
     // The caret's own pixel counts as text, so it shows at the end.
     let room = (content.width - 1.0).max(0.0);
     let mut scroll = self.scroll.min((width - room).max(0.0));
