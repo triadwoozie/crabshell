@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Added `Niri::actions` in `crabshell-services`, which sends niri a batch of actions in order, each once niri has run the one before. The first one that fails ends the batch, and the log says how many were left.
 - Fixed a rare crash in `crabshell-render` with the `gpu` feature on NVIDIA. Reopening GPU windows quickly could start the driver on two threads at once, which its setup doesn't survive. Vulkan instances are now made one at a time.
 - Reloads no longer wait for `crabshell run` to remove old build output and measure the build cache. Both now run on a thread of their own.
 - A rebuild no longer blocks `crabshell run`: while Cargo runs it restarts a shell that crashed, answers session locks and stops at once on Ctrl-C or SIGTERM. An edit or a `crabshell use` during a build waits for it to end. A binary built from files that were edited meanwhile is no longer stored in the binary cache under the edited files' key.

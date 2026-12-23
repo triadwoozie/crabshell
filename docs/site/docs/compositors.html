@@ -426,6 +426,22 @@ Row::new().children_keyed(
         </p>
         <pre><code class="rs">use crabshell::serde_json::json;
 cx.niri().action(json!({ "Spawn": { "command": ["foot"] } }));</code></pre>
+        <p id="niri-actions">
+          Separate <code>action</code> calls may run in any order. When the
+          order matters, give them to <code>actions(list)</code>, which sends
+          each one after niri has run the one before it:
+        </p>
+        <pre><code class="rs">cx.niri().actions([
+  json!({ "FocusWindow": { "id": id } }),
+  json!({ "CloseOverview": {} }),
+]);</code></pre>
+        <p>
+          The first action niri refuses ends the batch, and the log says how
+          many were left. niri doesn't refuse to focus a window that has closed,
+          so the batch goes on past that. At most 64 actions wait at once, and a
+          batch that doesn't fit isn't sent. <code>actions</code> requires
+          Crabshell 1.4.0 or later.
+        </p>
         <p>
           For an Overview, read <code>tile_rects()</code> using the ID from
           <code>cx.niri().windows()</code>. Each tile includes its borders.
