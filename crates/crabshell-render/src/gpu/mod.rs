@@ -10,7 +10,7 @@
 use std::collections::HashMap;
 use std::future::Future;
 use std::pin::pin;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::task::{Context, Poll, Wake, Waker};
 
 use cosmic_text::fontdb;
@@ -219,6 +219,18 @@ pub(crate) fn instance_flags() -> wgpu::InstanceFlags {
   wgpu::InstanceFlags::VALIDATION_INDIRECT_CALL.with_env()
 }
 
+/// Makes the Vulkan instance a device is opened from, one at a time.
+pub(crate) fn new_instance() -> wgpu::Instance {
+  static ONE: Mutex<()> = Mutex::new(());
+  // NVIDIA's driver crashes when two threads set it up at once.
+  let _one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
+  wgpu::Instance::new(wgpu::InstanceDescriptor {
+    backends: wgpu::Backends::VULKAN,
+    flags: instance_flags(),
+    ..wgpu::InstanceDescriptor::new_without_display_handle()
+  })
+}
+
 /// The GPU renderer state owned by [`crate::Renderer`] when active.
 pub(crate) struct GpuRenderer {
   device: wgpu::Device,
@@ -236,11 +248,7 @@ impl GpuRenderer {
   /// Initializes `wgpu` + `vello` on an available GPU adapter.
   pub(crate) fn try_new() -> Result<GpuRenderer, String> {
     let started = std::time::Instant::now();
-    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
-      backends: wgpu::Backends::VULKAN,
-      flags: instance_flags(),
-      ..wgpu::InstanceDescriptor::new_without_display_handle()
-    });
+    let instance = new_instance();
     let adapter = request_adapter(&instance, wgpu::PowerPreference::LowPower)
       .or_else(|_| request_adapter(&instance, wgpu::PowerPreference::HighPerformance))?;
     let info = adapter.get_info();
