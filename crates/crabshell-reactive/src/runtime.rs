@@ -700,7 +700,7 @@ pub(crate) fn dispose(owner: NodeId) {
     if let Some(parent) = g.nodes.get(owner).and_then(|node| node.owner)
       && let Some(parent) = g.nodes.get_mut(parent)
     {
-      parent.children.retain(|&child| child != owner);
+      forget(&mut parent.children, owner);
     }
     let mut stack = vec![owner];
     while let Some(id) = stack.pop() {
@@ -1030,8 +1030,23 @@ fn subscribe(g: &mut Graph, source: NodeId) {
 fn unsubscribe_all(g: &mut Graph, id: NodeId, sources: &[NodeId]) {
   for &source in sources {
     if let Some(source) = g.nodes.get_mut(source) {
-      source.subscribers.retain(|&s| s != id);
+      forget(&mut source.subscribers, id);
     }
+  }
+}
+
+/// Removes `id` from `list`, which holds it at most once, and keeps the
+/// rest in order. Looks from both ends at once, since it is nearly always
+/// near one: a flush runs effects in the order they subscribed, and a
+/// dispose goes newest first. Searching the whole list for each would
+/// take the square of its length.
+fn forget(list: &mut Vec<NodeId>, id: NodeId) {
+  let last = list.len().wrapping_sub(1);
+  let found = (0..list.len().div_ceil(2))
+    .flat_map(|at| [at, last - at])
+    .find(|&at| list[at] == id);
+  if let Some(at) = found {
+    list.remove(at);
   }
 }
 

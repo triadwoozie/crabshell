@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- A change to a signal that many bindings read, such as a theme color, is cheaper in `crabshell-reactive`: with 1,000 memos and effects on one signal it takes about 0.4 ms instead of 2.4 ms. Disposing many of its readers is faster too.
 - Added seven Cargo features to `crabshell`, all on by default: `audio`, `dbus`, `pam`, `svg`, `webp`, `gif` and `jpeg`. A config that sets `default-features = false` and names only what it uses builds as few as 112 crates instead of 156, and links libpulse or libpam only with `audio` or `pam`. If your config already set `default-features = false`, which did nothing until now, name the features you use or remove it. `tracing` no longer builds its attribute macros, which nothing used.
 - Scrolling and moving the caret past a lot of text is about twice as fast in `crabshell-ui`: a text keeps its size until it is shaped again or gets another width, instead of adding its lines up each frame.
 - Made long lists cheaper in `crabshell-ui`. The time to update a `children_keyed` list, to remove many children or to mount a container now grows with the number of children, not with its square: an update that changes nothing in a list of 4,000 takes 0.6 ms instead of 4 ms. Springs and repainted areas no longer pile up in memory while a window that isn't drawn keeps changing.

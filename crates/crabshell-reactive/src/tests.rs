@@ -901,6 +901,40 @@ fn untrack_resumes_tracking_after_a_panic() {
 }
 
 #[test]
+fn disposing_any_reader_leaves_the_others_reading() {
+  let rt = Runtime::current();
+  let root = rt.new_owner();
+  // An odd and an even number of readers, so the middle is looked at too.
+  for readers in [1_usize, 2, 5, 6] {
+    for gone in 0..readers {
+      let scope = root.child();
+      let source = scope.signal(0);
+      let runs: Vec<Counter> = (0..readers).map(|_| Counter::default()).collect();
+      let owners: Vec<Owner> = runs
+        .iter()
+        .map(|counter| {
+          let (owner, counter) = (scope.child(), counter.clone());
+          owner.effect(move || {
+            source.get();
+            counter.hit();
+          });
+          owner
+        })
+        .collect();
+      rt.flush();
+      owners[gone].dispose();
+      assert_eq!(source.subscriber_count(), readers - 1);
+      source.set(1);
+      rt.flush();
+      for (at, counter) in runs.iter().enumerate() {
+        assert_eq!(counter.get(), if at == gone { 1 } else { 2 }, "reader {at}");
+      }
+      scope.dispose();
+    }
+  }
+}
+
+#[test]
 fn disposing_owners_removes_their_edges_from_long_lived_signals() {
   let rt = Runtime::current();
   let service = rt.new_owner();
