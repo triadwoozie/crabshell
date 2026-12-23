@@ -6,8 +6,8 @@ use crate::text::{Fonts, TextNode};
 use crabshell_reactive::Signal;
 
 use crate::{
-  Align, Column, Content, Elide, Font, FontFeature, Key, KeyEvent, Modifiers, Point, PointerButton,
-  Rect, Row, Style, Text, TextAlign, TextArea, TextInput, Window,
+  Align, Color, Column, Content, Elide, Font, FontFeature, Key, KeyEvent, Modifiers, Point,
+  PointerButton, Rect, Row, Style, Text, TextAlign, TextArea, TextInput, Window,
 };
 
 const LONG: &str = "a sentence much too long for the narrow window it sits in";
@@ -528,4 +528,28 @@ fn a_field_draws_inherited_decorations_and_its_font() {
   )
   .1;
   assert!(spaced.x - plain.x > 5.0, "{plain:?} {spaced:?}");
+}
+
+#[test]
+fn each_decoration_comes_from_the_nearest_style_that_sets_it() {
+  let mut h = Harness::new();
+  let column = Column::new()
+    .style(
+      Style::new()
+        .color(Color::rgb(9, 0, 0))
+        .underline(true)
+        .strikethrough(true),
+    )
+    .child(
+      Row::new()
+        .style(Style::new().strikethrough(false))
+        .child(Text::new("abc").style(Style::new().color(Color::rgb(0, 9, 0)))),
+    );
+  let window = h.window(h.panel().child(column), 200.0, 40.0);
+  let view = window.view();
+  let Content::Text(text) = node_at(view.root(), &[0, 0, 0]).content() else {
+    panic!("not text");
+  };
+  assert_eq!(text.color(), Color::rgb(0, 9, 0));
+  assert!(text.underline() && !text.strikethrough());
 }

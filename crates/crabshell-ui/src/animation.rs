@@ -660,6 +660,14 @@ impl SpringMotion {
     // animations are, so the interrupted motion hands over at that time.
     let begun = start_time();
     let start = match before {
+      // Set again before the clock moved, `before` hasn't pulled yet and
+      // won't before this one does. Its start is this one's, so changes on
+      // a window that isn't drawn don't pile up.
+      Some(before)
+        if before.goal.len() == goal.len() && before.begun == begun && before.delay >= delay =>
+      {
+        before.start
+      }
       Some(before) if before.goal.len() == goal.len() => Start::After(Box::new(before)),
       _ => Start::Still(from.iter().map(|&n| f64::from(n)).collect()),
     };

@@ -3,7 +3,8 @@
 //! it leaves when the list has an exit.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::HashSet;
+use std::collections::hash_map::{self, HashMap};
 use std::hash::Hash;
 use std::panic::{self, AssertUnwindSafe};
 use std::rc::{Rc, Weak};
@@ -121,6 +122,28 @@ fn exit_duration(label: &str, exit: &dyn Fn() -> Duration) -> Duration {
   }
 }
 
+/// `nodes` with the `leaving` ones put back: each right after the child
+/// before it in `order`, the last order, and one that was first stays
+/// first.
+fn with_leaving(nodes: Vec<NodeId>, order: &[NodeId], leaving: &HashSet<NodeId>) -> Vec<NodeId> {
+  let kept: HashSet<NodeId> = nodes.iter().copied().collect();
+  let mut after: HashMap<Option<NodeId>, Vec<NodeId>> = HashMap::new();
+  let mut before = None;
+  for &node in order {
+    if leaving.contains(&node) {
+      after.entry(before).or_default().push(node);
+    } else if kept.contains(&node) {
+      before = Some(node);
+    }
+  }
+  let mut all = after.remove(&None).unwrap_or_default();
+  for node in nodes {
+    all.push(node);
+    all.extend(after.remove(&Some(node)).unwrap_or_default());
+  }
+  all
+}
+
 pub(crate) fn mount<T, K, W>(
   mut items: impl FnMut() -> Vec<T> + 'static,
   mut key: impl FnMut(&T) -> K + 'static,
@@ -146,20 +169,30 @@ where
       }
       let list = items();
 
-      // Keys aren't `Clone`, so duplicates are found by comparing with
-      // the keys kept so far. Lists in a bar are short.
-      let mut next: Vec<(K, T)> = Vec::with_capacity(list.len());
+      // Keys aren't `Clone`, so the map that finds duplicates owns them,
+      // then hands each back to its item's place.
+      let mut places: HashMap<K, usize> = HashMap::with_capacity(list.len());
+      let mut firsts: Vec<(Option<K>, T)> = Vec::with_capacity(list.len());
       for item in list {
-        let item_key = key(&item);
-        if next.iter().any(|(kept, _)| *kept == item_key) {
-          if !warned {
+        match places.entry(key(&item)) {
+          hash_map::Entry::Vacant(place) => {
+            place.insert(firsts.len());
+            firsts.push((None, item));
+          }
+          hash_map::Entry::Occupied(_) if !warned => {
             tracing::warn!("{label}: two items have the same key; showing the first");
             warned = true;
           }
-          continue;
+          hash_map::Entry::Occupied(_) => {}
         }
-        next.push((item_key, item));
       }
+      for (item_key, place) in places {
+        firsts[place].0 = Some(item_key);
+      }
+      let next = firsts.into_iter().map(|(item_key, item)| {
+        let item_key = item_key.expect("invariant: every place in the map came from an item");
+        (item_key, item)
+      });
 
       // Reuse the children whose keys stay. Build the new ones' widgets
       // now, before the tree is borrowed, without tracking what `view`
@@ -272,21 +305,10 @@ where
           nodes.push(entry.node);
           entries.insert(item_key, entry);
         }
-        // A leaving child goes right after the child before it in the last
-        // order, and one that was first stays first.
-        let mut at = 0;
-        for node in &order {
-          if going.iter().any(|(_, entry)| entry.node == *node) {
-            nodes.insert(at, *node);
-            at += 1;
-          } else if let Some(index) = nodes.iter().position(|kept| kept == node) {
-            at = index + 1;
-          }
+        if !going.is_empty() {
+          nodes = with_leaving(nodes, &order, &going.iter().map(|(_, e)| e.node).collect());
         }
         entries.extend(going);
-        for entry in &removed {
-          tree.unmount(entry.node);
-        }
         if nodes != order {
           tree.set_group(slot.container, slot.group, nodes.clone());
           order = nodes;
@@ -294,6 +316,9 @@ where
             tree.slide_children(slot.container, transition);
           }
         }
+        // Once out of the container, so none is searched for in it.
+        let gone: Vec<NodeId> = removed.iter().map(|entry| entry.node).collect();
+        tree.unmount(&gone);
       }
       // Free the removed children only after the tree is released, since
       // that drops user values and closures.

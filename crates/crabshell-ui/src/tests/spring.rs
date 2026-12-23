@@ -4,7 +4,7 @@
 use std::time::{Duration, Instant};
 
 use super::{Harness, capture_logs};
-use crate::animation::next_wake;
+use crate::animation::{SpringMotion, next_wake};
 use crate::{
   Animate, Color, Point, Spring, Step, Transition, advance_animations, animating, fire_timers,
 };
@@ -323,4 +323,35 @@ fn a_config_types_panicking_numbers_are_logged_and_stop_its_spring() {
   target.set(Brittle(3.0));
   h.runtime.flush();
   assert!(brittle.running().get(), "the next target moves again");
+}
+
+#[test]
+fn springs_started_before_the_clock_moves_dont_pile_up() {
+  let spring = BOUNCY;
+  for (before, delay) in [(0, 0), (50, 50), (80, 50)] {
+    let motion = |from: f32, goal: f32, delay, before| {
+      SpringMotion::new(
+        spring,
+        &[from],
+        &[goal],
+        Duration::from_millis(delay),
+        before,
+      )
+    };
+    // As a value set each second on a window that isn't drawn.
+    let mut last = motion(0.0, 1.0, before, None);
+    for goal in 0..100 {
+      last = motion(0.0, goal as f32, before, Some(last));
+    }
+    last = motion(0.0, 5.0, delay, Some(last));
+    assert!(last.still_until_pull(), "holds the ones it interrupted");
+
+    // It moves as if none of them had been.
+    let mut fresh = motion(0.0, 5.0, delay, None);
+    let start = Instant::now();
+    for ms in [0, 20, 50, 60, 200] {
+      let now = start + Duration::from_millis(ms);
+      assert_eq!(last.at(now), fresh.at(now), "{ms} ms in");
+    }
+  }
 }

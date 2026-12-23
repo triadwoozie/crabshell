@@ -12,6 +12,7 @@
 
 use std::borrow::Cow;
 use std::cell::{Cell, RefCell, RefMut};
+use std::collections::HashSet;
 use std::rc::{Rc, Weak};
 use std::time::Instant;
 
@@ -870,13 +871,14 @@ impl Tree {
       children.extend(levels.into_iter().map(|(child, _, _)| child));
       return children;
     }
-    // A stable sort keeps child order for equal z.
-    children.sort_by_cached_key(|&child| {
-      self
-        .node(child)
-        .and_then(|node| node.effective_style().z)
-        .unwrap_or(0)
-    });
+    let z = |&child: &NodeId| {
+      let node = self.node(child);
+      node.and_then(|node| node.effective_style().z).unwrap_or(0)
+    };
+    // Most children set no `z`. A stable sort keeps child order for equal z.
+    if children.iter().any(|child| z(child) != 0) {
+      children.sort_by_cached_key(z);
+    }
     children
   }
 
@@ -1624,7 +1626,7 @@ impl Tree {
       match child {
         ElementChild::One(element) => {
           let child = self.mount(*element, cx, id);
-          self.set_group(id, group, vec![child]);
+          self.add_child(id, child);
         }
         ElementChild::Keyed(mount) => {
           self.set_group(id, group, Vec::new());
@@ -1655,6 +1657,21 @@ impl Tree {
     Some(index)
   }
 
+  /// Adds `child` to `parent`, which is being mounted, as its next group.
+  /// `set_group` would go through all its children again for each.
+  fn add_child(&mut self, parent: NodeId, child: NodeId) {
+    let Some(node) = self.node_mut(parent) else {
+      return;
+    };
+    node.groups.push(vec![child]);
+    self
+      .taffy
+      .add_child(parent, child)
+      .expect("invariant: a parent being mounted and its new child are in the tree");
+    self.touch(parent, true);
+    self.needs_layout = true;
+  }
+
   /// Replaces the nodes of one child group of `parent`, adding the group if
   /// it is the next one.
   pub(crate) fn set_group(&mut self, parent: NodeId, group: usize, nodes: Vec<NodeId>) {
@@ -1680,17 +1697,22 @@ impl Tree {
     }
   }
 
-  /// Removes `id` and everything under it, and repaints where it was.
-  /// Their owners are disposed by whoever owns them, after the tree is
-  /// released.
-  pub(crate) fn unmount(&mut self, id: NodeId) {
-    if let Some(node) = self.taffy.get_node_context(id)
-      && node.rect.is_some()
-    {
-      add_damage(&mut self.damage, node.window_bounds);
+  /// Removes `ids` and everything under them, and repaints where they
+  /// were. Their owners are disposed by whoever owns them, after the tree
+  /// is released.
+  pub(crate) fn unmount(&mut self, ids: &[NodeId]) {
+    if ids.is_empty() {
+      return;
+    }
+    for id in ids {
+      if let Some(node) = self.taffy.get_node_context(*id)
+        && node.rect.is_some()
+      {
+        add_damage(&mut self.damage, node.window_bounds);
+      }
     }
     let mut removed = Vec::new();
-    let mut pending = vec![id];
+    let mut pending = ids.to_vec();
     while let Some(next) = pending.pop() {
       removed.push(next);
       if let Ok(children) = self.taffy.children(next) {
@@ -1703,23 +1725,21 @@ impl Tree {
         capture.gone();
       }
     }
-    self.captures.retain(|node| !removed.contains(node));
-    self.images.retain(|node| !removed.contains(node));
-    self
-      .naturals
-      .retain(|natural| !removed.contains(&natural.node()));
-    self
-      .shown_since_layout
-      .retain(|node| !removed.contains(node));
-    self.revealing.retain(|(node, _)| !removed.contains(node));
-    if self.reveal.is_some_and(|node| removed.contains(&node)) {
-      self.reveal = None;
-    }
     self.keyboard.forget(&removed);
-    for node in removed.into_iter().rev() {
+    // A parent goes before its children, which then have no list to be
+    // searched for in.
+    for node in removed {
       // `remove` only fails for a node that isn't in the tree.
       let _ = self.taffy.remove(node);
     }
+    let taffy = &self.taffy;
+    let here = |node: NodeId| taffy.get_node_context(node).is_some();
+    self.captures.retain(|&node| here(node));
+    self.images.retain(|&node| here(node));
+    self.naturals.retain(|natural| here(natural.node()));
+    self.shown_since_layout.retain(|&node| here(node));
+    self.revealing.retain(|&(node, _)| here(node));
+    self.reveal = self.reveal.filter(|&node| here(node));
     self.needs_layout = true;
   }
 
@@ -2357,11 +2377,22 @@ pub(crate) fn centered(content: Rect, width: u32, height: u32) -> Rect {
   )
 }
 
-/// Adds `rect` to the areas to repaint, unless it is empty or already there.
+/// Adds `rect` to the areas to repaint, unless it is empty or among the
+/// last ones added. Repeats further back go before the list grows, so a
+/// window that isn't drawn for a while doesn't pile them up, and many
+/// changes at once aren't each compared with all the others.
 pub(crate) fn add_damage(damage: &mut Vec<Rect>, rect: Rect) {
-  if !rect.is_empty() && !damage.contains(&rect) {
-    damage.push(rect);
+  const COMPARED: usize = 64;
+  if rect.is_empty() || damage.iter().rev().take(COMPARED).any(|at| *at == rect) {
+    return;
   }
+  if damage.len() == damage.capacity() && damage.len() >= COMPARED {
+    let mut seen = HashSet::with_capacity(damage.len());
+    let bits = |r: &Rect| [r.x, r.y, r.width, r.height].map(f32::to_bits);
+    damage.retain(|at| seen.insert(bits(at)));
+    damage.reserve(damage.len());
+  }
+  damage.push(rect);
 }
 
 /// Stores `value` in `slot` and reports a layout change if it differs.

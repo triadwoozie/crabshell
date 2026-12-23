@@ -2,6 +2,7 @@
 //! what moved, and nothing changing means nothing to do.
 
 use super::{Harness, rect_at};
+use crate::tree::add_damage;
 use crate::{Align, Button, Color, Icon, Rect, Row, Size, Spacer, Stack, Style, Text};
 
 #[test]
@@ -792,4 +793,19 @@ fn an_instant_change_of_a_content_shadow_repaints_what_every_child_casts() {
     damage.iter().any(|area| area.union(bounds) == *area),
     "{bounds:?} missing from {damage:?}"
   );
+}
+
+#[test]
+fn the_same_areas_dirtied_over_and_over_dont_pile_up() {
+  let areas: Vec<Rect> = (0..200)
+    .map(|n| Rect::new(n as f32 * 10.0, 0.0, 8.0, 8.0))
+    .collect();
+  let mut damage = Vec::new();
+  for _ in 0..50 {
+    for area in &areas {
+      add_damage(&mut damage, *area);
+    }
+  }
+  assert!(damage.len() <= 4 * areas.len(), "{} areas", damage.len());
+  assert!(areas.iter().all(|area| damage.contains(area)));
 }

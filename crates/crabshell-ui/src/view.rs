@@ -196,13 +196,16 @@ impl<'a> NodeView<'a> {
   /// What the node draws besides its background and border.
   pub fn content(&self) -> Content<'a> {
     match &self.node.kind {
-      NodeKind::Text(text) => Content::Text(TextView {
-        text,
-        color: self.inherited_color(),
-        underline: self.inherited(|style| style.underline) == Some(true),
-        strikethrough: self.inherited(|style| style.strikethrough) == Some(true),
-        selected: None,
-      }),
+      NodeKind::Text(text) => {
+        let (color, underline, strikethrough) = self.inherited_look();
+        Content::Text(TextView {
+          text,
+          color,
+          underline,
+          strikethrough,
+          selected: None,
+        })
+      }
       NodeKind::Icon(icon) => match &icon.source {
         Some(source) => Content::Icon(IconView {
           source,
@@ -213,7 +216,7 @@ impl<'a> NodeView<'a> {
         None => Content::None,
       },
       NodeKind::Input(input) => {
-        let color = self.inherited_color();
+        let (color, underline, strikethrough) = self.inherited_look();
         let color = if input.showing_placeholder() {
           Color::rgba(color.r, color.g, color.b, color.a / 2)
         } else {
@@ -234,8 +237,8 @@ impl<'a> NodeView<'a> {
           text: TextView {
             text: &input.text,
             color,
-            underline: self.inherited(|style| style.underline) == Some(true),
-            strikethrough: self.inherited(|style| style.strikethrough) == Some(true),
+            underline,
+            strikethrough,
             selected,
           },
           selection_color: input.selection_color.unwrap_or(Color::rgba(
@@ -316,29 +319,25 @@ impl<'a> NodeView<'a> {
     })
   }
 
-  /// The color of the nearest node, starting with this one, whose style
-  /// sets one.
-  fn inherited_color(&self) -> Color {
-    self
-      .inherited(|style| style.color)
-      .unwrap_or(DEFAULT_TEXT_COLOR)
-  }
-
-  /// `field` of the nearest node, starting with this one, whose style
-  /// sets it.
-  fn inherited<T>(&self, field: impl Fn(&Style) -> Option<T>) -> Option<T> {
+  /// The color, underline and strikethrough of the node's text: each from
+  /// the nearest node, starting with this one, whose style sets it.
+  fn inherited_look(&self) -> (Color, bool, bool) {
+    let (mut color, mut underline, mut strikethrough) = (None, None, None);
     let mut id = Some(self.id);
-    while let Some(current) = id {
-      if let Some(value) = self
-        .tree
-        .node(current)
-        .and_then(|node| field(&node.shown_style()))
-      {
-        return Some(value);
-      }
-      id = self.tree.taffy.parent(current);
+    while let Some(node) = id.and_then(|id| self.tree.node(id))
+      && (color.is_none() || underline.is_none() || strikethrough.is_none())
+    {
+      let style = node.shown_style();
+      color = color.or(style.color);
+      underline = underline.or(style.underline);
+      strikethrough = strikethrough.or(style.strikethrough);
+      id = id.and_then(|id| self.tree.taffy.parent(id));
     }
-    None
+    (
+      color.unwrap_or(DEFAULT_TEXT_COLOR),
+      underline.unwrap_or(false),
+      strikethrough.unwrap_or(false),
+    )
   }
 }
 
