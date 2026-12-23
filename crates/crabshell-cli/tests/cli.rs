@@ -1886,7 +1886,9 @@ fn a_build_report_waits_asleep_and_tells_each_outcome() {
   let waiting = ask_for_the_build(&home, &supervised);
   home.edit(|code| code.replacen(crash, "fn main() {", 1));
   assert_eq!(outcome(waiting), "reloaded\n");
-  let starts = home.starts();
+  // It says `ready` before it records its start.
+  let starts = home.wait_for_starts(2, Duration::from_secs(10));
+  assert_eq!(starts.len(), 2, "{starts:?}");
   assert!(alive(starts.last().expect("a start").1), "{starts:?}");
   assert!(!alive(first), "replaced");
   supervised.signal("-TERM");
@@ -2729,7 +2731,8 @@ fn a_lockfile_edited_during_the_first_build_doesnt_get_its_binary() {
   let home = Home::new("lock-while-building");
   home.fake_config("stay");
   // The wrapper runs cargo, then waits for the edit and touches the program,
-  // as if cargo had linked it after the edit.
+  // as if cargo had linked it after the edit. The rebuild the edit causes
+  // waits until the test has looked at the cache.
   let lock = home.config().join("Cargo.lock");
   let made = Command::new("cargo")
     .args(["generate-lockfile", "--offline"])
@@ -2740,7 +2743,9 @@ fn a_lockfile_edited_during_the_first_build_doesnt_get_its_binary() {
   write_program(
     &cargo,
     &format!(
-      "#!/bin/sh\ncargo \"$@\" || exit\ntouch '{0}/built'\n\
+      "#!/bin/sh\nif [ -e '{0}/edited' ]; then\n  \
+       while [ ! -e '{0}/checked' ]; do sleep 0.05; done\n  exec cargo \"$@\"\nfi\n\
+       cargo \"$@\" || exit\nsleep 0.2\ntouch '{0}/built'\n\
        while [ ! -e '{0}/edited' ]; do sleep 0.05; done\ntouch '{1}'\n",
       home.0.display(),
       home
@@ -2760,10 +2765,14 @@ fn a_lockfile_edited_during_the_first_build_doesnt_get_its_binary() {
   let edited = std::fs::read_to_string(&lock).expect("the lock") + "\n# edited\n";
   std::fs::write(&lock, edited).expect("written");
   std::fs::write(home.0.join("edited"), "").expect("written");
-  home.wait_for_starts(1, Duration::from_secs(60));
-  std::thread::sleep(Duration::from_millis(300));
+  let limit = Duration::from_secs(60);
+  home.wait_for_starts(1, limit);
+  wait_in_log(&supervised, "the config changed; building it", limit);
   let bins = home.0.join("cache/crabshell/bins");
   assert!(!bins.exists(), "the old program is kept under the new lock");
+  std::fs::write(home.0.join("checked"), "").expect("written");
+  // Nothing starts from here on: a signal while a program starts isn't caught.
+  wait_in_log(&supervised, "nothing in the build changed", limit);
   supervised.signal("-TERM");
   let (code, log) = supervised.wait(Duration::from_secs(5));
   assert_eq!(code, Some(0), "{log}");
