@@ -1156,8 +1156,8 @@ impl Platform {
     if self.update_locks() {
       self.runtime.flush();
     }
-    // A shortcut released in the turn it was pressed shows released now.
-    if self.global_shortcuts.shortcuts.flushed() {
+    // A shortcut pressed and released in one turn shows each in turn.
+    while self.global_shortcuts.shortcuts.flushed() {
       self.runtime.flush();
     }
     // The windows that draw, whose live views may ask for their next

@@ -1,10 +1,17 @@
 //! Pairing ext toplevel handles with wlr toplevels.
 
-use crate::ext_toplevels::pair;
+use crate::ext_toplevels::{Named, pair};
 
-const FOOT: (&str, &str) = ("foot", "~");
-const NEWS: (&str, &str) = ("firefox", "news");
-const FILM: (&str, &str) = ("mpv", "film");
+const fn named(app_id: &'static str, title: &'static str) -> Named<'static> {
+  Named {
+    address: None,
+    names: (app_id, title),
+  }
+}
+
+const FOOT: Named = named("foot", "~");
+const NEWS: Named = named("firefox", "news");
+const FILM: Named = named("mpv", "film");
 
 #[test]
 fn each_handle_takes_the_oldest_untaken_window_of_its_names() {
@@ -44,4 +51,22 @@ fn a_handle_whose_window_went_pairs_again() {
   let wlr = [(8, FOOT)];
   pair(vec![(FOOT, &mut stale)], &wlr);
   assert_eq!(stale, Some(8), "free to pair with the new window");
+}
+
+#[test]
+fn addresses_beat_names_and_order() {
+  let foot = |address| Named { address, ..FOOT };
+  // Paired by name before Hyprland answered for its window, wrongly.
+  let (mut first, mut second, mut unmapped) = (Some(3), None, None);
+  let wlr = [(3, foot(Some("0xa"))), (5, foot(Some("0xb"))), (7, FOOT)];
+  pair(
+    vec![
+      (foot(Some("0xb")), &mut first),
+      (foot(Some("0xa")), &mut second),
+      (FOOT, &mut unmapped),
+    ],
+    &wlr,
+  );
+  assert_eq!((first, second), (Some(5), Some(3)));
+  assert_eq!(unmapped, Some(7), "by name, without an address");
 }

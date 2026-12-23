@@ -76,11 +76,13 @@ struct Shortcut<P> {
   name: String,
   /// Dropped with the shortcut.
   _object: P,
+  /// What the watches heard last.
   held: bool,
-  /// Pressed since the last flush.
+  /// Whether they heard it since the last flush, so the next change waits
+  /// until a flush shows this one.
   fresh: bool,
-  /// Released while fresh, so told after the flush shows the press.
-  release: bool,
+  /// How many changes wait, a press and a release in turn.
+  waiting: u32,
   watches: Vec<(u64, OnChange)>,
 }
 
@@ -88,9 +90,12 @@ struct Shortcut<P> {
 type OnChange = Box<dyn FnMut(bool)>;
 
 impl<P> Shortcut<P> {
-  /// Tells every watch whether the shortcut is held. A watch that panics
-  /// is logged, and the rest are still told.
-  fn tell(&mut self, held: bool) {
+  /// Turns `held` around and tells every watch. A watch that panics is
+  /// logged, and the rest are still told.
+  fn turn(&mut self) {
+    self.held = !self.held;
+    self.fresh = true;
+    let held = self.held;
     let Shortcut {
       app_id,
       name,
@@ -131,7 +136,7 @@ impl<P> Shortcuts<P> {
         _object: register(watch),
         held: false,
         fresh: false,
-        release: false,
+        waiting: 0,
         watches: Vec::new(),
       });
       self.list.len() - 1
@@ -168,39 +173,41 @@ impl<P> Shortcuts<P> {
 
   /// The compositor's `pressed` for the shortcut whose events carry `id`.
   pub(crate) fn pressed(&mut self, id: u64) {
-    let Some(shortcut) = self.list.iter_mut().find(|shortcut| shortcut.id == id) else {
-      return;
-    };
-    shortcut.fresh = true;
-    // shortcut: a press, release and press in one turn count once; count
-    // presses if a config ever needs each.
-    shortcut.release = false;
-    if !std::mem::replace(&mut shortcut.held, true) {
-      shortcut.tell(true);
-    }
+    self.change(id, true);
   }
 
-  /// The compositor's `released`. One in the same turn as its press waits
-  /// for [`flushed`](Self::flushed), so the press shows first.
+  /// The compositor's `released`.
   pub(crate) fn released(&mut self, id: u64) {
+    self.change(id, false);
+  }
+
+  /// Tells the watches of `id` that it is `held`. A change in the same turn
+  /// as the one before waits for [`flushed`](Self::flushed), so each shows.
+  fn change(&mut self, id: u64, held: bool) {
     let Some(shortcut) = self.list.iter_mut().find(|shortcut| shortcut.id == id) else {
       return;
     };
+    // What it will be once those waiting are told.
+    let last = shortcut.held != (shortcut.waiting % 2 == 1);
+    if last == held {
+      return;
+    }
     if shortcut.fresh {
-      shortcut.release = true;
-    } else if std::mem::replace(&mut shortcut.held, false) {
-      shortcut.tell(false);
+      shortcut.waiting += 1;
+    } else {
+      shortcut.turn();
     }
   }
 
-  /// After a flush: tells the releases that waited for it. Whether any
-  /// did, which needs another flush.
+  /// After a flush: tells each shortcut's next change that waited for it.
+  /// Whether any did, which needs another flush and then this again.
   pub(crate) fn flushed(&mut self) -> bool {
     let mut told = false;
     for shortcut in &mut self.list {
       shortcut.fresh = false;
-      if std::mem::take(&mut shortcut.release) && std::mem::replace(&mut shortcut.held, false) {
-        shortcut.tell(false);
+      if shortcut.waiting > 0 {
+        shortcut.waiting -= 1;
+        shortcut.turn();
         told = true;
       }
     }
@@ -227,9 +234,9 @@ impl Platform {
   /// they release it; the compositor says when, so nothing wakes the
   /// shell in between. Watches of the same app id and name share one
   /// registration, whose description is the first watch's; a watch on a
-  /// held shortcut hears `true` at once. A release that comes in the same
-  /// loop turn as its press is told after that turn's flush, so the press
-  /// shows. A panicking `on_change` is logged and the shell goes on.
+  /// held shortcut hears `true` at once. Presses and releases that come in
+  /// one loop turn are told one at a time, with a flush after each, so
+  /// each shows. A panicking `on_change` is logged and the shell goes on.
   ///
   /// `None`, logged, if the compositor lacks Hyprland's
   /// `hyprland-global-shortcuts-v1`, which is logged once per shell, or

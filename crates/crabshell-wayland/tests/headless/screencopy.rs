@@ -305,6 +305,33 @@ fn views_of_windows_show_their_pixels_and_keep_the_last_frame() {
   });
 }
 
+/// wlroots draws a captured window in logical pixels, whatever the scale
+/// of its output.
+#[test]
+#[ignore = "needs headless Sway"]
+fn a_captured_windows_logical_size_is_its_own_at_scale_2() {
+  let sway = Sway::start();
+  sway.msg(&["output", "HEADLESS-1", "mode", "1280x720", "scale", "2"]);
+  let cx = Cx::new(Runtime::current().new_owner());
+  let mut event_loop = sway.connect();
+  let id = Rc::new(std::cell::Cell::new(None));
+  let log = Rc::clone(&id);
+  event_loop.platform().watch_toplevels(move |list, _| {
+    log.set(list.first().map(|toplevel| toplevel.id));
+  });
+  // 100 by 100 logical pixels.
+  let _app = AppWindow::new(&sway, "org.example.App", "another program");
+  run_until(&mut event_loop, "the window listed", |_| id.get().is_some());
+  let id = id.get().expect("listed");
+  let capture = cx.capture(CaptureSource::Toplevel(id));
+  run_until(&mut event_loop, "the window's frame", |_| {
+    capture.frame().is_some()
+  });
+  let frame = capture.frame().expect("a frame");
+  assert_eq!((frame.width, frame.height), (100, 100));
+  assert_eq!((frame.logical_width, frame.logical_height), (100, 100));
+}
+
 #[test]
 #[ignore = "needs headless Sway"]
 fn a_view_of_a_turned_output_shows_it_upright() {

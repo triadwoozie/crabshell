@@ -1,4 +1,7 @@
-//! Logs which ext toplevel handle a capture names.
+//! Two ext toplevel handles, `a` and `b`, both named `editor`, for the
+//! second and the first window opened in `foreign.rs`: the other way
+//! round, as a list bound later may be. A capture logs which it names, and
+//! each frame of a window is a [`FRAME`] of nothing.
 
 use wayland_protocols::ext::foreign_toplevel_list::v1::server::{
   ext_foreign_toplevel_handle_v1::ExtForeignToplevelHandleV1,
@@ -14,12 +17,22 @@ use wayland_protocols::ext::image_capture_source::v1::server::{
   },
 };
 use wayland_protocols::ext::image_copy_capture::v1::server::{
+  ext_image_copy_capture_frame_v1::{self as capture_frame, ExtImageCopyCaptureFrameV1},
   ext_image_copy_capture_manager_v1::{self as capture_manager, ExtImageCopyCaptureManagerV1},
-  ext_image_copy_capture_session_v1::ExtImageCopyCaptureSessionV1,
+  ext_image_copy_capture_session_v1::{self as capture_session, ExtImageCopyCaptureSessionV1},
 };
+use wayland_server::protocol::wl_shm;
 use wayland_server::{Client, DataInit, Dispatch, DisplayHandle, GlobalDispatch, New, Resource};
 
 use super::State;
+
+/// A captured window's size in pixels.
+pub const FRAME: (u32, u32) = (300, 200);
+
+/// The address of the window ext handle `id` stands for.
+pub(super) fn address(id: &str) -> u64 {
+  super::foreign::FIRST_ADDRESS + u64::from(id == "a")
+}
 
 pub(super) fn globals(handle: &DisplayHandle) {
   handle.create_global::<State, ExtForeignToplevelListV1, ()>(1, ());
@@ -50,8 +63,8 @@ impl GlobalDispatch<ExtForeignToplevelListV1, ()> for State {
         .expect("an ext toplevel");
       list.toplevel(&toplevel);
       toplevel.identifier(id.into());
-      toplevel.app_id("foot".into());
-      toplevel.title("terminal".into());
+      toplevel.app_id("editor".into());
+      toplevel.title("editor".into());
       toplevel.done();
     }
   }
@@ -92,7 +105,42 @@ impl Dispatch<ExtImageCopyCaptureManagerV1, ()> for State {
     init: &mut DataInit<'_, State>,
   ) {
     if let capture_manager::Request::CreateSession { session, .. } = request {
-      init.init(session, ());
+      let session = init.init(session, ());
+      session.buffer_size(FRAME.0, FRAME.1);
+      session.shm_format(wl_shm::Format::Argb8888);
+      session.done();
+    }
+  }
+}
+
+impl Dispatch<ExtImageCopyCaptureSessionV1, ()> for State {
+  fn request(
+    _: &mut State,
+    _: &Client,
+    _: &ExtImageCopyCaptureSessionV1,
+    request: capture_session::Request,
+    _: &(),
+    _: &DisplayHandle,
+    init: &mut DataInit<'_, State>,
+  ) {
+    if let capture_session::Request::CreateFrame { frame } = request {
+      init.init(frame, ());
+    }
+  }
+}
+
+impl Dispatch<ExtImageCopyCaptureFrameV1, ()> for State {
+  fn request(
+    _: &mut State,
+    _: &Client,
+    frame: &ExtImageCopyCaptureFrameV1,
+    request: capture_frame::Request,
+    _: &(),
+    _: &DisplayHandle,
+    _: &mut DataInit<'_, State>,
+  ) {
+    if let capture_frame::Request::Capture = request {
+      frame.ready();
     }
   }
 }
@@ -135,6 +183,5 @@ impl Dispatch<ExtOutputImageCaptureSourceManagerV1, ()> for State {
 discard!(
   ExtForeignToplevelListV1 => (),
   ExtForeignToplevelHandleV1 => &'static str,
-  ExtImageCaptureSourceV1 => (),
-  ExtImageCopyCaptureSessionV1 => ()
+  ExtImageCaptureSourceV1 => ()
 );

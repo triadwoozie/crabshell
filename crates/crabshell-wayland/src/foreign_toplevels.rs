@@ -19,6 +19,7 @@ use wayland_protocols_wlr::foreign_toplevel::v1::client::zwlr_foreign_toplevel_m
   self, ZwlrForeignToplevelManagerV1,
 };
 
+use crate::ext_toplevels::Named;
 use crate::hyprland::toplevel_mapping::hyprland_toplevel_mapping_manager_v1::{
   self, HyprlandToplevelMappingManagerV1,
 };
@@ -96,7 +97,7 @@ pub(crate) struct Foreign {
   /// The ids activated since the watch started, the last one first.
   recent: Vec<u64>,
   /// Hyprland's mapping to window addresses, if it has one.
-  mapping: Option<HyprlandToplevelMappingManagerV1>,
+  pub(crate) mapping: Option<HyprlandToplevelMappingManagerV1>,
 }
 
 /// What [`Platform::watch_toplevels`] calls.
@@ -108,13 +109,24 @@ impl Foreign {
     Some(&handle.proxy)
   }
 
-  /// Each listed toplevel's id, app id and title, in the order the
-  /// compositor announced them.
-  pub(crate) fn names(&self) -> impl Iterator<Item = (u64, (&str, &str))> {
+  /// Each listed toplevel's id and what tells it from the others, in the
+  /// order the compositor announced them.
+  pub(crate) fn named(&self) -> impl Iterator<Item = (u64, Named<'_>)> {
     self.handles.iter().filter_map(|handle| {
       let state = handle.current.as_ref()?;
-      Some((handle.id, (state.app_id.as_str(), state.title.as_str())))
+      let named = Named {
+        address: handle.address.as_deref(),
+        names: (&state.app_id, &state.title),
+      };
+      Some((handle.id, named))
     })
+  }
+
+  /// The outputs toplevel `id` is on.
+  pub(crate) fn outputs(&self, id: u64) -> &[WlOutput] {
+    let handle = self.handles.iter().find(|handle| handle.id == id);
+    let state = handle.and_then(|handle| handle.current.as_ref());
+    state.map_or(&[], |state| &state.outputs)
   }
 
   /// Notes that `output` came, went or got its name: the names listed
@@ -177,7 +189,7 @@ impl Platform {
       return;
     }
     // Before the toplevels, so each can be mapped as it comes.
-    self.foreign.mapping = self.registry.bind_one(&self.qh, 1..=1, ()).ok();
+    self.bind_mapping();
     // The handles it announces carry everything from here on.
     let bound = self
       .registry
@@ -187,6 +199,13 @@ impl Platform {
         %error,
         "the compositor lacks wlr-foreign-toplevel-management, so no windows are listed"
       );
+    }
+  }
+
+  /// Binds Hyprland's mapping, unless it is bound or isn't there.
+  pub(crate) fn bind_mapping(&mut self) {
+    if self.foreign.mapping.is_none() {
+      self.foreign.mapping = self.registry.bind_one(&self.qh, 1..=1, ()).ok();
     }
   }
 
@@ -454,6 +473,23 @@ impl Dispatch<HyprlandToplevelMappingManagerV1, ()> for Platform {
   }
 }
 
+/// The address a mapping's answer gives, as Hyprland's IPC writes it, or
+/// `None` if it failed.
+pub(crate) fn window_address(
+  event: &hyprland_toplevel_window_mapping_handle_v1::Event,
+) -> Option<String> {
+  use hyprland_toplevel_window_mapping_handle_v1::Event;
+  let Event::WindowAddress {
+    address_hi,
+    address,
+  } = event
+  else {
+    return None;
+  };
+  let address = u64::from(*address_hi) << 32 | u64::from(*address);
+  Some(format!("0x{address:x}"))
+}
+
 impl Dispatch<HyprlandToplevelWindowMappingHandleV1, u64> for Platform {
   fn event(
     platform: &mut Platform,
@@ -463,22 +499,14 @@ impl Dispatch<HyprlandToplevelWindowMappingHandleV1, u64> for Platform {
     _: &Connection,
     _: &QueueHandle<Platform>,
   ) {
-    use hyprland_toplevel_window_mapping_handle_v1::Event;
     proxy.destroy();
-    let Event::WindowAddress {
-      address_hi,
-      address,
-    } = event
-    else {
+    let Some(address) = window_address(&event) else {
       return;
     };
     let foreign = &mut platform.foreign;
     // A toplevel that closed meanwhile isn't here.
     if let Some(handle) = foreign.handles.iter_mut().find(|handle| handle.id == *id) {
-      handle.address = Some(format!(
-        "0x{:x}",
-        u64::from(address_hi) << 32 | u64::from(address)
-      ));
+      handle.address = Some(address);
       foreign.changed |= handle.current.is_some();
     }
   }

@@ -3,7 +3,8 @@
 //! opens, focuses and closes. Activating one logs `activate <name>`.
 //! Hyprland's `hyprland_toplevel_mapping_manager_v1` gives the `n`th
 //! window opened the address `0x55550000a00n`, and fails for a window
-//! whose name starts with `unmapped`.
+//! whose name starts with `unmapped`. The ext handles in `capture.rs` get
+//! the address of the window each stands for.
 
 use wayland_protocols_wlr::foreign_toplevel::v1::server::{
   zwlr_foreign_toplevel_handle_v1::{self, ZwlrForeignToplevelHandleV1},
@@ -43,6 +44,9 @@ mod mapping {
   );
 }
 
+/// The address of the first window opened.
+pub(super) const FIRST_ADDRESS: u64 = 0x5555_0000_a000;
+
 /// The windows listed, once the client binds the manager.
 #[derive(Default)]
 pub struct Foreign {
@@ -71,7 +75,7 @@ impl State {
     toplevel.title(name.into());
     toplevel.app_id(name.into());
     toplevel.done();
-    let address = 0x5555_0000_a000 + self.foreign.opened;
+    let address = FIRST_ADDRESS + self.foreign.opened;
     self.foreign.opened += 1;
     self.foreign.windows.push((name.into(), toplevel, address));
   }
@@ -90,11 +94,18 @@ impl State {
   }
 
   /// Says window `name` is now on the `index`th output, `FAKE-1` first.
-  #[allow(dead_code, reason = "only crabshell's tests use it")]
   pub fn enter_output(&mut self, name: &str, index: usize) {
     let window = self.foreign.windows.iter().find(|(ours, ..)| ours == name);
     let (_, toplevel, _) = window.expect("an open window");
     toplevel.output_enter(&self.outputs[index]);
+    toplevel.done();
+  }
+
+  /// Says window `name` left the `index`th output.
+  pub fn leave_output(&mut self, name: &str, index: usize) {
+    let window = self.foreign.windows.iter().find(|(ours, ..)| ours == name);
+    let (_, toplevel, _) = window.expect("an open window");
+    toplevel.output_leave(&self.outputs[index]);
     toplevel.done();
   }
 
@@ -155,10 +166,17 @@ impl Dispatch<HyprlandToplevelMappingManagerV1, ()> for State {
     _: &DisplayHandle,
     init: &mut DataInit<'_, State>,
   ) {
-    let hyprland_toplevel_mapping_manager_v1::Request::GetWindowForToplevelWlr { handle, toplevel } =
-      request
-    else {
-      return;
+    use hyprland_toplevel_mapping_manager_v1::Request;
+    let (handle, toplevel) = match request {
+      Request::GetWindowForToplevelWlr { handle, toplevel } => (handle, toplevel),
+      Request::GetWindowForToplevel { handle, toplevel } => {
+        let id = toplevel.data::<&'static str>().expect("the capture ID");
+        let address = super::capture::address(id);
+        let handle = init.init(handle, ());
+        handle.window_address((address >> 32) as u32, address as u32);
+        return;
+      }
+      _ => return,
     };
     let handle = init.init(handle, ());
     let window = state

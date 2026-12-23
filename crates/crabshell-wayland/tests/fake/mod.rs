@@ -40,6 +40,7 @@ use wayland_protocols::wp::pointer_gestures::zv1::server::{
   zwp_pointer_gesture_pinch_v1::ZwpPointerGesturePinchV1,
   zwp_pointer_gestures_v1::{self, ZwpPointerGesturesV1},
 };
+use wayland_protocols::wp::keyboard_shortcuts_inhibit::zv1::server::zwp_keyboard_shortcuts_inhibitor_v1::ZwpKeyboardShortcutsInhibitorV1;
 use wayland_protocols::xdg::activation::v1::server::{
   xdg_activation_token_v1::{self, XdgActivationTokenV1},
   xdg_activation_v1::{self, XdgActivationV1},
@@ -80,13 +81,16 @@ pub const OUTPUT: (i32, i32) = (640, 480);
 /// The globals a test adds to the base ones.
 #[derive(Clone, Default)]
 pub struct Globals {
-  /// A pair of toplevels with identical names but different capture IDs.
+  /// A pair of ext toplevels with identical names but different capture
+  /// IDs; see `capture.rs`.
   pub capture_toplevels: bool,
   /// The output's whole scale; 0 counts as 1.
   pub scale: i32,
   /// A second output, `FAKE-2`, whose description is sent 100 ms after
   /// the first's, in a read of its own, as a slow compositor's may be.
   pub late_output: bool,
+  /// `FAKE-2`'s whole scale; 0 counts as `FAKE-1`'s.
+  pub late_scale: i32,
   /// A seat with a touchscreen.
   pub touch: bool,
   /// A seat with a pointer.
@@ -125,6 +129,12 @@ pub struct Globals {
   pub session_lock: bool,
   /// Log `layer output <index>` on each `get_layer_surface`.
   pub log_outputs: bool,
+  /// A seat, and `zwp_keyboard_shortcuts_inhibit_manager_v1`; see
+  /// `inhibit.rs`.
+  pub shortcuts_inhibit: bool,
+  /// `hyprland_global_shortcuts_manager_v1`, logging `shortcut <name>` for
+  /// each one registered; see `shortcuts.rs`.
+  pub global_shortcuts: bool,
 }
 
 /// Something the test runs on the fake's thread, with its state.
@@ -172,6 +182,9 @@ impl Fake {
       tokens: 0,
       dnd: dnd::Dnd::default(),
       foreign: foreign::Foreign::default(),
+      seats: Vec::new(),
+      inhibitors: Vec::new(),
+      shortcuts: Vec::new(),
     };
     let thread = std::thread::spawn(move || serve(ours, state, received));
     let fake = Fake {
@@ -223,6 +236,10 @@ fn serve(stream: UnixStream, mut state: State, commands: Receiver<Command>) {
   let mut handle = display.handle();
   state.display = Some(handle.clone());
   let scale = state.globals.scale.max(1);
+  let late_scale = match state.globals.late_scale {
+    0 => scale,
+    late => late,
+  };
   handle.create_global::<State, WlCompositor, ()>(4, ());
   handle.create_global::<State, WlShm, ()>(1, ());
   handle.create_global::<State, XdgWmBase, ()>(1, ());
@@ -230,7 +247,7 @@ fn serve(stream: UnixStream, mut state: State, commands: Receiver<Command>) {
   let first_output = handle.create_global::<State, WlOutput, (i32, bool)>(4, (scale, false));
   state.output_globals.push(first_output);
   if state.globals.late_output {
-    let late = handle.create_global::<State, WlOutput, (i32, bool)>(4, (scale, true));
+    let late = handle.create_global::<State, WlOutput, (i32, bool)>(4, (late_scale, true));
     state.output_globals.push(late);
   }
   if state.globals.session_lock {
@@ -238,6 +255,13 @@ fn serve(stream: UnixStream, mut state: State, commands: Receiver<Command>) {
   }
   if state.globals.touch || state.globals.pointer {
     handle.create_global::<State, WlSeat, ()>(7, ());
+  }
+  if state.globals.global_shortcuts {
+    shortcuts::globals(&handle);
+  }
+  if state.globals.shortcuts_inhibit {
+    inhibit::globals(&handle);
+    state.add_seat();
   }
   if state.globals.pointer_gestures {
     handle.create_global::<State, ZwpPointerGesturesV1, ()>(3, ());
@@ -278,7 +302,7 @@ fn serve(stream: UnixStream, mut state: State, commands: Receiver<Command>) {
     // Before the client's requests, so a sync it sent meanwhile is done
     // after this description.
     for output in std::mem::take(&mut state.late) {
-      describe(&output, scale, "FAKE-2");
+      describe(&output, late_scale, "FAKE-2");
       state.outputs.push(output);
     }
     let dispatched = Instant::now();
@@ -347,6 +371,11 @@ pub struct State {
   tokens: u32,
   dnd: dnd::Dnd,
   foreign: foreign::Foreign,
+  /// The seats `add_seat` made, and what the client bound each as.
+  seats: Vec<(GlobalId, Option<WlSeat>)>,
+  /// Each inhibitor held, and its seat's index.
+  inhibitors: Vec<(ZwpKeyboardShortcutsInhibitorV1, usize)>,
+  shortcuts: shortcuts::Registered,
 }
 
 impl State {
@@ -746,6 +775,8 @@ impl Dispatch<ExtSessionLockSurfaceV1, ()> for State {
 mod capture;
 mod foreign;
 pub mod gamma;
+mod inhibit;
+mod shortcuts;
 
 impl GlobalDispatch<WlShm, ()> for State {
   fn bind(

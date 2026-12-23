@@ -131,6 +131,178 @@ fn a_capture_identifier_selects_the_exact_window_even_when_titles_match() {
   assert_eq!(fake.log(), ["capture b"]);
 }
 
+/// The ids of two windows, both named `editor`, the first opened first.
+fn two_editors(fake: &Fake, event_loop: &mut EventLoop) -> [u64; 2] {
+  let ids = Rc::new(RefCell::new(Vec::new()));
+  let log = Rc::clone(&ids);
+  event_loop.platform().watch_toplevels(move |list, _| {
+    *log.borrow_mut() = list.iter().map(|toplevel| toplevel.id).collect();
+  });
+  wait(event_loop, "the first editor", |_| ids.borrow().len() == 1);
+  fake.run(|state| state.open_toplevel("editor"));
+  wait(event_loop, "the second editor", |_| ids.borrow().len() == 2);
+  let ids = ids.borrow();
+  [ids[0], ids[1]]
+}
+
+/// Hyprland's addresses tell two windows of the same app id and title
+/// apart, though its two lists give them in another order. Elsewhere only
+/// the order is left to go by.
+#[test]
+fn a_capture_takes_its_own_window_of_two_with_the_same_names_on_hyprland() {
+  use crabshell_ui::CaptureSource;
+
+  for (toplevel_mapping, want) in [(true, "capture b"), (false, "capture a")] {
+    let (fake, mut event_loop) = connect(Globals {
+      capture_toplevels: true,
+      toplevels: true,
+      toplevel_mapping,
+      ..Globals::default()
+    });
+    let cx = Cx::new(Runtime::current().new_owner());
+    let [first, _] = two_editors(&fake, &mut event_loop);
+    let capture = cx.capture(CaptureSource::Toplevel(first));
+    wait(&mut event_loop, "the capture", |_| {
+      capture.frame().is_some()
+    });
+    let log = fake.log();
+    let captures: Vec<_> = log.iter().filter(|l| l.starts_with("capture")).collect();
+    assert_eq!(captures, [want], "mapping {toplevel_mapping}");
+    cx.owner().dispose();
+  }
+}
+
+/// Hyprland draws a captured window at the scale of the output it is on;
+/// wlroots draws it in logical pixels on every output.
+#[test]
+fn a_captured_windows_logical_size_follows_its_own_output() {
+  use crabshell_ui::CaptureSource;
+
+  let (whole, half) = ((300, 200), (150, 100));
+  // The window is on FAKE-1 at scale 1 first, then on FAKE-2 at 2.
+  for (toplevel_mapping, wants) in [(true, [whole, half]), (false, [whole, whole])] {
+    // Each on its own, as either pairs the window for the other.
+    for by_name in [false, true] {
+      let (fake, mut event_loop) = connect(Globals {
+        capture_toplevels: true,
+        toplevels: true,
+        toplevel_mapping,
+        late_output: true,
+        late_scale: 2,
+        ..Globals::default()
+      });
+      let cx = Cx::new(Runtime::current().new_owner());
+      wait(&mut event_loop, "both outputs", |event_loop| {
+        event_loop.platform().outputs().count() == 2
+      });
+      let [first, _] = two_editors(&fake, &mut event_loop);
+      fake.run(|state| state.enter_output("editor", 0));
+      run_for(&mut event_loop, Duration::from_millis(50));
+      let capture = cx.capture(match by_name {
+        true => CaptureSource::ToplevelIdentifier("b".into()),
+        false => CaptureSource::Toplevel(first),
+      });
+      for (index, want) in wants.into_iter().enumerate() {
+        if index == 1 {
+          fake.run(|state| {
+            state.leave_output("editor", 0);
+            state.enter_output("editor", 1);
+          });
+          run_for(&mut event_loop, Duration::from_millis(50));
+          capture.refresh();
+        }
+        wait(&mut event_loop, "the capture", |_| {
+          capture.ready().get_untracked()
+        });
+        let frame = capture.frame().expect("a frame");
+        assert_eq!((frame.width, frame.height), whole);
+        assert_eq!(
+          (frame.logical_width, frame.logical_height),
+          want,
+          "mapping {toplevel_mapping}, by name {by_name}, output {index}"
+        );
+      }
+      cx.owner().dispose();
+    }
+  }
+}
+
+/// An effect on a shortcut's signal runs for each press and release, even
+/// if the shell was busy and reads them all in one turn.
+#[test]
+fn a_shortcut_tapped_twice_in_one_turn_shows_both_presses() {
+  let (fake, mut event_loop) = connect(Globals {
+    global_shortcuts: true,
+    ..Globals::default()
+  });
+  let cx = Cx::new(Runtime::current().new_owner());
+  let held = cx.signal(false);
+  let seen = Rc::new(RefCell::new(Vec::new()));
+  let log = Rc::clone(&seen);
+  cx.effect(move || log.borrow_mut().push(held.get()));
+  let platform = event_loop.platform();
+  let watch = platform.watch_shortcut("crabshell", "launcher", "", move |now| held.set(now));
+  assert!(watch.is_some());
+  wait(&mut event_loop, "the shortcut", |_| {
+    fake.log() == ["shortcut launcher"]
+  });
+  fake.run(|state| state.tap_shortcut(2));
+  // All in the turn that brings the first: the next may be minutes away.
+  wait(&mut event_loop, "the taps", |_| seen.borrow().len() > 1);
+  assert_eq!(*seen.borrow(), [false, true, false, true, false]);
+  cx.owner().dispose();
+}
+
+/// A window that takes the compositor's shortcuts takes every seat's,
+/// one that comes later too, and its signal is true while any seat's do.
+#[test]
+fn a_window_inhibits_the_shortcuts_of_every_seat() {
+  let (fake, mut event_loop) = connect(Globals {
+    shortcuts_inhibit: true,
+    ..Globals::default()
+  });
+  let has = |line: &str| fake.log().iter().any(|logged| logged == line);
+  let cx = Cx::new(Runtime::current().new_owner());
+  let (wanted, inhibited) = (cx.signal(true), cx.signal(false));
+  let bar = PanelWindow::new(&Output::new("FAKE-1"))
+    .anchors(Edge::Top | Edge::Left | Edge::Right)
+    .height(30)
+    .inhibit_shortcuts(move || wanted.get())
+    .shortcuts_inhibited(inhibited);
+  event_loop.platform().add_window(Window::new(&cx, bar));
+  wait(&mut event_loop, "the first seat's", |_| has("inhibit 0"));
+  fake.run(|state| state.add_seat());
+  wait(&mut event_loop, "the second seat's", |_| has("inhibit 1"));
+
+  let mut says = |index: usize, active: bool| {
+    fake.run(move |state| state.set_inhibited(index, active));
+    run_for(&mut event_loop, Duration::from_millis(50));
+    inhibited.get_untracked()
+  };
+  assert!(says(0, true));
+  assert!(says(1, true));
+  assert!(says(0, false), "the second seat's still go to the window");
+  assert!(!says(1, false));
+
+  // The seat that goes takes its inhibitor and its `active` with it.
+  assert!(says(0, true));
+  fake.run(|state| state.remove_seat(0));
+  wait(&mut event_loop, "the first seat to go", |_| {
+    has("uninhibit 0")
+  });
+  assert!(!inhibited.get_untracked());
+  assert!(!has("uninhibit 1"));
+  wanted.set(false);
+  wait(&mut event_loop, "the last to go", |_| has("uninhibit 1"));
+  let made = fake
+    .log()
+    .iter()
+    .filter(|l| l.starts_with("inhibit"))
+    .count();
+  assert_eq!(made, 2, "one for each seat");
+  cx.owner().dispose();
+}
+
 /// At 60 Hz each frame of an animation is drawn when the compositor's
 /// frame callback comes, at the time it came: a clock of its own would
 /// drift across the vblanks, drawing some times a frame late and showing

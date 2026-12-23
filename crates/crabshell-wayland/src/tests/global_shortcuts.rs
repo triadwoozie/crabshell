@@ -110,15 +110,30 @@ fn a_release_in_its_press_turn_is_told_after_the_flush() {
   assert!(fake.shortcuts.flushed(), "a release to flush");
   assert_eq!(*heard.borrow(), [true, false]);
   assert!(!fake.shortcuts.flushed(), "nothing more");
+}
 
-  // Pressed again before the flush, it stays held.
+#[test]
+fn each_press_in_one_turn_is_told_after_a_flush_of_its_own() {
+  let mut fake = Fake::new();
+  let (heard, _, id) = fake.watch("launcher");
   fake.shortcuts.pressed(id);
   fake.shortcuts.released(id);
   fake.shortcuts.pressed(id);
+  for want in [&[true, false][..], &[true, false, true]] {
+    assert!(fake.shortcuts.flushed(), "a change to flush");
+    assert_eq!(*heard.borrow(), want);
+  }
+  assert!(!fake.shortcuts.flushed(), "nothing more");
+
+  // A held one released and pressed again in one turn is a press too.
+  fake.shortcuts.released(id);
+  fake.shortcuts.pressed(id);
+  // The compositor repeating itself is no change.
+  fake.shortcuts.pressed(id);
+  assert_eq!(heard.borrow()[3..], [false]);
+  assert!(fake.shortcuts.flushed());
+  assert_eq!(heard.borrow()[3..], [false, true]);
   assert!(!fake.shortcuts.flushed());
-  assert_eq!(*heard.borrow(), [true, false, true]);
-  fake.shortcuts.released(id);
-  assert_eq!(*heard.borrow(), [true, false, true, false]);
 }
 
 #[test]

@@ -578,7 +578,7 @@ impl Platform {
 
   /// The largest scale windows draw at on any output, at which views are
   /// cut.
-  fn largest_scale(&self) -> f64 {
+  pub(crate) fn largest_scale(&self) -> f64 {
     let scales = self.known.iter().map(|(_, info)| info.fractional_scale);
     scales.fold(1.0, f64::max)
   }
@@ -599,16 +599,15 @@ impl Platform {
   /// that repaint for it.
   fn deliver(&mut self, index: usize) -> Option<Vec<WindowId>> {
     let scale = self.largest_scale();
-    let logical = match &self.captures.sessions[index].target {
-      Target::Output(output) => self.known.iter().find(|(known, _)| known == output),
-      Target::Toplevel(_) => None,
-    }
-    .map(|(_, info)| (info.width, info.height));
-    // `as` saturates, and the scale is at least 1.
-    // shortcut: a window's logical pixels are taken as the largest output
-    // scale's, wrong for a window on a smaller-scale output beside a larger
-    // one; take its own output's scale once a window's output is known.
-    let in_logical = |pixels: u32| ((f64::from(pixels) / scale).round() as u32).max(1);
+    let (logical, source_scale) = match &self.captures.sessions[index].target {
+      Target::Output(output) => {
+        let known = self.known.iter().find(|(known, _)| known == output);
+        (known.map(|(_, info)| (info.width, info.height)), scale)
+      }
+      Target::Toplevel(handle) => (None, self.captured_scale(handle)),
+    };
+    // `as` saturates, and no scale is 0.
+    let in_logical = |pixels: u32| ((f64::from(pixels) / source_scale).round() as u32).max(1);
     let Captures {
       views, sessions, ..
     } = &mut self.captures;

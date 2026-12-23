@@ -4,6 +4,7 @@
 use calloop::LoopSignal;
 use crabshell_reactive::Signal;
 use crabshell_ui::Window;
+use smithay_client_toolkit::reexports::client::protocol::wl_seat::WlSeat;
 use smithay_client_toolkit::reexports::client::{Connection, Dispatch, QueueHandle};
 use smithay_client_toolkit::seat::SeatState;
 use wayland_protocols::wp::keyboard_shortcuts_inhibit::zv1::client::zwp_keyboard_shortcuts_inhibit_manager_v1::{
@@ -39,20 +40,40 @@ impl ShortcutsInhibit {
   }
 }
 
-/// A window's shortcuts inhibitor, destroyed with its surface.
+/// A window's shortcuts inhibitors, destroyed with its surface.
 pub(crate) struct ShortcutsInhibitor {
-  proxy: ZwpKeyboardShortcutsInhibitorV1,
-  /// The window's `shortcuts_inhibited`.
+  /// One for each seat.
+  seats: Vec<SeatInhibitor>,
+  /// The window's `shortcuts_inhibited`, true while any seat's are.
   signal: Option<Signal<bool>>,
-  /// Whether the compositor said `active` last.
-  active: bool,
   wakeup: LoopSignal,
 }
 
-impl Drop for ShortcutsInhibitor {
+/// A window's inhibitor for one seat, destroyed when dropped.
+struct SeatInhibitor {
+  seat: WlSeat,
+  proxy: ZwpKeyboardShortcutsInhibitorV1,
+  /// Whether the compositor said `active` last.
+  active: bool,
+}
+
+impl Drop for SeatInhibitor {
   fn drop(&mut self) {
     self.proxy.destroy();
-    if self.active
+  }
+}
+
+impl ShortcutsInhibitor {
+  fn active(&self) -> bool {
+    self.seats.iter().any(|ours| ours.active)
+  }
+
+  /// Drops the inhibitors of the seats `kept` turns down.
+  fn retain(&mut self, kept: impl Fn(&WlSeat) -> bool) {
+    let was = self.active();
+    self.seats.retain(|ours| kept(&ours.seat));
+    if was
+      && !self.active()
       && let Some(signal) = self.signal
       && signal.try_set(false)
     {
@@ -62,9 +83,15 @@ impl Drop for ShortcutsInhibitor {
   }
 }
 
+impl Drop for ShortcutsInhibitor {
+  fn drop(&mut self) {
+    self.retain(|_| false);
+  }
+}
+
 impl Surface {
-  /// Holds a shortcuts inhibitor for `seat` on this surface while
-  /// `window`, held as `id`, asks for one, and none otherwise.
+  /// Holds a shortcuts inhibitor for each of `seats` on this surface
+  /// while `window`, held as `id`, asks for them, and none otherwise.
   pub(crate) fn inhibit_shortcuts(
     &mut self,
     inhibit: &mut ShortcutsInhibit,
@@ -76,9 +103,6 @@ impl Surface {
       self.shortcuts_inhibitor = None;
       return;
     }
-    if self.shortcuts_inhibitor.is_some() {
-      return;
-    }
     let Some(manager) = &inhibit.manager else {
       if !std::mem::replace(&mut inhibit.warned, true) {
         tracing::warn!(
@@ -87,18 +111,26 @@ impl Surface {
       }
       return;
     };
-    // shortcut: the first seat only, as idle watches; a seat of its own
-    // per window once Crabshell handles several.
-    let Some(seat) = seats.seats().next() else {
-      return;
-    };
-    let proxy = manager.inhibit_shortcuts(self.wl_surface(), &seat, qh, id);
-    self.shortcuts_inhibitor = Some(ShortcutsInhibitor {
-      proxy,
-      signal: window.shortcuts_inhibited(),
-      active: false,
-      wakeup: inhibit.wakeup.clone(),
-    });
+    let mut held = self
+      .shortcuts_inhibitor
+      .take()
+      .unwrap_or_else(|| ShortcutsInhibitor {
+        seats: Vec::new(),
+        signal: window.shortcuts_inhibited(),
+        wakeup: inhibit.wakeup.clone(),
+      });
+    held.retain(|ours| seats.seats().any(|seat| seat == *ours));
+    // A second one for a seat would end the connection.
+    for seat in seats.seats() {
+      if held.seats.iter().all(|ours| ours.seat != seat) {
+        held.seats.push(SeatInhibitor {
+          proxy: manager.inhibit_shortcuts(self.wl_surface(), &seat, qh, id),
+          seat,
+          active: false,
+        });
+      }
+    }
+    self.shortcuts_inhibitor = Some(held);
   }
 }
 
@@ -122,13 +154,15 @@ impl Dispatch<ZwpKeyboardShortcutsInhibitorV1, WindowId> for Platform {
       .iter_mut()
       .find(|entry| entry.id == *id)
       .and_then(|entry| entry.surface.as_mut()?.shortcuts_inhibitor.as_mut())
-      .filter(|inhibitor| inhibitor.proxy == *proxy)
     else {
       return;
     };
-    inhibitor.active = active;
+    let Some(ours) = inhibitor.seats.iter_mut().find(|ours| ours.proxy == *proxy) else {
+      return;
+    };
+    ours.active = active;
     if let Some(signal) = inhibitor.signal {
-      signal.try_set(active);
+      signal.try_set(inhibitor.active());
     }
   }
 }
