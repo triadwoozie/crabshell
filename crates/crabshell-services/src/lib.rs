@@ -15,12 +15,17 @@
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
+#[cfg(feature = "dbus")]
 mod a11y;
 mod activation;
+#[cfg(feature = "audio")]
 mod audio;
+#[cfg(feature = "dbus")]
 mod bluetooth;
+#[cfg(feature = "dbus")]
 mod brightness;
 mod clock;
+#[cfg(feature = "dbus")]
 mod dbus;
 mod desktop_entries;
 mod file;
@@ -32,14 +37,21 @@ mod http;
 mod hyprland;
 mod lines;
 mod locale;
+#[cfg(feature = "dbus")]
 mod logind;
+#[cfg(feature = "dbus")]
 mod mpris;
+#[cfg(feature = "dbus")]
 mod network;
 mod niri;
+#[cfg(feature = "dbus")]
 mod notifications;
+#[cfg(feature = "pam")]
 mod pam;
 mod pipewire;
+#[cfg(feature = "dbus")]
 mod polkit;
+#[cfg(feature = "dbus")]
 mod power;
 mod process;
 mod socket;
@@ -50,6 +62,7 @@ mod sway;
 mod system_info;
 #[cfg(test)]
 mod testing;
+#[cfg(feature = "dbus")]
 mod tray;
 mod unix;
 mod video;
@@ -57,12 +70,17 @@ mod watch;
 mod weather;
 
 use std::cell::{Cell, OnceCell, RefCell};
-use std::future::{Future, poll_fn};
+use std::future::Future;
+#[cfg(feature = "dbus")]
+use std::future::poll_fn;
 use std::os::fd::OwnedFd;
 use std::path::PathBuf;
+#[cfg(feature = "dbus")]
 use std::pin::pin;
 use std::rc::Rc;
+#[cfg(any(feature = "dbus", feature = "pam"))]
 use std::sync::Arc;
+#[cfg(feature = "dbus")]
 use std::task::{Poll, Waker};
 use std::time::{Duration, Instant};
 
@@ -71,16 +89,23 @@ use calloop::futures::{Executor, Scheduler};
 use calloop::generic::Generic;
 use calloop::timer::{TimeoutAction, Timer};
 use calloop::{Interest, LoopHandle, Mode, PostAction, RegistrationToken};
-use crabshell_reactive::{Owner, ReadSignal, Signal};
+use crabshell_reactive::{Owner, ReadSignal, Signal, untrack};
 use crabshell_ui::{Cx, IntoProp};
 
 #[doc(hidden)]
+#[cfg(feature = "dbus")]
 pub use a11y::follow_accessibility;
+#[cfg(not(feature = "dbus"))]
+#[doc(hidden)]
+pub fn follow_accessibility(_: &Cx) {}
+#[cfg(feature = "audio")]
 pub use audio::{Audio, AudioChannel, AudioNode, AudioStream, PeakTarget, Sink};
+#[cfg(feature = "dbus")]
 pub use bluetooth::{
   Bluetooth, BluetoothAdapter, BluetoothAdapterState, BluetoothAgent, BluetoothDevice,
   BluetoothDeviceState, BluetoothDiscovery, PairingKind, PairingRequest,
 };
+#[cfg(feature = "dbus")]
 pub use brightness::{Backlight, Brightness};
 pub use clock::Precision;
 pub use desktop_entries::{DesktopAction, DesktopEntries, DesktopEntry};
@@ -93,18 +118,26 @@ pub use hyprland::{
   HyprlandWorkspace,
 };
 pub use locale::Locale;
+#[cfg(feature = "dbus")]
 pub use logind::Logind;
+#[cfg(feature = "dbus")]
 pub use mpris::{LoopStatus, Mpris, PlaybackStatus, Player};
+#[cfg(feature = "dbus")]
 pub use network::Scanner;
+#[cfg(feature = "dbus")]
 pub use network::{
   ActiveConnection, ConnectionFailReason, Connectivity, Network, NetworkDevice, NetworkKind,
   NetworkState, SavedConnection, WifiMode, WifiNetwork, WifiSecurity,
 };
 pub use niri::{Niri, NiriKeyboardLayouts, NiriWindow, NiriWorkspace};
+#[cfg(feature = "dbus")]
 pub use notifications::{CloseReason, Notification, Notifications, Timeout, Urgency};
+#[cfg(feature = "pam")]
 pub use pam::{Pam, PamError, PamMessage, PamResult, PamState};
 pub use pipewire::{PipeWire, PwLink, PwLinkGroup, PwLinkState, PwNode};
+#[cfg(feature = "dbus")]
 pub use polkit::{AuthRequest, AuthState, PolkitAgent};
+#[cfg(feature = "dbus")]
 pub use power::{
   BatteryState, DeviceKind, PerformanceDegradation, PowerDevice, PowerProfile, PowerProfiles,
   UPower,
@@ -117,6 +150,7 @@ pub use spawn::{FIRST_START, shell_gpu_env, shell_tunables};
 pub use stats::{DiskUsage, GpuStats, NetworkThroughput, SystemStats, Temperature};
 pub use sway::{Sway, SwayEvent, SwayEventKind, SwayOutput, SwayWindow, Workspace};
 pub use system_info::SystemInfo;
+#[cfg(feature = "dbus")]
 pub use tray::{
   MenuEntry, MenuToggle, Tray, TrayCategory, TrayHost, TrayItem, TrayMenu, TrayStatus,
 };
@@ -144,14 +178,23 @@ fn provide_with<D: 'static>(cx: &Cx, handle: &LoopHandle<'static, D>, config: Co
   cx.provide(hyprland::Service::new(Rc::clone(&shared)));
   cx.provide(niri::Service::new(Rc::clone(&shared)));
   cx.provide(pipewire::Service::new(Rc::clone(&shared)));
+  #[cfg(feature = "audio")]
   cx.provide(audio::AudioService::new(Rc::clone(&shared)));
+  #[cfg(feature = "dbus")]
   cx.provide(tray::Service::new(Rc::clone(&shared)));
+  #[cfg(feature = "dbus")]
   cx.provide(power::UPowerService::new(Rc::clone(&shared)));
+  #[cfg(feature = "dbus")]
   cx.provide(power::ProfilesService::new(Rc::clone(&shared)));
+  #[cfg(feature = "dbus")]
   let agent = cx.provide(bluetooth::agent::Service::new(Rc::clone(&shared)));
+  #[cfg(feature = "dbus")]
   cx.provide(bluetooth::BluetoothService::new(Rc::clone(&shared), agent));
+  #[cfg(feature = "dbus")]
   cx.provide(notifications::Service::new(Rc::clone(&shared)));
+  #[cfg(feature = "dbus")]
   cx.provide(mpris::Service::new(Rc::clone(&shared)));
+  #[cfg(feature = "dbus")]
   cx.provide(network::NetworkService::new(Rc::clone(&shared)));
   cx.provide(socket::Sockets(Rc::clone(&shared)));
   cx.provide(process::Processes::new(Rc::clone(&shared)));
@@ -161,10 +204,15 @@ fn provide_with<D: 'static>(cx: &Cx, handle: &LoopHandle<'static, D>, config: Co
   cx.provide(stats::Service::new(Rc::clone(&shared)));
   cx.provide(system_info::Service::new(Rc::clone(&shared)));
   cx.provide(greetd::Service::new(Rc::clone(&shared)));
+  #[cfg(feature = "pam")]
   cx.provide(pam::Service(Rc::clone(&shared)));
+  #[cfg(feature = "dbus")]
   cx.provide(polkit::Service::new(Rc::clone(&shared)));
+  #[cfg(feature = "dbus")]
   let logind = cx.provide(logind::Service::new(Rc::clone(&shared)));
+  #[cfg(feature = "dbus")]
   cx.provide(brightness::Service::new(Rc::clone(&shared), logind));
+  #[cfg(feature = "dbus")]
   cx.provide(a11y::Service::new(Rc::clone(&shared)));
   cx.provide(video::Service::new(Rc::clone(&shared)));
   cx.provide(weather::Service::new(Rc::clone(&shared)));
@@ -221,8 +269,16 @@ pub fn stop_programs(cx: &Cx) {
 /// notifications kept. `None` when no service has anything to keep.
 #[doc(hidden)]
 pub fn save_state(cx: &Cx) -> Option<serde_json::Value> {
-  let notifications = cx.service::<notifications::Service>()?.save()?;
-  Some(serde_json::json!({ "notifications": notifications }))
+  #[cfg(feature = "dbus")]
+  {
+    let notifications = cx.service::<notifications::Service>()?.save()?;
+    Some(serde_json::json!({ "notifications": notifications }))
+  }
+  #[cfg(not(feature = "dbus"))]
+  {
+    let _ = cx;
+    None
+  }
 }
 
 /// Whether the notification server is still taking over from the shell
@@ -231,8 +287,15 @@ pub fn save_state(cx: &Cx) -> Option<serde_json::Value> {
 /// over.
 #[doc(hidden)]
 pub fn taking_over(cx: &Cx) -> bool {
-  cx.service::<notifications::Service>()
-    .is_some_and(|service| service.taking_over())
+  #[cfg(feature = "dbus")]
+  return cx
+    .service::<notifications::Service>()
+    .is_some_and(|service| service.taking_over());
+  #[cfg(not(feature = "dbus"))]
+  {
+    let _ = cx;
+    false
+  }
 }
 
 /// Says whether the shell runs alone. A shell a reload starts beside the
@@ -259,14 +322,34 @@ pub fn set_alone(cx: &Cx, alone: bool) {
 /// The shell calls it before the root closure runs.
 #[doc(hidden)]
 pub fn restore_state(cx: &Cx, state: serde_json::Value) {
-  let Some(service) = cx.service::<notifications::Service>() else {
-    return;
-  };
-  if let serde_json::Value::Object(mut state) = state
+  #[cfg(feature = "dbus")]
+  if let Some(service) = cx.service::<notifications::Service>()
+    && let serde_json::Value::Object(mut state) = state
     && let Some(notifications) = state.remove("notifications")
   {
     service.restore(notifications);
   }
+  #[cfg(not(feature = "dbus"))]
+  let _ = (cx, state);
+}
+
+/// Sets `signal` to `value` unless it already holds it, so nothing that
+/// reads it runs for nothing. A disposed signal is left alone. The read is
+/// untracked, so an effect that calls a service, which shows the change at
+/// once, doesn't run again for it.
+pub(crate) fn set_changed<T: PartialEq + 'static>(signal: Signal<T>, value: T) {
+  if untrack(|| signal.try_with(|old| *old != value)) == Some(true) {
+    signal.try_set(value);
+  }
+}
+
+/// Zeroes every byte `bytes` holds room for.
+#[cfg(any(feature = "dbus", feature = "pam"))]
+pub(crate) fn wipe(bytes: &mut Vec<u8>) {
+  bytes.clear();
+  bytes.resize(bytes.capacity(), 0);
+  // So the compiler can't drop the writes as dead before the free.
+  std::hint::black_box(bytes);
 }
 
 /// The name of user `uid` through NSS, so a user from LDAP or
@@ -363,6 +446,7 @@ pub trait ServicesExt {
   /// every 2 s, for up to a minute after startup and after each drop of
   /// a working connection. Then it stops, logs that once and never wakes
   /// the shell again; a restart tries again.
+  #[cfg(feature = "audio")]
   fn audio(&self) -> Audio;
 
   /// The system tray: every app's StatusNotifierItem on the session bus.
@@ -374,6 +458,7 @@ pub trait ServicesExt {
   /// over when it leaves. With no session bus the list stays empty and
   /// the service never wakes the shell. It wakes the shell only when
   /// something arrives on the bus for it.
+  #[cfg(feature = "dbus")]
   fn tray(&self) -> TrayHost;
 
   /// UPower's batteries and power supplies, on the system bus. Every
@@ -383,17 +468,20 @@ pub trait ServicesExt {
   /// it starts. With no system bus they stay empty and the service never
   /// wakes the shell. It wakes the shell only when UPower says something
   /// changed.
+  #[cfg(feature = "dbus")]
   fn upower(&self) -> UPower;
 
   /// The power profile, from power-profiles-daemon on the system bus.
   /// Every caller shares one connection. It behaves as
   /// [`upower`](Self::upower) does while the daemon isn't there.
+  #[cfg(feature = "dbus")]
   fn power_profiles(&self) -> PowerProfiles;
 
   /// Bluetooth adapters and devices, from BlueZ on the system bus. Every
   /// caller shares one connection. It behaves as [`upower`](Self::upower)
   /// does while BlueZ isn't there, and wakes the shell only when BlueZ
   /// says something changed.
+  #[cfg(feature = "dbus")]
   fn bluetooth(&self) -> Bluetooth;
 
   /// The shell's Bluetooth pairing agent: when BlueZ needs a PIN, a
@@ -402,6 +490,7 @@ pub trait ServicesExt {
   /// the system bus, as `KeyboardDisplay`, again whenever BlueZ starts
   /// again; a shell that never calls it never answers BlueZ. Every caller
   /// shares the one agent, which wakes the shell only when BlueZ calls.
+  #[cfg(feature = "dbus")]
   fn bluetooth_agent(&self) -> BluetoothAgent;
 
   /// The notification server on the session bus: what apps sent, and
@@ -413,6 +502,7 @@ pub trait ServicesExt {
   /// sent if one takes the name over. With no session bus the lists stay
   /// empty and the service never wakes the shell. It wakes the shell only
   /// when an app calls and when a popup expires.
+  #[cfg(feature = "dbus")]
   fn notifications(&self) -> Notifications;
 
   /// The media players on the session bus, over MPRIS, such as a music
@@ -425,12 +515,14 @@ pub trait ServicesExt {
   /// something changed. MPRIS doesn't say when the position moves, so a
   /// bar follows it with [`Mpris::position`], or works it out with
   /// [`Player::position_at`].
+  #[cfg(feature = "dbus")]
   fn mpris(&self) -> Mpris;
 
   /// Network devices and Wi-Fi networks, from NetworkManager on the
   /// system bus. Every caller shares one connection. It behaves as
   /// [`upower`](Self::upower) does while NetworkManager isn't there, and
   /// wakes the shell only when NetworkManager says something changed.
+  #[cfg(feature = "dbus")]
   fn network(&self) -> Network;
 
   /// A connection to the Unix socket at `path`, made at once, as
@@ -600,6 +692,7 @@ pub trait ServicesExt {
   /// account step runs too, which clears `pam_faillock`'s count of past
   /// failures; its refusal is only logged. An attempt ended while PAM
   /// waits for an answer counts as a failure, as [`Pam::start`] says.
+  #[cfg(feature = "pam")]
   fn pam(&self, service: &str) -> Pam;
 
   /// The shell's polkit authentication agent, as Quickshell's
@@ -610,6 +703,7 @@ pub trait ServicesExt {
   ///
   /// A refused registration is logged and no requests arrive. It wakes
   /// the shell only when polkit calls and while a request is answered.
+  #[cfg(feature = "dbus")]
   fn polkit_agent(&self) -> PolkitAgent;
 
   /// logind on the system bus: when the machine is about to sleep, a
@@ -618,6 +712,7 @@ pub trait ServicesExt {
   /// on the loop's next turn. It behaves as [`upower`](Self::upower)
   /// does while logind isn't there, and wakes the shell only for
   /// `PrepareForSleep`.
+  #[cfg(feature = "dbus")]
   fn logind(&self) -> Logind;
 
   /// The screen backlights in `/sys/class/backlight`, read on the first
@@ -625,6 +720,7 @@ pub trait ServicesExt {
   /// starts with it. Every caller shares one list. It wakes the shell
   /// only when the kernel says a brightness changed; a backlight added
   /// later shows after a restart.
+  #[cfg(feature = "dbus")]
   fn brightness(&self) -> Brightness;
 }
 
@@ -653,38 +749,47 @@ impl ServicesExt for Cx {
     pipewire::pipewire(self)
   }
 
+  #[cfg(feature = "audio")]
   fn audio(&self) -> Audio {
     audio::audio(self)
   }
 
+  #[cfg(feature = "dbus")]
   fn tray(&self) -> TrayHost {
     tray::tray(self)
   }
 
+  #[cfg(feature = "dbus")]
   fn upower(&self) -> UPower {
     power::upower(self)
   }
 
+  #[cfg(feature = "dbus")]
   fn power_profiles(&self) -> PowerProfiles {
     power::power_profiles(self)
   }
 
+  #[cfg(feature = "dbus")]
   fn bluetooth(&self) -> Bluetooth {
     bluetooth::bluetooth(self)
   }
 
+  #[cfg(feature = "dbus")]
   fn bluetooth_agent(&self) -> BluetoothAgent {
     bluetooth::agent::bluetooth_agent(self)
   }
 
+  #[cfg(feature = "dbus")]
   fn notifications(&self) -> Notifications {
     notifications::notifications(self)
   }
 
+  #[cfg(feature = "dbus")]
   fn mpris(&self) -> Mpris {
     mpris::mpris(self)
   }
 
+  #[cfg(feature = "dbus")]
   fn network(&self) -> Network {
     network::network(self)
   }
@@ -756,18 +861,22 @@ impl ServicesExt for Cx {
     desktop_entries::desktop_entries(self)
   }
 
+  #[cfg(feature = "pam")]
   fn pam(&self, service: &str) -> Pam {
     pam::pam(self, service)
   }
 
+  #[cfg(feature = "dbus")]
   fn polkit_agent(&self) -> PolkitAgent {
     polkit::polkit_agent(self)
   }
 
+  #[cfg(feature = "dbus")]
   fn logind(&self) -> Logind {
     logind::logind(self)
   }
 
+  #[cfg(feature = "dbus")]
   fn brightness(&self) -> Brightness {
     brightness::brightness(self)
   }
@@ -833,6 +942,7 @@ impl Shared {
   }
 
   /// Waits until the shell runs alone.
+  #[cfg(feature = "dbus")]
   async fn alone(&self) {
     let waker: Rc<Cell<Option<Waker>>> = Rc::default();
     let woken = Rc::clone(&waker);
@@ -877,6 +987,7 @@ impl Shared {
   }
 }
 
+#[cfg(feature = "dbus")]
 impl Shared {
   /// Awaits `call`, or gives up after `limit` with a timed-out error. The
   /// timer is the loop's and goes as soon as the call ends. zbus's own
@@ -921,8 +1032,10 @@ impl Shared {
 
 /// Removes a loop source when dropped, as a call that ends removes its
 /// timer.
+#[cfg(feature = "dbus")]
 struct RemoveOnDrop<'a>(&'a Shared, Option<RegistrationToken>);
 
+#[cfg(feature = "dbus")]
 impl Drop for RemoveOnDrop<'_> {
   fn drop(&mut self) {
     if let (Some(token), Some(event_loop)) = (self.1, self.0.event_loop()) {
@@ -960,6 +1073,7 @@ trait EventLoop {
 
   /// Calls `on_message` with each message libpulse's thread sends on
   /// `channel`. `false`, logged, if the loop refused it.
+  #[cfg(feature = "audio")]
   fn insert_audio_channel(
     &self,
     channel: Channel<audio::Message>,
@@ -969,6 +1083,7 @@ trait EventLoop {
   /// Calls `on_event` with each event a PAM attempt's thread sends on
   /// `channel`, and with `Closed` once the thread is gone. `None`, logged,
   /// if the loop refused it.
+  #[cfg(feature = "pam")]
   fn insert_pam_channel(
     &self,
     channel: Channel<pam::Event>,
@@ -976,6 +1091,7 @@ trait EventLoop {
   ) -> Option<RegistrationToken>;
 
   /// Adds the channel a user lookup's thread sends names on.
+  #[cfg(feature = "dbus")]
   fn insert_users_channel(
     &self,
     channel: Channel<polkit::Found>,
@@ -1030,6 +1146,7 @@ impl<D: 'static> EventLoop for LoopHandle<'static, D> {
       .is_ok()
   }
 
+  #[cfg(feature = "audio")]
   fn insert_audio_channel(
     &self,
     channel: Channel<audio::Message>,
@@ -1045,6 +1162,7 @@ impl<D: 'static> EventLoop for LoopHandle<'static, D> {
       .is_ok()
   }
 
+  #[cfg(feature = "pam")]
   fn insert_pam_channel(
     &self,
     channel: Channel<pam::Event>,
@@ -1056,6 +1174,7 @@ impl<D: 'static> EventLoop for LoopHandle<'static, D> {
       .ok()
   }
 
+  #[cfg(feature = "dbus")]
   fn insert_users_channel(
     &self,
     channel: Channel<polkit::Found>,
@@ -1092,17 +1211,21 @@ struct Config {
   /// The system bus, where logind, timedated, UPower,
   /// power-profiles-daemon, BlueZ, NetworkManager and polkit are. `None`
   /// for none.
+  #[cfg(feature = "dbus")]
   system_bus: Option<zbus::Address>,
   /// The session bus, where tray items, notifying apps and media
   /// players are. `None` for none.
+  #[cfg(feature = "dbus")]
   session_bus: Option<zbus::Address>,
   /// Sway's IPC socket, from `SWAYSOCK`. `None` when that is unset.
   sway: Option<sway::Socket>,
   /// `NO_AT_BRIDGE=1`, the user's word that no screen reader reads the
   /// shell, as GTK and Qt take it.
+  #[cfg(feature = "dbus")]
   no_at_bridge: bool,
   /// The accessibility bus from `AT_SPI_BUS_ADDRESS`, used instead of
   /// asking the launcher, as libatspi and Qt do.
+  #[cfg(feature = "dbus")]
   at_spi_bus: Option<String>,
   /// The directory of Hyprland's sockets,
   /// `$XDG_RUNTIME_DIR/hypr/$HYPRLAND_INSTANCE_SIGNATURE`. `None` when
@@ -1115,9 +1238,11 @@ struct Config {
   pipewire: Option<PathBuf>,
   /// The audio server. `None` for none, so a test never reaches the
   /// user's.
+  #[cfg(feature = "audio")]
   audio: Option<audio::Server>,
   /// How long a popup shows when its app leaves that to the server: 5 s,
   /// and less in tests.
+  #[cfg(feature = "dbus")]
   popup_timeout: Duration,
   /// greetd's socket, from `GREETD_SOCK`. `None` when that is unset.
   greetd: Option<PathBuf>,
@@ -1125,17 +1250,22 @@ struct Config {
   desktop_entries: desktop_entries::Sources,
   /// What `cx.pam` authenticates with: libpam, and a script in tests, so
   /// no test counts toward locking a real account.
+  #[cfg(feature = "pam")]
   pam: Arc<dyn pam::Backend>,
   /// Where polkit's setuid helper, which checks answers with PAM, may be;
   /// the first that exists runs. Tests give a script of their own.
+  #[cfg(feature = "dbus")]
   polkit_helpers: Vec<PathBuf>,
   /// polkit's socket for its helper, tried before `polkit_helpers`.
+  #[cfg(feature = "dbus")]
   polkit_socket: PathBuf,
   /// How polkit's identities are named: through NSS, and in tests a
   /// lookup as slow as they like. It runs off the loop's thread.
+  #[cfg(feature = "dbus")]
   polkit_users: Arc<dyn Fn(u32) -> Option<String> + Send + Sync>,
   /// How long a request waits for its identities' names before it goes on
   /// with those found.
+  #[cfg(feature = "dbus")]
   polkit_users_limit: Duration,
   /// The `curl` that `cx.http_get` and `cx.cover_art` run.
   curl: PathBuf,
@@ -1147,6 +1277,7 @@ struct Config {
   /// Where `cx.cover_art` keeps what it downloads. `None` for no cache.
   art_cache: Option<PathBuf>,
   /// Where the backlights are, `/sys/class/backlight`.
+  #[cfg(feature = "dbus")]
   backlight: PathBuf,
   /// Where procfs and sysfs are, `/proc` and `/sys`, for the stats.
   proc: PathBuf,
@@ -1174,13 +1305,17 @@ impl Config {
       localtime: std::env::var_os("TZ")
         .is_none()
         .then(|| PathBuf::from("/etc/localtime")),
+      #[cfg(feature = "dbus")]
       system_bus: zbus::Address::system()
         .inspect_err(|error| tracing::warn!(%error, "no system bus address"))
         .ok(),
+      #[cfg(feature = "dbus")]
       session_bus: zbus::Address::session()
         .inspect_err(|error| tracing::warn!(%error, "no session bus address"))
         .ok(),
+      #[cfg(feature = "dbus")]
       no_at_bridge: std::env::var_os("NO_AT_BRIDGE").is_some_and(|value| value == "1"),
+      #[cfg(feature = "dbus")]
       at_spi_bus: std::env::var("AT_SPI_BUS_ADDRESS")
         .ok()
         .filter(|address| !address.is_empty()),
@@ -1201,25 +1336,33 @@ impl Config {
         .into_iter()
         .find_map(|name| std::env::var_os(name).filter(|dir| !dir.is_empty()))
         .map(|dir| PathBuf::from(dir).join("pipewire-0")),
+      #[cfg(feature = "audio")]
       audio: Some(audio::Server {
         address: None,
         retry: audio::RETRY,
         retry_for: audio::RETRY_FOR,
       }),
+      #[cfg(feature = "dbus")]
       popup_timeout: notifications::POPUP_TIMEOUT,
       greetd: std::env::var_os("GREETD_SOCK")
         .filter(|path| !path.is_empty())
         .map(PathBuf::from),
       desktop_entries: desktop_entries::Sources::system(),
+      #[cfg(feature = "pam")]
       pam: Arc::new(pam::LibPam),
+      #[cfg(feature = "dbus")]
       polkit_helpers: polkit::HELPERS.map(PathBuf::from).to_vec(),
+      #[cfg(feature = "dbus")]
       polkit_socket: PathBuf::from(polkit::HELPER_SOCKET),
+      #[cfg(feature = "dbus")]
       polkit_users: Arc::new(user_name),
+      #[cfg(feature = "dbus")]
       polkit_users_limit: polkit::USERS_LIMIT,
       curl: PathBuf::from("curl"),
       ffmpeg: PathBuf::from("ffmpeg"),
       nvidia_smi: PathBuf::from("nvidia-smi"),
       art_cache: http::art::cache_dir(),
+      #[cfg(feature = "dbus")]
       backlight: PathBuf::from("/sys/class/backlight"),
       proc: PathBuf::from("/proc"),
       sys: PathBuf::from("/sys"),

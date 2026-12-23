@@ -7,7 +7,7 @@ use crate::images::{decode_as, halvings, sniff};
 
 /// Whether `data` parses as an SVG.
 pub fn svg(data: &[u8]) -> bool {
-  crate::icons::svg_tree(data).is_ok()
+  crate::svg::svg_tree(data).is_ok()
 }
 
 /// Whether `data` decodes as an image drawn at 64 by 64 pixels.

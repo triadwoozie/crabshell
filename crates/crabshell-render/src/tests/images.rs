@@ -444,7 +444,7 @@ fn oversized_destination_dimensions_are_refused() {
   let pixmap = Pixmap::new(4, 4).expect("a small pixmap");
   assert!(scale(pixmap.as_ref(), too_wide, 1, Fit::Fill).is_err());
   assert!(crate::images::hard_edged(pixmap.as_ref(), (too_wide, 1), Fit::Fill).is_err());
-  let tree = crate::icons::svg_tree(&std::fs::read(&svg_path).expect("read svg")).expect("svg");
+  let tree = crate::svg::svg_tree(&std::fs::read(&svg_path).expect("read svg")).expect("svg");
   assert!(crate::images::svg(&tree, too_wide, 1, Fit::Fill).is_err());
   assert!(
     crate::animation::frames_within(

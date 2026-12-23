@@ -535,7 +535,7 @@ fn svg_data_uris_are_capped() {
   };
   // A small valid embedded PNG is still accepted.
   let small = embed("image/png", &base64(&encode_png(4, 4)));
-  assert!(crate::icons::svg_tree(small.as_bytes()).is_ok());
+  assert!(crate::svg::svg_tree(small.as_bytes()).is_ok());
 
   // An embedded PNG wider than MAX_SIDE is refused before resvg keeps it.
   let wide = embed(
@@ -543,18 +543,18 @@ fn svg_data_uris_are_capped() {
     &base64(&encode_png(crate::images::MAX_SIDE + 1, 1)),
   );
   assert!(
-    crate::icons::svg_tree(wide.as_bytes()).is_err(),
+    crate::svg::svg_tree(wide.as_bytes()).is_err(),
     "oversized PNG data URI must be refused"
   );
 
   // Gzipped SVGZ is refused both at top level and inside a data URI.
   assert!(
-    crate::icons::svg_tree(&[0x1f, 0x8b, 0x08, 0x00]).is_err(),
+    crate::svg::svg_tree(&[0x1f, 0x8b, 0x08, 0x00]).is_err(),
     "top-level SVGZ must be refused"
   );
   let svgz = embed("image/svg+xml", &base64(&[0x1f, 0x8b, 0x08, 0x00]));
   assert!(
-    crate::icons::svg_tree(svgz.as_bytes()).is_err(),
+    crate::svg::svg_tree(svgz.as_bytes()).is_err(),
     "embedded SVGZ data URI must be refused"
   );
 
@@ -566,7 +566,7 @@ fn svg_data_uris_are_capped() {
     nested = embed("image/svg+xml", &base64(nested.as_bytes()));
   }
   assert!(
-    crate::icons::svg_tree(nested.as_bytes()).is_err(),
+    crate::svg::svg_tree(nested.as_bytes()).is_err(),
     "deeply nested SVG data URI must be refused"
   );
 
@@ -582,7 +582,7 @@ fn svg_data_uris_are_capped() {
   }
   many.push_str("</svg>");
   assert!(
-    crate::icons::svg_tree(many.as_bytes()).is_err(),
+    crate::svg::svg_tree(many.as_bytes()).is_err(),
     "too many embedded data URI images must be refused"
   );
 
@@ -606,7 +606,7 @@ fn svg_data_uris_are_capped() {
     "<image width='4' height='4' href='data:image/png;base64,{truncated_b64}'/>"
   ));
   over_budget.push_str("</svg>");
-  let error = crate::icons::svg_tree(over_budget.as_bytes())
+  let error = crate::svg::svg_tree(over_budget.as_bytes())
     .expect_err("cumulative raster pixels past MAX_PIXELS must be refused");
   assert!(
     error.contains("exceed") && error.contains("pixels"),
@@ -632,7 +632,7 @@ fn an_svg_with_a_huge_shape_is_refused() {
   let svg = |shape: &str| {
     format!("<svg xmlns='http://www.w3.org/2000/svg' width='1em' height='16'>{shape}</svg>")
   };
-  let parsed = |shape: &str| crate::icons::svg_tree(svg(shape).as_bytes());
+  let parsed = |shape: &str| crate::svg::svg_tree(svg(shape).as_bytes());
   // At 1e15 usvg still parses these, in a few hundred curves each.
   for huge in [
     "<path d='M0 0a1000000000000000 5 0 0 1 5 5z'/>",

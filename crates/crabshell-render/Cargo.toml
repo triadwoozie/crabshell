@@ -15,16 +15,21 @@ categories.workspace = true
 unexpected_cfgs = { level = "warn", check-cfg = ["cfg(fuzzing)"] }
 
 [features]
+default = ["svg", "webp", "gif", "jpeg"]
+svg = ["dep:resvg"]
+webp = ["dep:image-webp"]
+gif = ["dep:gif"]
+jpeg = ["dep:zune-jpeg"]
 gpu = ["dep:vello", "dep:wgpu"]
 
 [dependencies]
 frus-cosmic-text.workspace = true
 crabshell-ui.workspace = true
 png.workspace = true
-zune-jpeg.workspace = true
-gif.workspace = true
-image-webp.workspace = true
-resvg.workspace = true
+zune-jpeg = { workspace = true, optional = true }
+gif = { workspace = true, optional = true }
+image-webp = { workspace = true, optional = true }
+resvg = { workspace = true, optional = true }
 swash.workspace = true
 tiny-skia.workspace = true
 tracing.workspace = true

@@ -208,3 +208,7 @@ Rules settled while building `crabshell-render` (1.3, SVG, pixmap, and shadow ca
 - An SVG with a number of 1e9 (`MAX_SVG_NUMBER`) or more in a `d`, `r`, `rx`, `ry`, `width`, `height` or `viewBox`, or with an `r`, `rx` or `ry` in `em` or `ex`, is refused, and left out when it is embedded in another. usvg cuts an arc into more curves the larger its radius, with no end, so a 600-byte file took over 2 GB. None of the 68,430 icons on one desktop is refused by this. A radius in `%` can still grow through nested `<svg>`s sized past 100%, until kurbo or usvg caps an arc's curves.
 - Destination pixmaps for images, icons, masks, and captures check `is_finite()` and `images::check` (`8192` pixels a side and `24` million pixels) before allocating or queuing decode-worker jobs.
 - Content and canvas shadows check `is_finite()` on all offsets, spread, and blur values, clamp spread and blur radius to `256` buffer pixels (blur up to `512 / 3` buffer pixels, enforced in both host code and `SHADOW_WGSL`), skip huge offsets that could overflow `i64` cell math, and refuse CPU shadow cells past `8192` pixels a side or `4 Mi` pixels (`LAYER_LIMIT`).
+
+Rules settled for Cargo features:
+
+- PNG is always built. `svg`, `webp`, `gif` and `jpeg` are features. A file in a format that is off is refused like a broken one, with an error naming the feature. `cargo test -p crabshell-render --no-default-features` checks that.

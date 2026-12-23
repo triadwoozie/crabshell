@@ -695,7 +695,8 @@ One Cargo workspace with seven crates. Each crate owns one area, so an agent can
 - `nix` 0.31.3 (MIT), with only its `user` feature, looks users up by uid through NSS with a safe `getpwuid_r`, and is the version calloop already uses. `wayland-server` (MIT) builds the fake compositor the wayland and `crabshell` tests run against, and is a dev-dependency only.
 - Rust crates must be MIT, Apache-2.0, BSD, ISC, Zlib or Unicode licensed. `cargo deny check licenses advisories` enforces this with `deny.toml`, in CI on pushes to `main` and on pull requests, and fails on a security advisory against any dependency unless `deny.toml` ignores it with a reason.
 - HTTP goes through the system's `curl`, not a TLS crate: rustls with ring and native certificates would add crates and resident memory to the counter example, and curl reads the system's certificates and proxy settings. Locale names come from glibc's `locale`, since `pure-rust-locales` kept a measurable amount of data resident.
-- System C libraries (libpulse, fontconfig, libxkbcommon, libpam) are linked dynamically. sctk speaks the Wayland protocol in pure Rust, so libwayland-client isn't linked.
+- `audio`, `dbus`, `pam`, `svg`, `webp`, `gif` and `jpeg` are Cargo features of `crabshell`, all on by default. A config that turns `default-features` off builds without the ones it doesn't name.
+- System C libraries (libpulse, fontconfig, libxkbcommon, libpam) are linked dynamically, libpulse only with `audio` and libpam only with `pam`. sctk speaks the Wayland protocol in pure Rust, so libwayland-client isn't linked.
 - Use edition 2024 on the latest stable toolchain. No nightly features. Only `fuzz/` builds with nightly, for its sanitizer.
 
 ## Performance targets

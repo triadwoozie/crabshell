@@ -9,14 +9,14 @@ use std::io::Cursor;
 use std::path::{Path, PathBuf};
 
 use crabshell_ui::{Fit, ImageFilters};
-use resvg::usvg;
 use tiny_skia::{FilterQuality, Pixmap, PixmapPaint, PixmapRef, Transform};
+#[cfg(feature = "jpeg")]
 use zune_jpeg::JpegDecoder;
-use zune_jpeg::zune_core::bytestream::ZCursor;
-use zune_jpeg::zune_core::colorspace::ColorSpace;
-use zune_jpeg::zune_core::options::DecoderOptions;
+#[cfg(feature = "jpeg")]
+use zune_jpeg::zune_core::{bytestream::ZCursor, colorspace::ColorSpace, options::DecoderOptions};
 
-use crate::icons::{halve, read_capped, svg_tree};
+use crate::icons::{halve, read_capped};
+use crate::svg::{self, svg_tree};
 
 /// The largest image file read, in bytes.
 pub(crate) const MAX_BYTES: u64 = 32 * 1024 * 1024;
@@ -157,7 +157,7 @@ fn draw(picture: &Picture, width: u32, height: u32, fit: Fit) -> Result<Pixmap, 
 /// A decoded image file: pixels, or an SVG to draw at any size.
 pub(crate) enum Picture {
   Pixels(Pixmap),
-  Svg(Box<usvg::Tree>),
+  Svg(Box<svg::Tree>),
 }
 
 impl Picture {
@@ -551,6 +551,20 @@ pub(crate) fn check(width: u32, height: u32) -> Result<(), String> {
   Ok(())
 }
 
+/// Why a build without the Cargo feature `feature` refuses a `format`.
+#[allow(dead_code, reason = "no format uses it while every feature is on")]
+pub(crate) fn off<T>(format: &str, feature: &str) -> Result<T, String> {
+  Err(format!(
+    "this shell was built without {format} support, Crabshell's `{feature}` feature"
+  ))
+}
+
+#[cfg(not(feature = "jpeg"))]
+fn jpeg(_: &[u8], _: impl Fn(u32, u32) -> u32) -> Result<Pixmap, String> {
+  off("JPEG", "jpeg")
+}
+
+#[cfg(feature = "jpeg")]
 fn jpeg(data: &[u8], halvings: impl Fn(u32, u32) -> u32) -> Result<Pixmap, String> {
   let options = DecoderOptions::default()
     .set_max_width(MAX_FILE_SIDE as usize)
@@ -572,7 +586,13 @@ fn jpeg(data: &[u8], halvings: impl Fn(u32, u32) -> u32) -> Result<Pixmap, Strin
   shrink.finish()
 }
 
+#[cfg(not(feature = "gif"))]
+pub(crate) fn gif(_: &[u8]) -> Result<Pixmap, String> {
+  off("GIF", "gif")
+}
+
 /// The first frame of a GIF, on its whole canvas.
+#[cfg(feature = "gif")]
 pub(crate) fn gif(data: &[u8]) -> Result<Pixmap, String> {
   crate::animation::Gif::open(data)?
     .next_frame()?
@@ -580,10 +600,16 @@ pub(crate) fn gif(data: &[u8]) -> Result<Pixmap, String> {
     .ok_or_else(|| String::from("a GIF with no frames"))
 }
 
+#[cfg(not(feature = "webp"))]
+fn webp(_: &[u8], _: impl Fn(u32, u32) -> u32) -> Result<Pixmap, String> {
+  off("WebP", "webp")
+}
+
 /// A WebP, or the first frame of an animated one.
 // shortcut: image-webp sizes a lossy frame from its own header, up to
 // 16383 a side, before checking it against the canvas size checked here;
 // cap it in image-webp or parse the VP8 header if that matters.
+#[cfg(feature = "webp")]
 fn webp(data: &[u8], halvings: impl Fn(u32, u32) -> u32) -> Result<Pixmap, String> {
   let mut decoder =
     image_webp::WebPDecoder::new(Cursor::new(data)).map_err(|error| error.to_string())?;
@@ -607,6 +633,7 @@ fn webp(data: &[u8], halvings: impl Fn(u32, u32) -> u32) -> Result<Pixmap, Strin
 }
 
 /// Reads an embedded raster image's header dimensions without decoding pixels.
+#[cfg(feature = "svg")]
 pub(crate) fn raster_size(format: Format, data: &[u8]) -> Result<(u32, u32), String> {
   match format {
     Format::Png => {
@@ -618,6 +645,7 @@ pub(crate) fn raster_size(format: Format, data: &[u8]) -> Result<(u32, u32), Str
         .map_err(|error| error.to_string())?;
       Ok((reader.info().width, reader.info().height))
     }
+    #[cfg(feature = "jpeg")]
     Format::Jpeg => {
       let options = DecoderOptions::default()
         .set_max_width(MAX_SIDE as usize)
@@ -629,22 +657,26 @@ pub(crate) fn raster_size(format: Format, data: &[u8]) -> Result<(u32, u32), Str
       let info = decoder.info().ok_or("a JPEG without a size")?;
       Ok((u32::from(info.width), u32::from(info.height)))
     }
+    #[cfg(feature = "gif")]
     Format::Gif => {
       let decoder = gif::DecodeOptions::new()
         .read_info(Cursor::new(data))
         .map_err(|error| error.to_string())?;
       Ok((u32::from(decoder.width()), u32::from(decoder.height())))
     }
+    #[cfg(feature = "webp")]
     Format::Webp => {
       let decoder =
         image_webp::WebPDecoder::new(Cursor::new(data)).map_err(|error| error.to_string())?;
       Ok(decoder.dimensions())
     }
-    Format::Svg => Err(String::from("expected a raster image")),
+    // `decode_raster` says which feature is off.
+    _ => decode_raster(format, data).map(|image| (image.width(), image.height())),
   }
 }
 
 /// Decodes embedded raster `data` under the image caps, without halving.
+#[cfg(feature = "svg")]
 pub(crate) fn decode_raster(format: Format, data: &[u8]) -> Result<Pixmap, String> {
   match format {
     Format::Png => decode_png(data, MAX_SIDE, |_, _| 0),
@@ -655,12 +687,12 @@ pub(crate) fn decode_raster(format: Format, data: &[u8]) -> Result<Pixmap, Strin
   }
 }
 
-pub(crate) fn svg(tree: &usvg::Tree, width: u32, height: u32, fit: Fit) -> Result<Pixmap, String> {
+pub(crate) fn svg(tree: &svg::Tree, width: u32, height: u32, fit: Fit) -> Result<Pixmap, String> {
   check(width, height)?;
   let size = tree.size();
   let mut pixmap = Pixmap::new(width, height).ok_or("an image with no pixels")?;
   let transform = placement((size.width(), size.height()), (width, height), fit);
-  resvg::render(tree, transform, &mut pixmap.as_mut());
+  svg::render(tree, transform, &mut pixmap);
   Ok(pixmap)
 }
 

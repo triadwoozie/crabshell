@@ -28,7 +28,7 @@ pub(super) struct Secret(pub(super) Vec<u8>);
 impl Drop for Secret {
   fn drop(&mut self) {
     // Its spare room too, which may hold bytes typed and deleted.
-    crate::pam::wipe(&mut self.0);
+    crate::wipe(&mut self.0);
   }
 }
 

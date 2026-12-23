@@ -10,12 +10,13 @@ use std::rc::Rc;
 use std::task::{Context, Poll, Waker};
 use std::time::Duration;
 
-use crabshell_reactive::{Owner, Signal, untrack};
+use crabshell_reactive::Owner;
 use zbus::export::futures_core::Stream;
 use zbus::message::Type as Kind;
 use zbus::{Connection, Message, MessageStream, OwnedVariant};
 
 use crate::Shared;
+pub(crate) use crate::set_changed;
 
 pub(crate) const BUS: &str = "org.freedesktop.DBus";
 pub(crate) const BUS_PATH: &str = "/org/freedesktop/DBus";
@@ -149,16 +150,6 @@ where
 /// The property `name` as a string, or `""`.
 pub(crate) fn text(props: &Props, name: &str) -> String {
   get::<&str>(props, name).unwrap_or_default().to_owned()
-}
-
-/// Sets `signal` to `value` unless it already holds it, so nothing that
-/// reads it runs for nothing. A disposed signal is left alone. The read is
-/// untracked, so an effect that calls a service, which shows the change at
-/// once, doesn't run again for it.
-pub(crate) fn set_changed<T: PartialEq + 'static>(signal: Signal<T>, value: T) {
-  if untrack(|| signal.try_with(|old| *old != value)) == Some(true) {
-    signal.try_set(value);
-  }
 }
 
 /// A system daemon a service follows, such as UPower: read whole when it

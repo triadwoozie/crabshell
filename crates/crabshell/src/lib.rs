@@ -117,29 +117,31 @@ pub mod prelude {
   };
   pub use crabshell_reactive::{Effect, Memo, ReadSignal, Signal, untrack};
   pub use crabshell_services::Locale;
-  pub use crabshell_services::Scanner;
-  pub use crabshell_services::SystemInfo;
+  #[cfg(feature = "dbus")]
   pub use crabshell_services::{
-    ActiveConnection, AudioChannel, AudioNode, AudioStream, AuthRequest, AuthState, BatteryState,
-    Bluetooth, BluetoothAdapter, BluetoothAdapterState, BluetoothAgent, BluetoothDevice,
-    BluetoothDeviceState, BluetoothDiscovery, CloseReason, ConnectionFailReason, Connectivity,
-    DesktopAction, DesktopEntries, DesktopEntry, DeviceKind, DiskUsage, FileError, FileErrorKind,
-    FileView, FolderEntry, FolderView, GpuStats, GreetMessage, GreetState, Greetd, Http, HttpError,
-    HttpErrorKind, Hyprland, HyprlandEvent, HyprlandKeyboardLayouts, HyprlandMonitor,
-    HyprlandToplevel, HyprlandWorkspace, IntoCommand, LoopStatus, Mpris, Network, NetworkDevice,
-    NetworkKind, NetworkState, NetworkThroughput, Niri, NiriKeyboardLayouts, NiriWindow,
-    NiriWorkspace, Notification, Notifications, PairingKind, PairingRequest, Pam, PamError,
-    PamMessage, PamResult, PamState, PeakTarget, PerformanceDegradation, PlaybackStatus, Player,
-    PolkitAgent, PowerDevice, PowerProfile, PowerProfiles, Precision, Process, SavedConnection,
-    ServicesExt, Sink, Socket, SocketServer, Sway, SwayEvent, SwayEventKind, SwayOutput,
-    SwayWindow, SystemStats, Temperature, Timeout, Tray, TrayCategory, TrayHost, TrayItem,
-    TrayMenu, TrayStatus, UPower, Urgency, Video, WifiMode, WifiNetwork, WifiSecurity, Workspace,
+    ActiveConnection, AuthRequest, AuthState, Backlight, BatteryState, Bluetooth, BluetoothAdapter,
+    BluetoothAdapterState, BluetoothAgent, BluetoothDevice, BluetoothDeviceState,
+    BluetoothDiscovery, Brightness, CloseReason, ConnectionFailReason, Connectivity, DeviceKind,
+    Logind, LoopStatus, Mpris, Network, NetworkDevice, NetworkKind, NetworkState, Notification,
+    Notifications, PairingKind, PairingRequest, PerformanceDegradation, PlaybackStatus, Player,
+    PolkitAgent, PowerDevice, PowerProfile, PowerProfiles, SavedConnection, Scanner, Timeout, Tray,
+    TrayCategory, TrayHost, TrayItem, TrayMenu, TrayStatus, UPower, Urgency, WifiMode, WifiNetwork,
+    WifiSecurity,
   };
-  pub use crabshell_services::{Backlight, Brightness, Logind};
+  #[cfg(feature = "audio")]
+  pub use crabshell_services::{AudioChannel, AudioNode, AudioStream, PeakTarget, Sink};
   pub use crabshell_services::{
-    Condition, CurrentWeather, DailyWeather, HourlyWeather, Location, Units, Weather,
+    Condition, CurrentWeather, DailyWeather, DesktopAction, DesktopEntries, DesktopEntry,
+    DiskUsage, FileError, FileErrorKind, FileView, FolderEntry, FolderView, GpuStats, GreetMessage,
+    GreetState, Greetd, HourlyWeather, Http, HttpError, HttpErrorKind, Hyprland, HyprlandEvent,
+    HyprlandKeyboardLayouts, HyprlandMonitor, HyprlandToplevel, HyprlandWorkspace, IntoCommand,
+    Location, NetworkThroughput, Niri, NiriKeyboardLayouts, NiriWindow, NiriWorkspace, PipeWire,
+    Precision, Process, PwLink, PwLinkGroup, PwLinkState, PwNode, ServicesExt, Socket,
+    SocketServer, Sway, SwayEvent, SwayEventKind, SwayOutput, SwayWindow, SystemInfo, SystemStats,
+    Temperature, Units, Video, Weather, Workspace,
   };
-  pub use crabshell_services::{PipeWire, PwLink, PwLinkGroup, PwLinkState, PwNode};
+  #[cfg(feature = "pam")]
+  pub use crabshell_services::{Pam, PamError, PamMessage, PamResult, PamState};
   pub use crabshell_ui::{
     Adjust, Align, Anchors, Animate, Animation, AnimationController, Border, BorderSide, Button,
     Canvas, Cap, Capture, CaptureCapabilities, CaptureFrame, CaptureSource, CaptureStatus, Color,

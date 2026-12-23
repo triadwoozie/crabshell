@@ -2,27 +2,33 @@
 //! says, then scaled and filtered as a still image is, under a cap on
 //! frames times size.
 
-use std::io::Cursor;
-use std::num::NonZeroU64;
 use std::path::Path;
 use std::time::Duration;
+#[cfg(feature = "gif")]
+use std::{io::Cursor, num::NonZeroU64};
 
 use crabshell_ui::{Fit, ImageFilters};
+#[cfg(feature = "gif")]
 use gif::DisposalMethod;
 use tiny_skia::Pixmap;
 
 use crate::disk::kept_or_filtered;
+#[cfg(feature = "gif")]
 use crate::icons::premultiplied;
-use crate::images::{Encoded, Format, MAX_BYTES, MAX_PIXELS, Picture, check, filtered, finish};
+use crate::images::Encoded;
+#[cfg(feature = "gif")]
+use crate::images::{Format, MAX_BYTES, MAX_PIXELS, Picture, check, filtered, finish};
 use crate::picture::Ready;
 
 /// The most canvas pixels a GIF's frames may come to together: each is
 /// composed on the canvas on the loop's thread at its first draw, so this
 /// bounds that work. Past it, the first frame shows.
+#[cfg(feature = "gif")]
 const MAX_DECODED_PIXELS: u64 = 64 * 1024 * 1024;
 
 /// The most pixels at the size drawn one GIF's frames may keep, 32 MiB,
 /// within what the picture cache has left. Past it, the first frame shows.
+#[cfg(feature = "gif")]
 const MAX_KEPT_PIXELS: u64 = 8 * 1024 * 1024;
 
 /// What an image file draws as: one picture, or a GIF's frames.
@@ -65,25 +71,30 @@ pub(crate) fn frames(
   room: usize,
   home: Option<&Path>,
 ) -> Result<Frames, String> {
-  if still(source, filters) {
-    return kept_or_filtered(home, source, size, fit, filters, scale).map(Frames::still);
+  #[cfg(feature = "gif")]
+  if !still(source, filters) {
+    let limits = Limits {
+      work: MAX_DECODED_PIXELS,
+      kept: MAX_KEPT_PIXELS.min(room as u64 / 4),
+    };
+    return frames_within(source, size, fit, filters, scale, limits);
   }
-  let limits = Limits {
-    work: MAX_DECODED_PIXELS,
-    kept: MAX_KEPT_PIXELS.min(room as u64 / 4),
-  };
-  frames_within(source, size, fit, filters, scale, limits)
+  #[cfg(not(feature = "gif"))]
+  let _ = room;
+  kept_or_filtered(home, source, size, fit, filters, scale).map(Frames::still)
 }
 
 /// Whether `source` through `filters` is one still picture: anything but
 /// a GIF, and a blurred GIF, since blurring every frame would stall the
 /// first draw.
+#[cfg(feature = "gif")]
 fn still(source: &Encoded, filters: &ImageFilters) -> bool {
   !matches!(source.format(), Ok(Format::Gif)) || filters.blur > 0.0
 }
 
 /// How many canvas pixels a GIF may decode and how many pixels at the
 /// size drawn its frames may keep.
+#[cfg(feature = "gif")]
 #[derive(Clone, Copy)]
 pub(crate) struct Limits {
   pub(crate) work: u64,
@@ -91,6 +102,7 @@ pub(crate) struct Limits {
 }
 
 /// [`frames`] within `limits`.
+#[cfg(feature = "gif")]
 pub(crate) fn frames_within(
   source: &Encoded,
   size: (u32, u32),
@@ -150,6 +162,7 @@ pub(crate) fn frames_within(
 }
 
 /// A GIF being decoded, with its canvas as the frames so far left it.
+#[cfg(feature = "gif")]
 pub(crate) struct Gif<'a> {
   decoder: gif::Decoder<Cursor<&'a [u8]>>,
   width: u32,
@@ -158,6 +171,7 @@ pub(crate) struct Gif<'a> {
   canvas: Vec<u8>,
 }
 
+#[cfg(feature = "gif")]
 impl<'a> Gif<'a> {
   /// Reads the GIF's header, refusing one past the image caps.
   pub(crate) fn open(data: &'a [u8]) -> Result<Gif<'a>, String> {

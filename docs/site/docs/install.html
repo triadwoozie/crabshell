@@ -61,8 +61,12 @@
         <pre><code class="sh">$ sudo apt install pkg-config libfontconfig1-dev libpulse-dev libxkbcommon-dev libpam0g-dev</code></pre>
         <p>
           You need Cargo and these development files even if you install a
-          prebuilt CLI. It builds your config when you run it. The following
-          programs are optional and support specific features.
+          prebuilt CLI. It builds your config when you run it. A config that
+          <a href="performance.html#features"
+            >leaves out the <code>audio</code> or <code>pam</code> feature</a
+          >
+          doesn't need libpulse or PAM. The following programs are optional and
+          support specific features.
         </p>
         <table>
           <thead>

@@ -15,7 +15,7 @@ use crabshell_ui::IntoProp;
 
 use super::peaks::Meter;
 use super::{Audio, AudioService, PeakTarget, Pulse};
-use crate::dbus::set_changed;
+use crate::set_changed;
 
 /// Samples a second: enough to hear 10 kHz, the top band.
 pub(super) const RATE: u32 = 24_000;

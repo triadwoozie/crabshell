@@ -12,6 +12,11 @@ keywords.workspace = true
 categories.workspace = true
 
 [features]
+default = ["svg", "webp", "gif", "jpeg"]
+svg = ["crabshell-render/svg"]
+webp = ["crabshell-render/webp"]
+gif = ["crabshell-render/gif"]
+jpeg = ["crabshell-render/jpeg"]
 gpu = ["crabshell-render/gpu"]
 
 [dependencies]

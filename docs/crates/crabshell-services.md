@@ -215,3 +215,7 @@ Rules settled while building `crabshell-services` (1.3, off-screen gating and pr
 - `Video`, `cx.system_stats`, and `cx.gpu_stats` follow `cx.on_screen()`: inside a `per_output` scope with no shown window, `Video` stops `ffmpeg` while keeping the last frame, and stats remove their timer, stop `nvidia-smi` when no active GPU sampler remains, and stop the stats worker once no active sampler or in-flight read remains.
 - `Video` drains `ffmpeg`'s non-blocking stderr pipe on the event loop (up to 256 KiB per dispatch), retaining the first 4 KiB for error reporting and discarding the rest so verbose stderr output cannot fill the pipe buffer and deadlock `ffmpeg`.
 - `nvidia-smi` is watched with a non-blocking pidfd so an unexpected exit is reaped immediately instead of staying a zombie, and `stop_programs` sends `SIGTERM` to `nvidia-smi`'s process group before shell exit.
+
+Rules settled for Cargo features:
+
+- `audio`, `dbus` and `pam` each gate their services whole. Code that only listens on D-Bus for a service that works without it has its own file: `clock/watch.rs`, `desktop_entries/activate.rs` and `spawn/scope.rs`. Without `dbus`, the clock resyncs only on its ticks, a `DBusActivatable` app runs its `Exec`, and only `systemd-run` puts a program in its own scope.

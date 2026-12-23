@@ -3,7 +3,8 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use super::{DesktopEntries, Service, Sources, object_path};
+use super::activate::object_path;
+use super::{DesktopEntries, Service, Sources};
 use crate::testing::{
   FakeService, Harness, PrivateBus, TempDir, capture_logs, offline, reply, write_program,
 };

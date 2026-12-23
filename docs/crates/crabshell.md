@@ -36,7 +36,7 @@ API rules settled while building `crabshell` (Phase 3, step 4):
 - `Shell::new` calls `crabshell_services::provide` before `root`. Each service starts on first use, so a config that never calls `cx.sway()` opens no Sway connection.
 - `crabshell::jiff` re-exports jiff, since `cx.clock()` hands out a `jiff::Zoned`.
 - The shell logs `workspace switch on screen in X ms` at the first commit from any window after Sway's event. A switch no commit shows within 1 s is dropped. The log reads the Sway service only if a config started it.
-- Linking libpulse costs every config about 2.1 MiB of RSS, even one with no volume widget.
+- Linking libpulse costs a config about 2.1 MiB of RSS, even one with no volume widget, unless it leaves the [`audio` feature](#cargo-features) out.
 
 API rules settled while building `crabshell` (Phase 5, step 1):
 
@@ -481,3 +481,7 @@ Rules settled while building `crabshell` (1.3, IPC, control, greeter, calculator
 - Greeter wallpaper sharing: the partial file is unlinked if stale and opened with `OpenOptions::create_new(true).mode(0o640)` (followed by `set_permissions(0o640)` for restrictive umasks), so a symlink in its place is never written through and the file is never world-readable.
 - Calculator: `Calculation::parse` rejects queries over 4 KiB (`MAX_QUERY`) before trimming or tokenizing.
 - Reload handoff (`cx.session_state`): `persist::load` opens with `O_NONBLOCK | O_NOFOLLOW` and checks the opened descriptor to accept only regular files up to 16 MiB (`MAX_SESSION`, matching notification handoff), reads with `take(MAX_SESSION + 1)`, and removes an oversized regular handoff file while logging once.
+
+Rules settled for Cargo features:
+
+- <a id="cargo-features"></a>Seven features, all on by default, forward to `crabshell-render`, `crabshell-wayland` and `crabshell-services`: `audio`, `dbus`, `pam`, `svg`, `webp`, `gif` and `jpeg`. An item that needs a feature that is off isn't built, so a config that uses it fails to compile instead of getting a still value. CI lints each feature alone and none at all. A new default feature takes its part away from every config that already set `default-features = false`, so say so in the changelog.

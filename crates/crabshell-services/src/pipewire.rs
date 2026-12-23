@@ -22,9 +22,9 @@ use crabshell_reactive::{Memo, Owner, ReadSignal, Signal};
 use crabshell_ui::{Cx, IntoProp};
 
 use crate::Shared;
-use crate::dbus::set_changed;
 use crate::hyprland::cut;
 use crate::lines::panic_message;
+use crate::set_changed;
 use crate::unix::{Outbox, open};
 use pod::{Bad, Builder, Entry, Fields, HEADER, MAX_MESSAGE};
 

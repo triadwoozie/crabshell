@@ -28,7 +28,7 @@ use libpulse_binding::mainloop::threaded::Mainloop;
 use libpulse_binding::volume::{ChannelVolumes, Volume};
 
 use crate::Shared;
-use crate::dbus::set_changed;
+use crate::set_changed;
 
 mod peaks;
 mod sound;

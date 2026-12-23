@@ -27,8 +27,8 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer};
 
 use crate::Shared;
-use crate::dbus::set_changed;
 use crate::lines::{Lines, panic_message};
+use crate::set_changed;
 use crate::unix::{open, send};
 
 /// The largest reply read from one request; a larger one is dropped.

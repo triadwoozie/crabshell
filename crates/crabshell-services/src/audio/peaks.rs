@@ -17,8 +17,8 @@ use libpulse_binding::stream::{FlagSet, PeekResult, State, Stream};
 
 use super::spectrum::{self, Analyzer};
 use super::{Audio, AudioService, Event, Locked, Message, Nodes, Pulse, on_pa_thread};
-use crate::dbus::set_changed;
 use crate::lines::panic_message;
+use crate::set_changed;
 
 /// Peaks a second, as pavucontrol reads them: smooth on a level bar, and
 /// each one wakes the shell, so no more than that.

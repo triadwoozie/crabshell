@@ -14,17 +14,28 @@ categories.workspace = true
 # cargo-fuzz sets it, for `src/fuzz.rs`.
 unexpected_cfgs = { level = "warn", check-cfg = ["cfg(fuzzing)"] }
 
+[features]
+default = ["audio", "dbus", "pam"]
+# Volume, streams, peaks and the spectrum, through libpulse.
+audio = ["dep:libpulse-binding"]
+# Everything that talks to other programs over D-Bus: the tray,
+# notifications, media players, power, Bluetooth, the network, logind,
+# brightness, polkit and the screen reader.
+dbus = ["dep:zbus"]
+# Checking a lock screen's password, through the system's libpam.
+pam = ["dep:nonstick"]
+
 [dependencies]
 calloop.workspace = true
 crabshell-reactive.workspace = true
 crabshell-ui.workspace = true
 inotify.workspace = true
 jiff.workspace = true
-libpulse-binding.workspace = true
+libpulse-binding = { workspace = true, optional = true }
 # Users by uid through NSS, so LDAP and systemd-homed users count.
 nix.workspace = true
 # Authenticating a lock screen's user, through the system's libpam.
-nonstick.workspace = true
+nonstick = { workspace = true, optional = true }
 # pidfd_open and kill, to follow, stop and reap the programs a config runs,
 # opening a file without waiting on a pipe, and telling a socket client that
 # stopped sending from one that hung up.
@@ -32,7 +43,7 @@ rustix.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tracing.workspace = true
-zbus.workspace = true
+zbus = { workspace = true, optional = true }
 
 [dev-dependencies]
 # The Sway tests' private headless Sway, through crabshell-wayland's test

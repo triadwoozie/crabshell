@@ -8,7 +8,9 @@ use std::time::Duration;
 
 use crabshell_reactive::{Memo, ReadSignal, Signal, untrack};
 use crabshell_render::IconLookup;
-use crabshell_services::{DesktopEntry, Notification, ServicesExt};
+use crabshell_services::ServicesExt;
+#[cfg(feature = "dbus")]
+use crabshell_services::{DesktopEntry, Notification};
 use crabshell_ui::{
   Color, Cx, FloatingWindow, IconSource, IntoProp, Lock, Output, Reveal, SessionLock, Window,
 };
@@ -548,6 +550,7 @@ pub trait ShellExt {
   ///   }
   /// }
   /// ```
+  #[cfg(feature = "dbus")]
   fn notification_toplevel(&self, notification: &Notification) -> Option<u64>;
 
   /// The Alt+Tab window switcher's state, shared by every caller: whether
@@ -1100,6 +1103,7 @@ impl ShellExt for Cx {
     crate::greeter::shared(&crate::greeter::folder())
   }
 
+  #[cfg(feature = "dbus")]
   fn notification_toplevel(&self, notification: &Notification) -> Option<u64> {
     let entries = self.desktop_entries();
     let applications = entries.applications();

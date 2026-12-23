@@ -16,7 +16,7 @@ use crabshell_reactive::{ReadSignal, Signal, untrack};
 use crabshell_ui::Cx;
 use nonstick::{AuthnFlags, ConversationAdapter, ErrorCode, Transaction, TransactionBuilder};
 
-use crate::Shared;
+use crate::{Shared, wipe};
 
 /// The longest question or message passed on, in bytes. The rest is cut.
 const MAX_TEXT: usize = 4096;
@@ -204,14 +204,6 @@ impl Drop for Secret {
   fn drop(&mut self) {
     wipe(&mut self.0);
   }
-}
-
-/// Zeroes every byte `bytes` holds room for.
-pub(crate) fn wipe(bytes: &mut Vec<u8>) {
-  bytes.clear();
-  bytes.resize(bytes.capacity(), 0);
-  // So the compiler can't drop the writes as dead before the free.
-  std::hint::black_box(bytes);
 }
 
 /// `cx.pam(service)`.

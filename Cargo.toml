@@ -68,7 +68,8 @@ swash = { version = "0.2.10", default-features = false, features = ["render", "s
 taffy = { version = "0.15.1", default-features = false, features = ["std", "taffy_tree", "flexbox", "grid"] }
 unicode-segmentation = "1.13.3"
 tiny-skia = { version = "0.12.0", default-features = false, features = ["std", "simd"] }
-tracing = "0.1.44"
+# Without "attributes", whose macro crate nothing here uses.
+tracing = { version = "0.1.44", default-features = false, features = ["std"] }
 tracing-subscriber = { version = "0.3.23", default-features = false, features = ["fmt", "std"] }
 # Optional GPU rendering backend (`--features gpu`), off by default so CPU
 # shells keep their ~20 MiB RSS and fast compile times.
@@ -88,12 +89,13 @@ wayland-scanner = "0.31.11"
 wayland-server = "0.31.14"
 zbus = { version = "6.2.1", default-features = false, features = ["default-rt", "proxy"] }
 
-# The workspace's own crates.
+# The workspace's own crates. Those with optional parts come without them,
+# so `crabshell`'s features decide.
 crabshell-reactive = { version = "=1.3.0", path = "crates/crabshell-reactive" }
-crabshell-render = { version = "=1.3.0", path = "crates/crabshell-render" }
-crabshell-services = { version = "=1.3.0", path = "crates/crabshell-services" }
+crabshell-render = { version = "=1.3.0", path = "crates/crabshell-render", default-features = false }
+crabshell-services = { version = "=1.3.0", path = "crates/crabshell-services", default-features = false }
 crabshell-ui = { version = "=1.3.0", path = "crates/crabshell-ui" }
-crabshell-wayland = { version = "=1.3.0", path = "crates/crabshell-wayland" }
+crabshell-wayland = { version = "=1.3.0", path = "crates/crabshell-wayland", default-features = false }
 
 # Dependencies build optimized so tests and dev shells render at full speed,
 # while workspace crates stay unoptimized for fast incremental rebuilds.

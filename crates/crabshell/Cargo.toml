@@ -15,6 +15,21 @@ categories.workspace = true
 unexpected_cfgs = { level = "warn", check-cfg = ["cfg(fuzzing)"] }
 
 [features]
+# Everything but the GPU. A config that needs less turns `default-features`
+# off and names what it uses, for a faster build and less memory.
+default = ["audio", "dbus", "pam", "svg", "webp", "gif", "jpeg"]
+# `cx.audio()`, through libpulse.
+audio = ["crabshell-services/audio"]
+# Every service on D-Bus: the tray, notifications, media players, power,
+# Bluetooth, the network, logind, brightness, polkit and screen readers.
+dbus = ["crabshell-services/dbus"]
+# `cx.pam()`, through the system's libpam.
+pam = ["crabshell-services/pam"]
+# The image formats besides PNG. Most icon themes are SVGs.
+svg = ["crabshell-render/svg"]
+webp = ["crabshell-render/webp"]
+gif = ["crabshell-render/gif"]
+jpeg = ["crabshell-render/jpeg"]
 # Optional GPU rendering backend (`vello` on `wgpu`). Off by default so CPU
 # shells keep their ~20 MiB idle RSS and fast compile times.
 gpu = ["crabshell-render/gpu", "crabshell-wayland/gpu"]

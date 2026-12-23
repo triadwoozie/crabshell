@@ -1,13 +1,9 @@
 //! The clock: the time, truncated to a whole second, minute or day.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
-use std::future::poll_fn;
 use std::path::Path;
-use std::pin::Pin;
 use std::rc::Rc;
 use std::sync::Once;
-use std::task::Poll;
 use std::time::{Duration, Instant};
 
 use calloop::RegistrationToken;
@@ -16,13 +12,13 @@ use crabshell_reactive::{Owner, ReadSignal, Signal, untrack};
 use crabshell_ui::Cx;
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp, Zoned};
-use zbus::export::futures_core::Stream;
-use zbus::{MatchRule, Message, MessageStream};
 
 use crate::Shared;
 
 #[cfg(test)]
 mod tests;
+#[cfg(feature = "dbus")]
+mod watch;
 
 /// How often a clock changes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -40,6 +36,7 @@ pub enum Precision {
 /// How long after the first clock the system bus is reached, so its
 /// connection stays off a first frame's path. A suspend before the
 /// watcher listens goes unannounced, so it resyncs once it does.
+#[cfg(feature = "dbus")]
 const WATCH_AFTER: Duration = if cfg!(test) {
   Duration::from_millis(200)
 } else {
@@ -55,6 +52,7 @@ pub(crate) struct Clocks {
   shared: Rc<Shared>,
   started: RefCell<Vec<Clock>>,
   /// Whether the system bus watcher was started, once per shell.
+  #[cfg(feature = "dbus")]
   watching: Cell<bool>,
 }
 
@@ -115,6 +113,7 @@ impl Clocks {
     Clocks {
       shared,
       started: RefCell::new(Vec::new()),
+      #[cfg(feature = "dbus")]
       watching: Cell::new(false),
     }
   }
@@ -131,6 +130,7 @@ impl Clocks {
       return clock.signal.read_only();
     }
     drop(started);
+    #[cfg(feature = "dbus")]
     if !self.watching.replace(true)
       && let Some(bus) = self.shared.config.system_bus.clone()
       && let Some(event_loop) = self.shared.event_loop()
@@ -139,7 +139,7 @@ impl Clocks {
       let mut bus = Some(bus);
       let later = Box::new(move || {
         if let Some(bus) = bus.take() {
-          clocks.shared.spawn(watch(Rc::clone(&clocks), bus));
+          clocks.shared.spawn(watch::watch(Rc::clone(&clocks), bus));
         }
         TimeoutAction::Drop
       });
@@ -224,6 +224,7 @@ impl Clocks {
   /// Shows the right time at once and sets every running timer afresh
   /// from the wall clock. Timers count monotonic time, which stops in a
   /// suspend.
+  #[cfg(feature = "dbus")]
   fn resync(self: &Rc<Self>) {
     let zone = self.zone();
     let Some(event_loop) = self.shared.event_loop() else {
@@ -236,31 +237,6 @@ impl Clocks {
         event_loop.remove(old);
         clock.timer = self.timer(clock.precision, deadline);
       }
-    }
-  }
-
-  /// Acts on a signal from logind or timedated. A bad one is logged.
-  fn on_message(self: &Rc<Self>, message: &Message) {
-    let body = message.body();
-    match message.header().member().map(|member| member.as_str()) {
-      Some("PrepareForSleep") => match body.deserialize::<bool>() {
-        Ok(true) => {}
-        Ok(false) => self.resync(),
-        Err(error) => tracing::warn!(%error, "a bad PrepareForSleep from logind"),
-      },
-      Some("PropertiesChanged") => {
-        match body.deserialize::<(&str, HashMap<&str, zbus::Variant<'_>>, Vec<&str>)>() {
-          Ok((_, changed, invalidated))
-            if changed.contains_key("Timezone") || invalidated.contains(&"Timezone") =>
-          {
-            tracing::info!(zone = self.zone().iana_name(), "the time zone changed");
-            self.resync();
-          }
-          Ok(_) => {}
-          Err(error) => tracing::warn!(%error, "a bad PropertiesChanged from timedated"),
-        }
-      }
-      _ => {}
     }
   }
 
@@ -309,63 +285,6 @@ impl Drop for Release {
     }
     self.clocks.release(self.precision);
   }
-}
-
-/// Re-syncs `clocks` when the machine resumes and when timedated changes
-/// the time zone, for as long as the bus is there.
-async fn watch(clocks: Rc<Clocks>, bus: zbus::Address) {
-  let (mut sleep, mut zone) = match subscribe(bus).await {
-    Ok(streams) => streams,
-    Err(error) => {
-      tracing::info!(
-          %error,
-          "no system bus: the clock won't re-sync after a suspend or a time zone change"
-      );
-      return;
-    }
-  };
-  // For a resume before the match rules were in, which nobody heard.
-  clocks.resync();
-  loop {
-    let next = poll_fn(|cx| match Pin::new(&mut sleep).poll_next(cx) {
-      Poll::Pending => Pin::new(&mut zone).poll_next(cx),
-      ready => ready,
-    });
-    match next.await {
-      Some(Ok(message)) => clocks.on_message(&message),
-      Some(Err(error)) => tracing::warn!(%error, "a bad message on the system bus"),
-      None => {
-        tracing::info!("the system bus closed: the clock no longer re-syncs");
-        return;
-      }
-    }
-  }
-}
-
-/// Connects to the system bus and subscribes to logind's `PrepareForSleep`
-/// and timedated's `PropertiesChanged`. Match rules only: a proxy would
-/// read properties first, which starts logind and timedated if they are
-/// not running.
-async fn subscribe(bus: zbus::Address) -> zbus::Result<(MessageStream, MessageStream)> {
-  let connection = zbus::connection::Builder::address(bus).build().await?;
-  let signal = || MatchRule::builder().msg_type(zbus::message::Type::Signal);
-  let sleep = signal()
-    .sender("org.freedesktop.login1")
-    .path("/org/freedesktop/login1")
-    .interface("org.freedesktop.login1.Manager")
-    .member("PrepareForSleep")
-    .build()?;
-  let zone = signal()
-    .sender("org.freedesktop.timedate1")
-    .path("/org/freedesktop/timedate1")
-    .interface("org.freedesktop.DBus.Properties")
-    .member("PropertiesChanged")
-    .arg(0, "org.freedesktop.timedate1")
-    .build()?;
-  Ok((
-    MessageStream::for_match_rule(sleep, &connection, None).await?,
-    MessageStream::for_match_rule(zone, &connection, None).await?,
-  ))
 }
 
 /// What a `precision` clock shows now in `zone`, and the instant its timer

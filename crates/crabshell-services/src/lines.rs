@@ -149,6 +149,7 @@ impl Lines {
 
   /// Every whole line still waiting and then the rest, once the sender is
   /// done.
+  #[cfg(any(feature = "dbus", test))]
   pub(crate) fn finish(&mut self, from: &dyn Display) -> Vec<String> {
     let mut lines: Vec<String> = std::iter::from_fn(|| self.next(from)).collect();
     lines.extend(self.rest(from));

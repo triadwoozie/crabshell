@@ -25,9 +25,9 @@ use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 
 use crate::Shared;
-use crate::dbus::set_changed;
 use crate::hyprland::cut;
 use crate::lines::{MAX_LINE, panic_message};
+use crate::set_changed;
 use crate::unix::{open, send};
 
 /// The most workspaces, windows or layout names kept; the rest are left

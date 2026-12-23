@@ -65,8 +65,81 @@
         </table>
         <p>
           A 1080p wallpaper takes about 16 MiB with its window's buffer, which
-          is most of the dashboard's extra. Linking libpulse costs every config
-          about 2.1 MiB, volume widget or not.
+          is most of the dashboard's extra. Linking libpulse costs about 2.1
+          MiB, volume widget or not, unless you
+          <a href="#features">leave the <code>audio</code> feature out</a>.
+        </p>
+        <h2 id="features">Leave out what you don't use</h2>
+        <p>
+          Requires Crabshell 1.4.0 or later. By default a config gets every part
+          below. Turn the defaults off and name the ones you use to build fewer
+          crates and link fewer system libraries:
+        </p>
+        <pre><code class="toml">[dependencies]
+crabshell = { version = "1.4", default-features = false, features = ["dbus", "svg"] }</code></pre>
+        <table>
+          <thead>
+            <tr>
+              <th scope="col">Feature</th>
+              <th scope="col">What it brings</th>
+              <th scope="col">Crates it adds</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <th scope="row"><code>dbus</code></th>
+              <td>
+                The tray, notifications, media players, batteries, Bluetooth,
+                the network, logind, brightness, polkit and screen readers
+              </td>
+              <td>15</td>
+            </tr>
+            <tr>
+              <th scope="row"><code>svg</code></th>
+              <td>SVG icons and images. Most icon themes need it</td>
+              <td>13</td>
+            </tr>
+            <tr>
+              <th scope="row"><code>audio</code></th>
+              <td><code>cx.audio()</code>. Links libpulse</td>
+              <td>5</td>
+            </tr>
+            <tr>
+              <th scope="row"><code>pam</code></th>
+              <td>
+                <code>cx.pam()</code>, which a lock screen checks passwords
+                with. Links libpam
+              </td>
+              <td>4</td>
+            </tr>
+            <tr>
+              <th scope="row"><code>webp</code></th>
+              <td>WebP images</td>
+              <td>3</td>
+            </tr>
+            <tr>
+              <th scope="row"><code>gif</code></th>
+              <td>GIF images</td>
+              <td>2</td>
+            </tr>
+            <tr>
+              <th scope="row"><code>jpeg</code></th>
+              <td>JPEG images</td>
+              <td>2</td>
+            </tr>
+          </tbody>
+        </table>
+        <p>
+          With all of them the shell builds 156 crates, and with none 112. PNG
+          images always work. An image in a format you left out isn't drawn, and
+          the log names the feature it needs. A service you left out isn't in
+          the prelude, so using it fails the build.
+        </p>
+        <p>
+          Without <code>dbus</code>, the clock also stops hearing about a resume
+          from suspend or a new time zone, so it catches up at its next tick.
+          Apps that ask to be started over D-Bus are started by their
+          <code>Exec</code> line instead.
         </p>
         <h2 id="gpu">The GPU renderer</h2>
         <p>

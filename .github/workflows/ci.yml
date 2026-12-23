@@ -53,6 +53,14 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo clippy -p crabshell-render -p crabshell-wayland -p crabshell --all-targets --features gpu -- -D warnings
+      # Code a turned-off feature leaves behind, and what it takes with it.
+      - name: Lint crabshell with each optional part alone, and test the renderer with none
+        run: |
+          set -eu
+          for feature in "" audio dbus pam svg webp gif jpeg; do
+            cargo clippy -p crabshell --no-default-features --features "$feature" -- -D warnings
+          done
+          cargo test -p crabshell-render --no-default-features
 
   check:
     runs-on: ubuntu-latest

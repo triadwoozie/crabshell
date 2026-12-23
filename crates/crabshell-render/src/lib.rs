@@ -71,20 +71,43 @@ mod damage;
 mod disk;
 mod draw;
 mod filters;
-#[cfg(any(test, fuzzing))]
+#[cfg(any(
+  fuzzing,
+  all(
+    test,
+    feature = "svg",
+    feature = "webp",
+    feature = "gif",
+    feature = "jpeg"
+  )
+))]
 pub mod fuzz;
 #[cfg(feature = "gpu")]
 mod gpu;
 mod icons;
 mod images;
 mod picture;
+#[cfg_attr(not(feature = "svg"), path = "svg_off.rs")]
+mod svg;
 mod theme;
 mod thumbnails;
 mod trim;
 mod worker;
 
-#[cfg(test)]
+// They draw every format.
+#[cfg(all(
+  test,
+  feature = "svg",
+  feature = "webp",
+  feature = "gif",
+  feature = "jpeg"
+))]
 mod tests;
+#[cfg(all(
+  test,
+  not(any(feature = "svg", feature = "webp", feature = "gif", feature = "jpeg"))
+))]
+mod tests_off;
 
 pub use capture::{Turn, capture_frame, frame_size};
 pub use colors::quantize_colors;
