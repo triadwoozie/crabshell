@@ -5,6 +5,7 @@ use tiny_skia::Pixmap;
 
 use super::fixture;
 use crate::images::{filtered, scale};
+use crate::picture::Ready;
 
 /// The file at `path` as a `width` by `height` pixmap, unfiltered.
 fn rasterize(path: &std::path::Path, width: u32, height: u32, fit: Fit) -> Result<Pixmap, String> {
@@ -194,7 +195,7 @@ fn cached<'a>(
   path: &std::path::Path,
   size: (u32, u32),
   fit: Fit,
-) -> Option<&'a Pixmap> {
+) -> Option<&'a Ready> {
   icons.picture(&view(path, fit, ImageFilters::default()), size, 1.0)
 }
 

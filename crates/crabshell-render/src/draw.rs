@@ -311,6 +311,12 @@ impl Renderer {
     }
   }
 
+  /// Whether the open GPU device holds what draws render through, for tests.
+  #[cfg(all(test, feature = "gpu"))]
+  pub(crate) fn gpu_holds_targets(&self) -> bool {
+    self.gpu.as_ref().is_some_and(|gpu| gpu.holds_targets())
+  }
+
   /// Whether the GPU device is open.
   pub fn gpu_open(&self) -> bool {
     #[cfg(feature = "gpu")]
@@ -530,12 +536,13 @@ impl Renderer {
   }
 
   /// Drops large cached images (>= 1 MiB) once the shell is idle, keeping
-  /// small icons, preloaded images, playing GIFs and failure markers.
+  /// small icons, preloaded images, playing GIFs and failure markers, and
+  /// what the GPU renders through.
   pub fn trim_idle_images(&mut self) {
     let evicted = self.icons.trim_idle_images();
     #[cfg(feature = "gpu")]
     if let Some(gpu) = &mut self.gpu {
-      gpu.trim_idle_images();
+      gpu.trim_idle();
     }
     if evicted {
       crate::trim::heap();
@@ -632,6 +639,7 @@ impl Renderer {
     if self.backend == RenderBackend::Gpu
       && let Some(gpu) = self.gpu.as_mut()
     {
+      history.kept.clear();
       return gpu.draw(
         view,
         damage,

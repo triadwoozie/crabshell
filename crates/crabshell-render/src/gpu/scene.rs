@@ -23,12 +23,13 @@ use vello::peniko::{
 };
 use vello::{Glyph, Scene};
 
-use super::GpuCache;
+use super::FontCache;
 use super::shader::{ShaderEngine, ShadowCast};
 use crate::damage::PixelRect;
 use crate::draw::sides::{self, Sides};
 use crate::draw::{self, BlurredBox, Corners, fit_dash};
 use crate::icons::{Drawn, Icons};
+use crate::picture::Ready;
 
 /// GPU resources passed into scene encoding for custom `ShaderEffect` nodes.
 pub(super) struct ShaderCtx<'a> {
@@ -56,7 +57,7 @@ pub(super) fn encode(
   fonts: &mut FontSystem,
   glyphs: &mut SwashCache,
   icons: &mut Icons,
-  cache: &mut GpuCache,
+  font_data: &mut FontCache,
   shaders: &mut ShaderCtx<'_>,
 ) {
   let mut encoder = Encoder {
@@ -70,7 +71,7 @@ pub(super) fn encode(
     fonts,
     glyphs,
     icons,
-    cache,
+    font_data,
     shaders,
     in_transform: false,
     clip: Some(Rect::new(0.0, 0.0, view.size().width, view.size().height)),
@@ -91,7 +92,7 @@ struct Encoder<'a, 's> {
   fonts: &'a mut FontSystem,
   glyphs: &'a mut SwashCache,
   icons: &'a mut Icons,
-  cache: &'a mut GpuCache,
+  font_data: &'a mut FontCache,
   shaders: &'a mut ShaderCtx<'s>,
   in_transform: bool,
   clip: Option<Rect>,
@@ -250,7 +251,7 @@ impl Encoder<'_, '_> {
         fonts: self.fonts,
         glyphs: self.glyphs,
         icons: self.icons,
-        cache: self.cache,
+        font_data: self.font_data,
         shaders: self.shaders,
         in_transform: true,
         clip: None,
@@ -415,7 +416,7 @@ impl Encoder<'_, '_> {
         fonts: self.fonts,
         glyphs: self.glyphs,
         icons: self.icons,
-        cache: self.cache,
+        font_data: self.font_data,
         shaders: self.shaders,
         in_transform: true,
         clip: None,
@@ -847,7 +848,7 @@ impl Encoder<'_, '_> {
     } else if let Some((pixmap, ox, oy)) =
       raster_blurred_box(shape, corners, sigma as f32, shadow.color, false)
     {
-      let img = self.cache.transient_image(&pixmap);
+      let img = Ready::from(pixmap).image();
       self.scene.draw_image(
         &ImageBrush::new(img),
         self.transform * Affine::translate((f64::from(ox), f64::from(oy))),
@@ -969,7 +970,7 @@ impl Encoder<'_, '_> {
         self.transform,
         &inside_path,
       );
-      let img = self.cache.transient_image(&pixmap);
+      let img = Ready::from(pixmap).image();
       self.scene.draw_image(
         &ImageBrush::new(img),
         self.transform * Affine::translate((f64::from(x), f64::from(y))),
@@ -1024,7 +1025,7 @@ impl Encoder<'_, '_> {
         let Some(picture) = self.icons.mask(Path::new(path), (w, h), self.scale) else {
           return;
         };
-        let img = self.cache.image(picture);
+        let img = picture.image();
         self.scene.push_layer(
           Fill::NonZero,
           BlendMode::new(Mix::Normal, Compose::DestIn),
@@ -1522,7 +1523,7 @@ impl Encoder<'_, '_> {
         if color.a == 0 {
           continue;
         }
-        if let Some(font_data) = self.cache.font(self.fonts, first.font_id) {
+        if let Some(font_data) = self.font_data.get(self.fonts, first.font_id) {
           let coords: Vec<_> = self
             .fonts
             .get_font_instance(first.font_id, first.font_weight, first.font_variations)
@@ -1629,7 +1630,7 @@ impl Encoder<'_, '_> {
       }
       SwashContent::SubpixelMask => return,
     }
-    let img = self.cache.transient_image(&pixmap);
+    let img = Ready::from(pixmap).image();
     let x = f64::from(physical.x + image.placement.left);
     let y = f64::from(physical.y - image.placement.top);
     self.scene.draw_image(
@@ -1720,7 +1721,7 @@ impl Encoder<'_, '_> {
       _ => icon.source,
     };
     if let Some(pixels) = self.icons.get(source, sizes, icon.tint) {
-      let img = self.cache.image(pixels);
+      let img = pixels.image();
       self.scene.draw_image(
         &ImageBrush::new(img),
         self.transform * Affine::translate((x, y)),
@@ -1749,14 +1750,14 @@ impl Encoder<'_, '_> {
     }
     match self.icons.image(image, (width, height), self.scale) {
       Some(Drawn::One(pixels)) if (pixels.width(), pixels.height()) == (width, height) => {
-        let img = self.cache.image(pixels);
+        let img = pixels.image();
         self.scene.draw_image(
           &ImageBrush::new(img),
           self.transform * Affine::translate((x, y)),
         );
       }
       Some(Drawn::One(pixels)) => {
-        let img = self.cache.image(pixels);
+        let img = pixels.image();
         let sx = f64::from(width) / f64::from(pixels.width());
         let sy = f64::from(height) / f64::from(pixels.height());
         let dst = KurboRect::new(x, y, x + f64::from(width), y + f64::from(height));
@@ -1785,7 +1786,6 @@ impl Encoder<'_, '_> {
       Some(Drawn::Two { from, to, t }) => {
         draw_image_transition(
           self.scene,
-          self.cache,
           self.transform,
           (x, y),
           from,
@@ -1814,7 +1814,7 @@ impl Encoder<'_, '_> {
       .icons
       .capture(capture, (width, height), (filters, self.scale), true)
     {
-      let img = self.cache.image(&pixels.pixmap);
+      let img = pixels.image();
       let x = f64::from((capture.rect.x * self.scale).round());
       let y = f64::from((capture.rect.y * self.scale).round());
       self.scene.draw_image(
@@ -2010,11 +2010,10 @@ fn append_arc(
 #[allow(clippy::too_many_arguments)]
 fn draw_image_transition(
   scene: &mut Scene,
-  cache: &mut GpuCache,
   transform: Affine,
   (x, y): (f64, f64),
-  from: Option<&Pixmap>,
-  to: &Pixmap,
+  from: Option<&Ready>,
+  to: &Ready,
   t: f32,
   kind: ImageTransition,
 ) {
@@ -2024,12 +2023,12 @@ fn draw_image_transition(
   let t = t.clamp(0.0, 1.0);
   match kind {
     ImageTransition::None => {
-      let img = cache.image(to);
+      let img = to.image();
       scene.draw_image(&ImageBrush::new(img), at);
     }
     ImageTransition::Crossfade(_) => {
       if let Some(old) = same_size_from {
-        let old_img = cache.image(old);
+        let old_img = old.image();
         let brush = ImageBrush {
           image: old_img,
           sampler: ImageSampler {
@@ -2039,7 +2038,7 @@ fn draw_image_transition(
         };
         scene.draw_image(&brush, at);
       }
-      let new_img = cache.image(to);
+      let new_img = to.image();
       let brush = ImageBrush {
         image: new_img,
         sampler: ImageSampler {
@@ -2052,7 +2051,7 @@ fn draw_image_transition(
     ImageTransition::Wipe(_, angle) => {
       let angle = if angle.is_finite() { angle } else { 90.0 };
       if let Some(old) = same_size_from {
-        let old_img = cache.image(old);
+        let old_img = old.image();
         scene.draw_image(&ImageBrush::new(old_img), at);
       }
       let (sin, cos) = f64::from(angle).to_radians().sin_cos();
@@ -2072,33 +2071,40 @@ fn draw_image_transition(
       poly.line_to((bx - px * span, by - py * span));
       poly.close_path();
       scene.push_layer(Fill::NonZero, BlendMode::default(), 1.0, at, &poly);
-      let new_img = cache.image(to);
+      let new_img = to.image();
       scene.draw_image(&ImageBrush::new(new_img), at);
       scene.pop_layer();
     }
     ImageTransition::Circle(_) => {
       if let Some(old) = same_size_from {
-        let old_img = cache.image(old);
+        let old_img = old.image();
         scene.draw_image(&ImageBrush::new(old_img), at);
       }
       let radius = (w / 2.0).hypot(h / 2.0) * f64::from(t);
       if radius > 0.0 {
         let circle = Circle::new((w / 2.0, h / 2.0), radius);
         scene.push_layer(Fill::NonZero, BlendMode::default(), 1.0, at, &circle);
-        let new_img = cache.image(to);
+        let new_img = to.image();
         scene.draw_image(&ImageBrush::new(new_img), at);
         scene.pop_layer();
       }
     }
     ImageTransition::Pixelate(_) => {
       if let Some(mut scratch) = Pixmap::new(to.width(), to.height()) {
-        draw::draw_transition(&mut scratch.as_mut(), (0, 0), same_size_from, to, t, kind);
-        let img = cache.transient_image(&scratch);
+        draw::draw_transition(
+          &mut scratch.as_mut(),
+          (0, 0),
+          same_size_from.map(|from| &**from),
+          to,
+          t,
+          kind,
+        );
+        let img = Ready::from(scratch).image();
         scene.draw_image(&ImageBrush::new(img), at);
       }
     }
     _ => {
-      let img = cache.image(to);
+      let img = to.image();
       scene.draw_image(&ImageBrush::new(img), at);
     }
   }

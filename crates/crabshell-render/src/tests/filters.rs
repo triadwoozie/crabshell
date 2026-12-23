@@ -6,6 +6,7 @@ use tiny_skia::Pixmap;
 
 use super::fixture;
 use crate::filters::{apply, bayer, blur, pixels};
+use crate::picture::Ready;
 
 const NONE: ImageFilters = ImageFilters::new();
 
@@ -227,7 +228,7 @@ fn a_tinted_icon_is_cached_apart_from_the_plain_one() {
   let source = crabshell_ui::IconSource::File(fixture("shapes.svg"));
   let white = Some(Color::rgb(255, 255, 255));
   // Inside the dark circle, off the line across it.
-  let middle = |pixmap: &Pixmap| {
+  let middle = |pixmap: &Ready| {
     let pixel = pixmap.pixel(6, 6).expect("inside");
     [pixel.red(), pixel.green(), pixel.blue(), pixel.alpha()]
   };

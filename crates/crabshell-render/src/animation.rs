@@ -14,6 +14,7 @@ use tiny_skia::Pixmap;
 use crate::disk::kept_or_filtered;
 use crate::icons::premultiplied;
 use crate::images::{Encoded, Format, MAX_BYTES, MAX_PIXELS, Picture, check, filtered, finish};
+use crate::picture::Ready;
 
 /// The most canvas pixels a GIF's frames may come to together: each is
 /// composed on the canvas on the loop's thread at its first draw, so this
@@ -35,7 +36,7 @@ impl Frames {
   pub(crate) fn still(pixmap: Pixmap) -> Frames {
     Frames {
       frames: vec![Frame {
-        pixmap,
+        pixmap: pixmap.into(),
         delay: Duration::ZERO,
       }],
       repeats: Some(0),
@@ -45,7 +46,7 @@ impl Frames {
 
 /// One frame, scaled and filtered, and how long it shows.
 pub(crate) struct Frame {
-  pub(crate) pixmap: Pixmap,
+  pub(crate) pixmap: Ready,
   pub(crate) delay: Duration,
 }
 
@@ -137,7 +138,7 @@ pub(crate) fn frames_within(
       frames.truncate(1);
       break;
     }
-    let pixmap = finish(&Picture::Pixels(canvas), size, fit, filters, scale)?;
+    let pixmap = finish(&Picture::Pixels(canvas), size, fit, filters, scale)?.into();
     frames.push(Frame { pixmap, delay });
   }
   let repeats = match gif.decoder.repeat() {

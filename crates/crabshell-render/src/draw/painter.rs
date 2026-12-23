@@ -1608,7 +1608,14 @@ impl Painter<'_> {
         }
       }
       Some(Drawn::Two { from, to, t }) => {
-        transition::draw(pixmap, (x, y), from, to, t, image.transition);
+        transition::draw(
+          pixmap,
+          (x, y),
+          from.map(|from| &**from),
+          to,
+          t,
+          image.transition,
+        );
       }
       None => {}
     }
@@ -1629,7 +1636,7 @@ impl Painter<'_> {
         .icons
         .capture(capture, (width, height), (filters, self.grid.scale), true)
     {
-      transition::blit(pixmap, (x, y), &pixels.pixmap);
+      transition::blit(pixmap, (x, y), pixels);
     }
   }
 

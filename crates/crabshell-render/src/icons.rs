@@ -19,6 +19,7 @@ use tiny_skia::{FilterQuality, IntRect, Pixmap, PixmapPaint, PixmapRef, Transfor
 
 use crate::animation::Frames;
 use crate::images::{Encoded, Format, Static};
+use crate::picture::Ready;
 use crate::theme::{IconLookup, Lookup, Themes};
 use crate::worker::{Job, Worker};
 
@@ -93,8 +94,6 @@ pub(crate) struct Icons {
   /// Each screencopy view's frame, scaled to its box: one a view, replaced
   /// when its frame or box changes.
   captures: HashMap<u64, Capture>,
-  #[cfg(feature = "gpu")]
-  capture_revision: u64,
   /// Each animated image's place in its GIF, by image id.
   playbacks: HashMap<u64, Playback>,
   /// What each image with a transition shows, by image id.
@@ -213,12 +212,12 @@ struct Shown {
 
 /// What an image draws: its picture, or two in a transition.
 pub(crate) enum Drawn<'a> {
-  One(&'a Pixmap),
+  One(&'a Ready),
   /// The picture left, if any loaded, and the one coming in, `t` of the
   /// way, eased.
   Two {
-    from: Option<&'a Pixmap>,
-    to: &'a Pixmap,
+    from: Option<&'a Ready>,
+    to: &'a Ready,
     t: f32,
   },
 }
@@ -275,14 +274,8 @@ struct Capture {
   crop: Option<IntRect>,
   filters: FilterKey,
   /// `None` if the frame couldn't be scaled; drawn as nothing.
-  pixmap: Option<CapturePixels>,
+  pixmap: Option<Ready>,
   used: u64,
-}
-
-pub(crate) struct CapturePixels {
-  pub(crate) pixmap: Pixmap,
-  #[cfg(feature = "gpu")]
-  pub(crate) revision: u64,
 }
 
 /// What an icon was rasterized from, and at what size.
@@ -449,8 +442,6 @@ impl Icons {
       rasterized: 0,
       lookups: 0,
       captures: HashMap::new(),
-      #[cfg(feature = "gpu")]
-      capture_revision: 0,
       playbacks: HashMap::new(),
       transitions: HashMap::new(),
       modified: HashMap::new(),
@@ -680,7 +671,7 @@ impl Icons {
     source: &IconSource,
     (side, size, scale): (u32, u32, u32),
     tint: Option<Color>,
-  ) -> Option<&Pixmap> {
+  ) -> Option<&Ready> {
     let key = match source {
       IconSource::Name(name) => Key::Name {
         theme: self.lookup.borrow().theme.clone(),
@@ -956,7 +947,7 @@ impl Icons {
   /// The file at `path` scaled to `size` to mask with, unfiltered and
   /// paused on its first frame, so a GIF never wakes the loop. A failure
   /// is logged once per path, so a box that changes size logs once.
-  pub(crate) fn mask(&mut self, path: &Path, size: (u32, u32), scale: f32) -> Option<&Pixmap> {
+  pub(crate) fn mask(&mut self, path: &Path, size: (u32, u32), scale: f32) -> Option<&Ready> {
     let source = IconSource::File(path.to_owned());
     let image = ImageView {
       id: u64::MAX,
@@ -994,7 +985,7 @@ impl Icons {
     image: &ImageView<'_>,
     size: (u32, u32),
     scale: f32,
-  ) -> Option<&Pixmap> {
+  ) -> Option<&Ready> {
     match self.image(image, size, scale)? {
       Drawn::One(pixmap) | Drawn::Two { to: pixmap, .. } => Some(pixmap),
     }
@@ -1525,7 +1516,7 @@ impl Icons {
     (width, height): (u32, u32),
     (filters, scale): (&ImageFilters, f32),
     snap_crop: bool,
-  ) -> Option<&CapturePixels> {
+  ) -> Option<&Ready> {
     let view = capture.id;
     let frame = capture.frame;
     let fit = capture.fit;
@@ -1619,14 +1610,7 @@ impl Icons {
           fit,
           crop,
           filters: key,
-          pixmap: scaled.ok().map(|pixmap| CapturePixels {
-            pixmap,
-            #[cfg(feature = "gpu")]
-            revision: {
-              self.capture_revision += 1;
-              self.capture_revision
-            },
-          }),
+          pixmap: scaled.ok().map(Ready::from),
           used: self.frame,
         },
       );
@@ -1657,7 +1641,7 @@ impl Icons {
   }
 
   /// The cached pixmap for `key`, marked used by this draw.
-  fn used(&mut self, key: &Key) -> Option<&Pixmap> {
+  fn used(&mut self, key: &Key) -> Option<&Ready> {
     let entry = self.cache.get_mut(key)?;
     entry.used = self.frame;
     Some(&entry.frames.as_ref()?.frames.first()?.pixmap)
@@ -1879,7 +1863,7 @@ fn address(data: &Rc<[u8]>) -> usize {
 }
 
 /// Frame `index` of the picture cached under `key`.
-fn frame<'a>(cache: &'a HashMap<Key, Entry>, key: &Key, index: usize) -> Option<&'a Pixmap> {
+fn frame<'a>(cache: &'a HashMap<Key, Entry>, key: &Key, index: usize) -> Option<&'a Ready> {
   Some(&cache.get(key)?.frames.as_ref()?.frames.get(index)?.pixmap)
 }
 

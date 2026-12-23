@@ -12,13 +12,12 @@ use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 
 use crabshell_ui::{Color, Projective, ShaderView};
-use tiny_skia::Pixmap;
 use vello::peniko::{Color as PenikoColor, ImageData};
 use vello::{AaConfig, RenderParams, Scene};
 
-use super::{BlobKey, IMAGE_RECENT, block_on, preserve_image_atlas, sample_hash};
+use super::{IMAGE_RECENT, block_on, preserve_image_atlas};
 use crate::draw::effects::MAX_SHADOW_RADIUS;
-use crate::icons::CapturePixels;
+use crate::picture::Ready;
 
 /// Maximum WGSL source length accepted from a config (64 KiB).
 const MAX_WGSL_BYTES: usize = 64 * 1024;
@@ -250,12 +249,13 @@ struct InputTexture {
   _texture: wgpu::Texture,
   view: wgpu::TextureView,
   used: u64,
-  revision: u64,
+  /// The picture uploaded, by its id.
+  picture: u64,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum InputKey {
-  Image(BlobKey),
+  Image(u64),
   Capture(u64),
 }
 
@@ -366,16 +366,9 @@ impl ShaderEngine {
     &mut self,
     device: &wgpu::Device,
     queue: &wgpu::Queue,
-    pixmap: &Pixmap,
+    pixmap: &Ready,
   ) -> wgpu::TextureView {
-    let data = pixmap.data();
-    let key = InputKey::Image(BlobKey {
-      ptr: data.as_ptr() as usize,
-      width: pixmap.width(),
-      height: pixmap.height(),
-      sample: sample_hash(data),
-    });
-    self.ensure_input(device, queue, pixmap, key, 0)
+    self.ensure_input(device, queue, pixmap, InputKey::Image(pixmap.id()))
   }
 
   pub(super) fn upload_capture(
@@ -383,16 +376,10 @@ impl ShaderEngine {
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     id: u64,
-    pixels: &CapturePixels,
+    pixels: &Ready,
   ) -> wgpu::TextureView {
     // Replacing the previous upload prevents live frames piling up in the cache.
-    self.ensure_input(
-      device,
-      queue,
-      &pixels.pixmap,
-      InputKey::Capture(id),
-      pixels.revision,
-    )
+    self.ensure_input(device, queue, pixels, InputKey::Capture(id))
   }
 
   pub(super) fn forget_captures(&mut self, gone: &[u64]) {
@@ -1011,7 +998,26 @@ impl ShaderEngine {
   /// Evicts unused shader targets (unregistering them from Vello) and stale
   /// uploaded input textures.
   pub(super) fn finish_frame(&mut self, vello: &mut vello::Renderer) {
-    let keep_since = self.frame.saturating_sub(IMAGE_RECENT);
+    self.drop_unused(self.frame.saturating_sub(IMAGE_RECENT), vello);
+    self.frame = self.frame.wrapping_add(1);
+  }
+
+  /// Frees every target and input texture, which the next draw makes again.
+  pub(super) fn trim_idle(&mut self, vello: &mut vello::Renderer) {
+    self.drop_unused(u64::MAX, vello);
+  }
+
+  /// Whether it holds a target or an input texture, for tests.
+  #[cfg(test)]
+  pub(super) fn holds_targets(&self) -> bool {
+    !(self.targets.is_empty()
+      && self.proj_targets.is_empty()
+      && self.shadow_targets.is_empty()
+      && self.inputs.is_empty())
+  }
+
+  /// Frees what no draw since `keep_since` used.
+  fn drop_unused(&mut self, keep_since: u64, vello: &mut vello::Renderer) {
     let stale: Vec<u64> = self
       .targets
       .iter()
@@ -1046,7 +1052,6 @@ impl ShaderEngine {
       }
     }
     self.inputs.retain(|_, tex| tex.used >= keep_since);
-    self.frame = self.frame.wrapping_add(1);
   }
 
   /// Uploads `pixmap` (unpremultiplied to straight RGBA) into a cached `wgpu`
@@ -1055,14 +1060,13 @@ impl ShaderEngine {
     &mut self,
     device: &wgpu::Device,
     queue: &wgpu::Queue,
-    pixmap: &Pixmap,
+    pixmap: &Ready,
     key: InputKey,
-    revision: u64,
   ) -> wgpu::TextureView {
     let data = pixmap.data();
     let frame = self.frame;
     if let Some(entry) = self.inputs.get_mut(&key)
-      && entry.revision == revision
+      && entry.picture == pixmap.id()
     {
       entry.used = frame;
       return entry.view.clone();
@@ -1113,7 +1117,7 @@ impl ShaderEngine {
         _texture: texture,
         view: view.clone(),
         used: frame,
-        revision,
+        picture: pixmap.id(),
       },
     );
     view

@@ -16,8 +16,7 @@ use std::task::{Context, Poll, Wake, Waker};
 use cosmic_text::fontdb;
 use cosmic_text::{FontSystem, SwashCache};
 use crabshell_ui::{Rect, TextSystem, WindowView};
-use tiny_skia::Pixmap;
-use vello::peniko::{Blob, Color, FontData, ImageAlphaType, ImageData, ImageFormat};
+use vello::peniko::{Blob, Color, FontData};
 use vello::{AaConfig, AaSupport, RenderParams, RendererOptions, Scene};
 
 use crate::damage::{BufferAge, DamageHistory, PixelRect};
@@ -30,7 +29,7 @@ pub(crate) mod shader;
 
 pub(crate) use opening::{Opening, join_threads};
 
-/// How many GPU draws an uploaded image blob stays cached before eviction.
+/// How many GPU draws an unused shader target or input texture stays cached.
 pub(super) const IMAGE_RECENT: u64 = 64;
 
 /// Workaround for Vello 0.12's `resolve_solid_paths_only` early return:
@@ -102,84 +101,14 @@ struct Target {
   bind_group: wgpu::BindGroup,
 }
 
-/// Stable GPU image blob keyed by a pixmap's pointer, size, and a quick
-/// content sample so Vello's image atlas hits warm across animated frames.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(super) struct BlobKey {
-  pub(super) ptr: usize,
-  pub(super) width: u32,
-  pub(super) height: u32,
-  pub(super) sample: u64,
-}
+/// The `FontData` handles kept across GPU frames.
+#[derive(Default)]
+pub(super) struct FontCache(HashMap<fontdb::ID, FontData>);
 
-struct CachedBlob {
-  image: ImageData,
-  used: u64,
-}
-
-/// Caches `peniko::ImageData` and `FontData` handles across GPU frames.
-pub(super) struct GpuCache {
-  images: HashMap<BlobKey, CachedBlob>,
-  fonts: HashMap<fontdb::ID, FontData>,
-  frame: u64,
-}
-
-impl GpuCache {
-  fn new() -> GpuCache {
-    GpuCache {
-      images: HashMap::new(),
-      fonts: HashMap::new(),
-      frame: 0,
-    }
-  }
-
-  /// Wraps a premultiplied `Pixmap` into a stable `ImageData` whose `Blob`
-  /// id stays identical while the pixmap stays cached.
-  pub(super) fn image(&mut self, pixmap: &Pixmap) -> ImageData {
-    let data = pixmap.data();
-    let key = BlobKey {
-      ptr: data.as_ptr() as usize,
-      width: pixmap.width(),
-      height: pixmap.height(),
-      sample: sample_hash(data),
-    };
-    let frame = self.frame;
-    if let Some(entry) = self.images.get_mut(&key) {
-      entry.used = frame;
-      return entry.image.clone();
-    }
-    let image = ImageData {
-      data: Blob::new(Arc::new(data.to_vec())),
-      format: ImageFormat::Rgba8,
-      alpha_type: ImageAlphaType::AlphaPremultiplied,
-      width: pixmap.width(),
-      height: pixmap.height(),
-    };
-    self.images.insert(
-      key,
-      CachedBlob {
-        image: image.clone(),
-        used: frame,
-      },
-    );
-    image
-  }
-
-  /// A one-shot premultiplied `ImageData` that isn't kept across frames
-  /// (used for ephemeral shadows or pixelate frames).
-  pub(super) fn transient_image(&self, pixmap: &Pixmap) -> ImageData {
-    ImageData {
-      data: Blob::new(Arc::new(pixmap.data().to_vec())),
-      format: ImageFormat::Rgba8,
-      alpha_type: ImageAlphaType::AlphaPremultiplied,
-      width: pixmap.width(),
-      height: pixmap.height(),
-    }
-  }
-
+impl FontCache {
   /// Looks up or caches the `FontData` for `id` from `fonts`'s database.
-  pub(super) fn font(&mut self, fonts: &FontSystem, id: fontdb::ID) -> Option<FontData> {
-    if let Some(cached) = self.fonts.get(&id) {
+  pub(super) fn get(&mut self, fonts: &FontSystem, id: fontdb::ID) -> Option<FontData> {
+    if let Some(cached) = self.0.get(&id) {
       return Some(cached.clone());
     }
     let face = fonts.db().face(id)?;
@@ -192,23 +121,11 @@ impl GpuCache {
       }
     };
     let data = FontData::new(Blob::new(bytes), face.index);
-    if self.fonts.len() >= FONT_CACHE_LIMIT {
-      self.fonts.clear();
+    if self.0.len() >= FONT_CACHE_LIMIT {
+      self.0.clear();
     }
-    self.fonts.insert(id, data.clone());
+    self.0.insert(id, data.clone());
     Some(data)
-  }
-
-  fn finish_frame(&mut self) {
-    let keep_since = self.frame.saturating_sub(IMAGE_RECENT);
-    self.images.retain(|_, entry| entry.used >= keep_since);
-    self.frame = self.frame.wrapping_add(1);
-  }
-
-  fn trim_idle_images(&mut self) {
-    self
-      .images
-      .retain(|_, entry| entry.image.data.data().len() < crate::icons::IDLE_IMAGE_BYTES);
   }
 }
 
@@ -240,7 +157,7 @@ pub(crate) struct GpuRenderer {
   pack_layout: wgpu::BindGroupLayout,
   target: Option<Target>,
   scene: Scene,
-  cache: GpuCache,
+  font_data: FontCache,
   shaders: shader::ShaderEngine,
 }
 
@@ -299,7 +216,7 @@ impl GpuRenderer {
       pack_layout,
       target: None,
       scene: Scene::new(),
-      cache: GpuCache::new(),
+      font_data: FontCache::default(),
       shaders: shader::ShaderEngine::default(),
     })
   }
@@ -315,8 +232,17 @@ impl GpuRenderer {
     self.shaders.forget_captures(gone);
   }
 
-  pub(crate) fn trim_idle_images(&mut self) {
-    self.cache.trim_idle_images();
+  /// Frees the textures and buffers draws render through, which the next
+  /// draw makes again, for an idle shell.
+  pub(crate) fn trim_idle(&mut self) {
+    self.target = None;
+    self.shaders.trim_idle(&mut self.vello);
+  }
+
+  /// Whether it holds what draws render through, for tests.
+  #[cfg(test)]
+  pub(crate) fn holds_targets(&self) -> bool {
+    self.target.is_some() || self.shaders.holds_targets()
   }
 
   /// Draws `view`'s dirty area into `pixels` and returns the areas to report
@@ -371,7 +297,7 @@ impl GpuRenderer {
       &mut fonts,
       glyphs,
       icons,
-      &mut self.cache,
+      &mut self.font_data,
       &mut shader_ctx,
     );
     drop(fonts);
@@ -380,7 +306,6 @@ impl GpuRenderer {
 
     icons.repainted(&[(0, 0)]);
     icons.end_frame();
-    self.cache.finish_frame();
     self.shaders.finish_frame(&mut self.vello);
     if glyphs.image_cache.len() > GLYPH_CACHE_LIMIT {
       glyphs.image_cache.clear();
@@ -583,25 +508,6 @@ fn dirty_union(rects: &[PixelRect], width: u32, height: u32) -> Option<PixelRect
     bottom = bottom.max(rect.y.saturating_add(rect.height).min(height));
   }
   (left < right && top < bottom).then(|| PixelRect::new(left, top, right - left, bottom - top))
-}
-
-/// Fast strided 64-bit FNV-1a sample hash over pixmap bytes so reused
-/// allocations never collide in `GpuCache`.
-pub(super) fn sample_hash(bytes: &[u8]) -> u64 {
-  let mut h = 0xcbf2_9ce4_8422_2325_u64;
-  let len = bytes.len();
-  if len == 0 {
-    return h;
-  }
-  let step = (len / 32).max(1);
-  let mut i = 0;
-  while i < len {
-    h ^= u64::from(bytes[i]);
-    h = h.wrapping_mul(0x0100_0000_01b3);
-    i += step;
-  }
-  h ^= u64::from(bytes[len - 1]);
-  h.wrapping_mul(0x0100_0000_01b3)
 }
 
 fn request_adapter(

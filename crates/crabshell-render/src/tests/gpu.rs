@@ -1142,6 +1142,65 @@ mod accelerated {
   }
 
   #[test]
+  fn a_picture_shares_its_pixels_with_the_gpu_under_an_id_of_its_own() {
+    use crate::picture::Ready;
+
+    let picture = || Ready::from(tiny_skia::Pixmap::new(4, 4).expect("a pixmap"));
+    let (one, other) = (picture(), picture());
+    let image = one.image();
+    assert_eq!(image.data.data().as_ptr(), one.data().as_ptr(), "no copy");
+    assert_eq!(image.data.id(), one.clone().id());
+    assert_ne!(one.id(), other.id(), "alike, but two pictures");
+  }
+
+  #[test]
+  fn an_idle_gpu_renderer_frees_its_targets_and_draws_the_same_after() {
+    use crabshell_ui::ShaderEffect;
+
+    let mut gpu = gpu_scene();
+    let panel = PanelWindow::new(&Output::new("DP-1")).child(
+      ShaderEffect::new("fn shade(uv: vec2<f32>) -> vec4<f32> { return vec4<f32>(uv, 0.5, 1.0); }")
+        .style(Style::new().width(32.0).height(32.0)),
+    );
+    let window = gpu.window(panel, 32.0, 32.0);
+    let first = gpu.full(&window, 1.0);
+    assert!(gpu.renderer.gpu_holds_targets());
+
+    gpu.renderer.trim_idle_images();
+    assert!(!gpu.renderer.gpu_holds_targets());
+    assert_eq!(gpu.full(&window, 1.0).pixels, first.pixels);
+  }
+
+  #[test]
+  fn a_gpu_draw_drops_the_layers_cpu_draws_kept() {
+    let mut scene = Scene::new();
+    let opacity = scene.cx.signal(0.9_f32);
+    let panel = PanelWindow::new(&Output::new("DP-1")).child(Row::new().style(move || {
+      Style::new()
+        .width(32.0)
+        .height(32.0)
+        .background(Color::rgb(200, 0, 0))
+        .opacity(opacity.get())
+    }));
+    let window = scene.window(panel, 32.0, 32.0);
+    let mut history = DamageHistory::new();
+    let mut buffer = Buffer::new(&window, 1.0);
+    scene.draw(&window, &mut history, &mut buffer);
+    for step in [0.8, 0.7] {
+      opacity.set(step);
+      scene.frame(&window);
+      scene.draw(&window, &mut history, &mut buffer);
+    }
+    assert!(scene.renderer.kept_bytes() > 0, "the CPU keeps the layer");
+
+    scene.renderer.set_backend_now(RenderBackend::Gpu);
+    opacity.set(0.6);
+    scene.frame(&window);
+    scene.draw(&window, &mut history, &mut buffer);
+    assert_eq!(scene.renderer.kept_bytes(), 0);
+  }
+
+  #[test]
   fn gpu_preserves_cached_images_across_solid_only_frames() {
     use crabshell_ui::{CaptureFrame, CaptureSource, Icon, IconPixels, IconSource, ScreencopyView};
 

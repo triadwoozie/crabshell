@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Cut what `crabshell-ui` keeps for each widget from 5,600 to 2,256 bytes on 64-bit, and stopped copying a widget's whole 1.4 KB style each time layout or drawing reads it. A fade, a spring slide and a button's hover, pressed and focus styles now take memory only when a widget uses them.
+- Cut the memory `crabshell-render` takes with the `gpu` feature. Cached images share their pixels with the GPU renderer instead of being copied for it, an idle shell frees the render targets and shader textures, and a window that moves to the GPU drops the layers the CPU kept for it. An image could also show an older one's picture when it landed in the same memory, which can no longer happen.
 - Added `ScreencopyView::filters`, which draws a capture through the same `ImageFilters` as an `Image`, such as a blur or a tint, without the `gpu` feature or a shader. The filters run once for each new frame, on the main thread.
 - Added `Niri::actions` in `crabshell-services`, which sends niri a batch of actions in order, each once niri has run the one before. The first one that fails ends the batch, and the log says how many were left.
 - Fixed a rare crash in `crabshell-render` with the `gpu` feature on NVIDIA. Reopening GPU windows quickly could start the driver on two threads at once, which its setup doesn't survive. Vulkan instances are now made one at a time.

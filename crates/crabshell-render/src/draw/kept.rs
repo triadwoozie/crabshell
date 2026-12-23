@@ -71,6 +71,13 @@ impl Kept {
     }
   }
 
+  /// Drops what CPU draws kept, for a draw on the GPU, which uses none.
+  #[cfg(feature = "gpu")]
+  pub(crate) fn clear(&mut self) {
+    self.seen.clear();
+    self.patches.clear();
+  }
+
   /// Ends a draw: what it didn't visit is dropped, and every spare buffer.
   pub(crate) fn end(&mut self) {
     let frame = self.frame;

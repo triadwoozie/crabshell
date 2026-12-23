@@ -77,6 +77,7 @@ pub mod fuzz;
 mod gpu;
 mod icons;
 mod images;
+mod picture;
 mod theme;
 mod thumbnails;
 mod trim;
