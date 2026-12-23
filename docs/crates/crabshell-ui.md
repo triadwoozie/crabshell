@@ -66,6 +66,7 @@ Rules settled while building `crabshell-ui` (Phase 7):
 Rules settled while building `crabshell-ui` (Phase 10):
 
 - A screencopy view draws nothing until its first frame. A new source drops the frame it showed, and a frame the same as the one shown repaints nothing, so a live view of its own output settles. `Window::captures` lists the views shown with a box, for the platform. A live view whose painted area lies wholly outside the window or a clipping ancestor, such as a scroll view, at the last layout is left out until it shows again; an ancestor's painted area stands for its clip. A one-shot view stays listed. A small view sharing a session with a large one gets the frame cut for the largest; the renderer keeps one scaled copy per view, scaled again only when its frame or box changes.
+- `ScreencopyView::filters` keeps the bounds an image's filters have. The renderer reads them from `NodeView::capture_filters`, since `CaptureView` can't gain a field in 1.x.
 
 - A button's `hovered` signal is `true` while the pointer is over a node on the path from the window down to the hovered button, so leaving an inner button for its outer one's text keeps the outer one hovered. It is written only on a change, once per signal for buttons sharing it, and goes `false` when the pointer leaves the window, the button is removed, its window is dropped, or a floating window is hidden. The signal belongs to the config: the button only writes it.
 

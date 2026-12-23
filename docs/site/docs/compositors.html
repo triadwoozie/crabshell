@@ -799,6 +799,18 @@ ScreencopyView::new(CaptureSource::Toplevel(id))
                 it whole.
               </td>
             </tr>
+            <tr id="capture-filters">
+              <td><code>filters(filters)</code></td>
+              <td>
+                Draws the picture through an <code>ImageFilters</code> value or
+                closure, as
+                <a href="drawing.html#images"><code>Image::filters</code></a>
+                does. They run on the main thread, once for each new frame. A
+                blur of a whole 1080p frame takes about 30 ms, so keep filters
+                to small views or ones that aren't live. Requires Crabshell
+                1.4.0 or later.
+              </td>
+            </tr>
             <tr>
               <td><code>fallback(cx, widget)</code></td>
               <td>

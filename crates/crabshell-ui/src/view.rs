@@ -285,6 +285,16 @@ impl<'a> NodeView<'a> {
     }
   }
 
+  /// What a screencopy view's frame is drawn through, for the renderer.
+  /// It isn't in [`CaptureView`], since a new field there would break 1.x.
+  #[doc(hidden)]
+  pub fn capture_filters(&self) -> ImageFilters {
+    match &self.node.kind {
+      NodeKind::Capture(capture) => capture.filters,
+      _ => ImageFilters::new(),
+    }
+  }
+
   /// The picture an image node shows, drawn or preloaded.
   fn image(&self) -> Option<ImageView<'a>> {
     let NodeKind::Image(image) = &self.node.kind else {
@@ -564,6 +574,4 @@ pub struct CaptureView<'a> {
   /// The part of the frame shown, in the source's logical pixels; `None`
   /// for all of it.
   pub crop: Option<Rect>,
-  /// One-shot filters applied to the scaled frame in place.
-  pub filters: ImageFilters,
 }

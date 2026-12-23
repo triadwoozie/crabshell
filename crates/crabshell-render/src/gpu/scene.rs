@@ -7,9 +7,10 @@ use std::path::Path;
 use cosmic_text::{CacheKeyFlags, FontSystem, LayoutGlyph, SwashCache, SwashContent};
 use crabshell_ui::{
   Affine as UiAffine, CanvasOp, CanvasView, Cap, CaptureView, Color, Content, Fit, Gradient,
-  GradientShape, IconView, ImageTransition, ImageView, InputView, Join, Mask, NodeView, Paint,
-  Path as UiPath, PathCommand, Point as UiPoint, Projective, Radii, Rect, Region, RegionOp,
-  RegionShape, ShaderView, Shadow, Size, Span, Style, TextView, WindowView, synthetic_bold,
+  GradientShape, IconView, ImageFilters, ImageTransition, ImageView, InputView, Join, Mask,
+  NodeView, Paint, Path as UiPath, PathCommand, Point as UiPoint, Projective, Radii, Rect, Region,
+  RegionOp, RegionShape, ShaderView, Shadow, Size, Span, Style, TextView, WindowView,
+  synthetic_bold,
 };
 use tiny_skia::Pixmap;
 use vello::kurbo::{
@@ -514,7 +515,7 @@ impl Encoder<'_, '_> {
       }
       Content::Icon(icon) => self.icon(&icon),
       Content::Image(image) => self.image(&image),
-      Content::Capture(capture) => self.capture(&capture),
+      Content::Capture(capture) => self.capture(&capture, &node.capture_filters()),
       Content::Input(input) => self.input(&input),
       Content::Canvas(canvas) => self.canvas(&canvas, style, node.path()),
       Content::Shader(shader) => self.shader(&shader, style),
@@ -1216,9 +1217,12 @@ impl Encoder<'_, '_> {
     let theme_scale = self.scale.ceil().max(1.0) as u32;
     let sizes = (side, logical_size, theme_scale);
     let input0 = shader.capture.as_ref().and_then(|capture| {
-      let pixels = self
-        .icons
-        .capture(capture, (width, height), self.scale, false)?;
+      let pixels = self.icons.capture(
+        capture,
+        (width, height),
+        (&ImageFilters::new(), self.scale),
+        false,
+      )?;
       Some(self.shaders.engine.upload_capture(
         self.shaders.device,
         self.shaders.queue,
@@ -1794,7 +1798,7 @@ impl Encoder<'_, '_> {
     }
   }
 
-  fn capture(&mut self, capture: &CaptureView<'_>) {
+  fn capture(&mut self, capture: &CaptureView<'_>, filters: &ImageFilters) {
     let (w, h) = (
       (capture.rect.width * self.scale).round(),
       (capture.rect.height * self.scale).round(),
@@ -1808,7 +1812,7 @@ impl Encoder<'_, '_> {
     }
     if let Some(pixels) = self
       .icons
-      .capture(capture, (width, height), self.scale, true)
+      .capture(capture, (width, height), (filters, self.scale), true)
     {
       let img = self.cache.image(&pixels.pixmap);
       let x = f64::from((capture.rect.x * self.scale).round());

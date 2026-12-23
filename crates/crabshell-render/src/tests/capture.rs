@@ -3,11 +3,12 @@
 use std::rc::Rc;
 
 use crabshell_ui::{
-  CaptureFrame, CaptureSource, Fit, ImageFilters, Rect, Row, ScreencopyView, Style,
+  CaptureFrame, CaptureSource, Color, Dither, Fit, IconPixels, IconSource, Image, ImageFilters,
+  Rect, Row, ScreencopyView, Style,
 };
 
-use super::Scene;
-use crate::{PixelFormat, Turn, capture_frame, frame_size};
+use super::{Buffer, Scene};
+use crate::{DamageHistory, PixelFormat, Turn, capture_frame, frame_size};
 
 #[test]
 fn a_frame_is_kept_just_large_enough_to_cover_its_view() {
@@ -341,4 +342,113 @@ fn capture_filters_blur_pixels_and_keep_premultiplied_alpha() {
       );
     }
   }
+}
+
+/// Each filter gives a frame what it gives an [`Image`] of the same pixels,
+/// whose own goldens check them.
+#[test]
+fn a_filtered_capture_matches_an_image_of_its_pixels() {
+  const NONE: ImageFilters = ImageFilters::new();
+  let red = Color::rgba(200, 30, 60, 128);
+  let filters = [
+    NONE.tint(red),
+    NONE.wash(red),
+    NONE.brightness(0.5).contrast(1.5).saturation(0.2),
+    NONE.blur(2.0),
+    NONE.blur(3.0).decode_size((8, 8)),
+    NONE.pixelate(3.0),
+    NONE.halftone(4.0).min_dot(1.0),
+    NONE.dither(3),
+    NONE.dither(3).dither_mode(Dither::Diffuse),
+  ];
+  // Wider than its box, so `Contain` leaves clear bars.
+  let rgb = |at: u32| [(at % 24 * 10) as u8, (at / 24 * 20) as u8, 90];
+  let rgba: Vec<u8> = (0..24 * 12)
+    .flat_map(|at| [rgb(at)[0], rgb(at)[1], rgb(at)[2], 255])
+    .collect();
+  let argb: Vec<u8> = (0..24 * 12)
+    .flat_map(|at| [255, rgb(at)[0], rgb(at)[1], rgb(at)[2]])
+    .collect();
+  let frame = CaptureFrame::new(24, 12, Rc::from(rgba));
+  let source = IconSource::Pixels(IconPixels::new(24, 12, Rc::from(argb)));
+  let mut scene = Scene::new();
+  for (index, filters) in filters.into_iter().enumerate() {
+    for fit in [Fit::Fill, Fit::Contain, Fit::Cover] {
+      let view = ScreencopyView::new(CaptureSource::Output(String::from("DP-2")))
+        .filters(filters)
+        .fit(fit)
+        .style(Style::new().width(16.0).height(16.0));
+      let captured = scene.window(scene.panel().child(view), 16.0, 16.0);
+      captured.show_capture(captured.captures()[0].id, frame.clone());
+      let image = Image::from_source(Some(source.clone()))
+        .width(16)
+        .height(16)
+        .filters(filters)
+        .fit(fit);
+      let image = scene.window(scene.panel().child(image), 16.0, 16.0);
+      for scale in [1.0, 1.25, 1.5, 1.75, 2.0] {
+        assert!(
+          scene.full(&captured, scale).pixels == scene.full(&image, scale).pixels,
+          "filters {index}, {fit:?}, scale {scale}"
+        );
+      }
+    }
+  }
+}
+
+#[test]
+fn a_filtered_crop_filters_only_the_part_shown() {
+  let mut scene = Scene::new();
+  let mut drawn = |frame: CaptureFrame, crop| {
+    let view = ScreencopyView::new(CaptureSource::Output(String::from("DP-2")))
+      .filters(ImageFilters::new().blur(2.0))
+      .crop(crop)
+      .style(Style::new().width(8.0).height(8.0));
+    let window = scene.window(scene.panel().child(view), 8.0, 8.0);
+    window.show_capture(window.captures()[0].id, frame);
+    scene.full(&window, 1.0).pixels
+  };
+  let (red, blue) = ([255, 0, 0, 255], [0, 0, 255, 255]);
+  // Red left, blue right.
+  let halves = (0..16 * 8)
+    .flat_map(|at| if at % 16 < 8 { red } else { blue })
+    .collect::<Vec<u8>>();
+  let cropped = drawn(
+    CaptureFrame::new(16, 8, Rc::from(halves)),
+    Some(Rect::new(8.0, 0.0, 8.0, 8.0)),
+  );
+  let alone = drawn(CaptureFrame::new(8, 8, Rc::from(blue.repeat(64))), None);
+  assert!(cropped == alone, "red outside the crop bled into it");
+}
+
+#[test]
+fn a_changed_filter_redraws_the_capture_and_a_scale_keeps_its_own() {
+  let mut scene = Scene::new();
+  let blur = scene.cx.signal(0.0);
+  let view = ScreencopyView::new(CaptureSource::Output(String::from("DP-2")))
+    .filters(move || ImageFilters::new().blur(blur.get()))
+    .style(Style::new().width(16.0).height(16.0));
+  let window = scene.window(scene.panel().child(view), 16.0, 16.0);
+  let rgba = (0..256)
+    .flat_map(|at| [if at % 16 < 8 { 255 } else { 0 }, 0, 0, 255])
+    .collect::<Vec<u8>>();
+  window.show_capture(
+    window.captures()[0].id,
+    CaptureFrame::new(16, 16, Rc::from(rgba)),
+  );
+  let mut history = DamageHistory::new();
+  let mut buffer = Buffer::new(&window, 1.0);
+  scene.draw(&window, &mut history, &mut buffer);
+  assert_eq!(buffer.pixel(8, 8), [0, 0, 0, 255]);
+
+  blur.set(2.0);
+  scene.frame(&window);
+  let painted = scene.draw(&window, &mut history, &mut buffer);
+  assert!(!painted.is_empty(), "a new filter repaints");
+  let blurred = buffer.pixel(8, 8)[0];
+  assert!(blurred > 50, "the seam blurs: {blurred}");
+  // Drawn at another scale and back, the kept copy isn't the other one's.
+  let doubled = scene.full(&window, 2.0);
+  assert_ne!(doubled.pixel(16, 16)[0], 0);
+  assert_eq!(scene.full(&window, 1.0).pixel(8, 8)[0], blurred);
 }

@@ -5,8 +5,8 @@ use std::rc::Rc;
 
 use super::{Harness, capture_logs, node_at};
 use crate::{
-  CaptureFrame, CaptureRequest, CaptureSource, Content, Rect, Row, ScreencopyView, Size, Style,
-  deliver_capture, dropped_captures, wanted_captures,
+  CaptureFrame, CaptureRequest, CaptureSource, Content, ImageFilters, Rect, Row, ScreencopyView,
+  Size, Style, deliver_capture, dropped_captures, wanted_captures,
 };
 
 const BOX: Style = Style::new().width(100.0).height(50.0);
@@ -594,4 +594,40 @@ fn placeholder_leaves_after_presentation() {
   source.set(output("DP-3"));
   h.frame(&window);
   assert_eq!(window.captures().len(), 2);
+}
+
+#[test]
+fn filters_follow_their_binding_and_keep_an_images_bounds() {
+  let mut h = Harness::new();
+  let blur = h.cx.signal(2.0);
+  let view = ScreencopyView::new(output("DP-2")).filters(move || {
+    assert!(blur.get() != 100.0, "filter failure");
+    let mut filters = ImageFilters::new();
+    filters.blur = blur.get();
+    filters
+  });
+  let window = h.window(h.panel().child(view.style(BOX)), 100.0, 50.0);
+  let filters = |window: &crate::Window| node_at(window.view().root(), &[0]).capture_filters();
+  assert_eq!(filters(&window), ImageFilters::new().blur(2.0));
+  window.take_damage();
+
+  // As an image's: not a number is no blur, so an equal value stays equal.
+  blur.set(f32::NAN);
+  h.frame(&window);
+  assert_eq!(filters(&window), ImageFilters::new());
+  assert!(!window.take_damage().is_empty(), "a new value repaints");
+  blur.set(-1.0);
+  h.frame(&window);
+  assert!(window.take_damage().is_empty(), "the same value doesn't");
+
+  let logs = capture_logs(|| {
+    blur.set(100.0);
+    h.frame(&window);
+  });
+  assert!(
+    logs.contains("PanelWindow[DP-1]/ScreencopyView.filters panicked"),
+    "{logs}"
+  );
+  assert_eq!(filters(&window), ImageFilters::new());
+  assert_eq!(window.captures().len(), 1);
 }
