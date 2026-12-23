@@ -1619,7 +1619,10 @@ impl Painter<'_> {
     let Some((x, y, width, height)) = self.picture_area(pixmap, capture.rect) else {
       return;
     };
-    if let Some(pixels) = self.icons.capture(capture, (width, height), true) {
+    if let Some(pixels) = self
+      .icons
+      .capture(capture, (width, height), self.grid.scale, true)
+    {
       transition::blit(pixmap, (x, y), &pixels.pixmap);
     }
   }

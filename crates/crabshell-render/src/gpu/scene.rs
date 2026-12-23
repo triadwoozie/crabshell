@@ -1216,7 +1216,9 @@ impl Encoder<'_, '_> {
     let theme_scale = self.scale.ceil().max(1.0) as u32;
     let sizes = (side, logical_size, theme_scale);
     let input0 = shader.capture.as_ref().and_then(|capture| {
-      let pixels = self.icons.capture(capture, (width, height), false)?;
+      let pixels = self
+        .icons
+        .capture(capture, (width, height), self.scale, false)?;
       Some(self.shaders.engine.upload_capture(
         self.shaders.device,
         self.shaders.queue,
@@ -1804,7 +1806,10 @@ impl Encoder<'_, '_> {
     if crate::images::check(width, height).is_err() {
       return;
     }
-    if let Some(pixels) = self.icons.capture(capture, (width, height), true) {
+    if let Some(pixels) = self
+      .icons
+      .capture(capture, (width, height), self.scale, true)
+    {
       let img = self.cache.image(&pixels.pixmap);
       let x = f64::from((capture.rect.x * self.scale).round());
       let y = f64::from((capture.rect.y * self.scale).round());

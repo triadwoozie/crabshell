@@ -14,7 +14,7 @@ use crate::prop::{IntoProp, Prop};
 use crate::style::Style;
 use crate::tree::{Change, NodeId, NodeKind, Tree, borrow, replace};
 use crate::view::CaptureView;
-use crate::widgets::{Common, Element, ElementKind, Fit, Widget, visibility_methods};
+use crate::widgets::{Common, Element, ElementKind, Fit, ImageFilters, Widget, visibility_methods};
 use crate::window::Window;
 
 /// Numbers every view mounted, in every window, so a platform's capture
@@ -65,6 +65,7 @@ pub(crate) struct ScreencopyProps {
   pub(crate) live: Option<Prop<bool>>,
   pub(crate) paint_cursors: Option<Prop<bool>>,
   pub(crate) fit: Option<Prop<Fit>>,
+  pub(crate) filters: Option<Prop<ImageFilters>>,
 }
 
 /// Shows what an output or a window shows, captured by the compositor,
@@ -116,6 +117,7 @@ impl ScreencopyView {
         live: None,
         paint_cursors: None,
         fit: None,
+        filters: None,
       },
       common: Common::default(),
     }
@@ -174,6 +176,13 @@ impl ScreencopyView {
   /// Sets how the frame fills the view's box when their shapes differ.
   pub fn fit(mut self, fit: impl IntoProp<Fit>) -> ScreencopyView {
     self.props.fit = Some(fit.into_prop());
+    self
+  }
+
+  /// Applies [`ImageFilters`] (such as blur, saturation, tint, or wash)
+  /// once per captured frame when it is scaled to the view's box.
+  pub fn filters(mut self, filters: impl IntoProp<ImageFilters>) -> ScreencopyView {
+    self.props.filters = Some(filters.into_prop());
     self
   }
 
@@ -303,6 +312,7 @@ pub(crate) struct CaptureNode {
   pub(crate) paint_cursors: bool,
   pub(crate) fit: Fit,
   pub(crate) crop: Option<Rect>,
+  pub(crate) filters: ImageFilters,
   pub(crate) frame: Option<CaptureFrame>,
   pub(crate) shown: Option<Signal<bool>>,
   presented: Option<Signal<bool>>,
@@ -346,6 +356,7 @@ impl CaptureNode {
       paint_cursors: false,
       fit: Fit::default(),
       crop: None,
+      filters: ImageFilters::new(),
       frame: None,
       shown: None,
       presented: None,
@@ -360,6 +371,7 @@ impl CaptureNode {
       rect,
       fit: self.fit,
       crop: self.crop,
+      filters: self.filters,
     })
   }
 
@@ -455,6 +467,15 @@ impl Tree {
       tree.update_capture(id, |capture| match replace(&mut capture.fit, value) {
         Change::None => Change::None,
         _ => Change::Paint,
+      });
+    });
+    self.bind_opt(id, props.filters, "filters", |tree, id, value| {
+      tree.update_capture(id, |capture| {
+        if capture.filters == value {
+          return Change::None;
+        }
+        capture.filters = value;
+        Change::Paint
       });
     });
   }

@@ -564,4 +564,6 @@ pub struct CaptureView<'a> {
   /// The part of the frame shown, in the source's logical pixels; `None`
   /// for all of it.
   pub crop: Option<Rect>,
+  /// One-shot filters applied to the scaled frame in place.
+  pub filters: ImageFilters,
 }

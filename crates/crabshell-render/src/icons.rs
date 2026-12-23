@@ -273,6 +273,8 @@ struct Capture {
   height: u32,
   fit: Fit,
   crop: Option<IntRect>,
+  filters: ImageFilters,
+  scale_bits: u32,
   /// `None` if the frame couldn't be scaled; drawn as nothing.
   pixmap: Option<CapturePixels>,
   used: u64,
@@ -1521,6 +1523,7 @@ impl Icons {
     &mut self,
     capture: &CaptureView<'_>,
     (width, height): (u32, u32),
+    scale: f32,
     snap_crop: bool,
   ) -> Option<&CapturePixels> {
     let view = capture.id;
@@ -1565,10 +1568,14 @@ impl Icons {
     };
     let shared = Shared(Rc::clone(&frame.rgba));
     let source_size = (frame.width, frame.height);
+    let filters = capture.filters;
+    let scale_bits = scale.to_bits();
     let kept = self.captures.get(&view).is_some_and(|kept| {
       kept.frame == shared
         && kept.source_size == source_size
         && (kept.width, kept.height, kept.fit, kept.crop) == (width, height, fit, crop)
+        && kept.filters == filters
+        && kept.scale_bits == scale_bits
     });
     if !kept {
       let scaled = PixmapRef::from_bytes(&frame.rgba, frame.width, frame.height)
@@ -1593,6 +1600,12 @@ impl Icons {
               },
             ),
           None => crate::images::scale(source, width, height, fit),
+        })
+        .map(|mut pixmap| {
+          if filters != ImageFilters::new() {
+            crate::filters::apply(&mut pixmap, &filters, scale);
+          }
+          pixmap
         });
       if let Err(error) = &scaled {
         tracing::warn!(%error, "couldn't draw a captured frame");
@@ -1606,6 +1619,8 @@ impl Icons {
           height,
           fit,
           crop,
+          filters,
+          scale_bits,
           pixmap: scaled.ok().map(|pixmap| CapturePixels {
             pixmap,
             #[cfg(feature = "gpu")]

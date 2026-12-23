@@ -2,7 +2,9 @@
 
 use std::rc::Rc;
 
-use crabshell_ui::{CaptureFrame, CaptureSource, Fit, Rect, Row, ScreencopyView, Style};
+use crabshell_ui::{
+  CaptureFrame, CaptureSource, Fit, ImageFilters, Rect, Row, ScreencopyView, Style,
+};
 
 use super::Scene;
 use crate::{PixelFormat, Turn, capture_frame, frame_size};
@@ -292,5 +294,51 @@ fn a_crop_a_pixel_off_its_box_draws_the_frames_pixels_as_they_are() {
   let drawn = scene.full(&window, 1.0);
   for (x, y) in (0..5).flat_map(|x| (0..4).map(move |y| (x, y))) {
     assert_eq!(drawn.pixel(x, y), pixel(x + 2, y + 2), "at {x},{y}");
+  }
+}
+
+#[test]
+fn capture_filters_blur_pixels_and_keep_premultiplied_alpha() {
+  let mut scene = Scene::new();
+  let view = ScreencopyView::new(CaptureSource::Output(String::from("DP-2")))
+    .filters(ImageFilters::new().blur(2.0))
+    .style(Style::new().width(16.0).height(16.0));
+  let window = scene.window(scene.panel().child(view), 16.0, 16.0);
+  // Left half opaque white, right half transparent black.
+  let rgba: Vec<u8> = (0..16 * 16u32)
+    .flat_map(|i| {
+      if i % 16 < 8 {
+        [255, 255, 255, 255]
+      } else {
+        [0, 0, 0, 0]
+      }
+    })
+    .collect();
+  window.show_capture(
+    window.captures()[0].id,
+    CaptureFrame::new(16, 16, Rc::from(rgba)),
+  );
+  scene.frame(&window);
+  let drawn = scene.full(&window, 1.0);
+  let left_edge = drawn.pixel(0, 8);
+  let seam_left = drawn.pixel(7, 8);
+  let seam_right = drawn.pixel(8, 8);
+  assert_eq!(left_edge[3], 255, "left edge stays opaque");
+  assert!(
+    seam_left[3] < 255 && seam_left[3] > 0,
+    "left side of seam blurs: {seam_left:?}"
+  );
+  assert!(
+    seam_right[3] > 0 && seam_right[3] < 255,
+    "right side of seam blurs: {seam_right:?}"
+  );
+  for y in 0..16 {
+    for x in 0..16 {
+      let [r, g, b, a] = drawn.pixel(x, y);
+      assert!(
+        r <= a && g <= a && b <= a,
+        "premultiplied invariant violated at ({x},{y}): {r},{g},{b},{a}"
+      );
+    }
   }
 }
