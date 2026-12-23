@@ -18,7 +18,7 @@ use super::{
 use crate::testing::GIVE_UP;
 use crate::{Config, ServicesExt};
 use fake::{
-  Client, FakePulse, GET_SERVER_INFO, GET_SINK_INFO, GET_SINK_INFO_LIST, GET_SINK_INPUT_INFO_LIST,
+  Client, FakePulse, GET_SINK_INFO, GET_SINK_INFO_LIST, GET_SINK_INPUT_INFO_LIST, GET_SOURCE_INFO,
   GET_SOURCE_INFO_LIST, MOVE_SINK_INPUT, SET_DEFAULT_SINK, SET_DEFAULT_SOURCE, SET_SINK_INPUT_MUTE,
   SET_SINK_INPUT_VOLUME, SET_SINK_MUTE, SET_SINK_VOLUME, SET_SOURCE_VOLUME, SUBSCRIBE,
 };
@@ -326,7 +326,11 @@ fn connect(shell: &mut Harness, fake: &FakePulse) -> Client {
       .map(|p| p.intro.is_some());
     pulse == Some(true)
   });
-  let expected = [[SUBSCRIBE, GET_SERVER_INFO].as_slice(), &LISTS].concat();
+  let expected = [
+    [SUBSCRIBE, GET_SINK_INFO, GET_SOURCE_INFO].as_slice(),
+    &LISTS,
+  ]
+  .concat();
   assert_eq!(client.command_numbers(), expected);
   client
 }
@@ -559,8 +563,6 @@ fn reads_follow_the_server_and_the_shown_sink_only() {
   let fake = FakePulse::new("reads");
   let (shell, mut client) = connected(&fake);
   let sink = shell.cx.audio().default_sink();
-  shell.send(Event::Default(Some("speakers".to_owned())));
-  assert_eq!(client.command_numbers(), [GET_SINK_INFO]);
   shell.send(Event::Info(Some(info(3, 50, false))));
   assert_eq!(sink.get_untracked(), Some(info(3, 50, false).sink()));
   // Another sink: only the list of sinks is read again.
@@ -573,18 +575,37 @@ fn reads_follow_the_server_and_the_shown_sink_only() {
   shell.send(Event::Sink(3));
   assert_eq!(
     client.command_numbers(),
-    [GET_SERVER_INFO, GET_SINK_INFO_LIST]
+    [GET_SINK_INFO, GET_SINK_INFO_LIST]
   );
   shell.send(Event::Server);
-  let expected = [[GET_SERVER_INFO].as_slice(), &LISTS].concat();
+  let expected = [[GET_SINK_INFO, GET_SOURCE_INFO].as_slice(), &LISTS].concat();
   assert_eq!(client.command_numbers(), expected);
   shell.send(Event::Source);
   assert_eq!(client.command_numbers(), [GET_SOURCE_INFO_LIST]);
   shell.send(Event::Stream);
   assert_eq!(client.command_numbers(), [GET_SINK_INPUT_INFO_LIST]);
-  shell.send(Event::Default(None));
+  shell.send(Event::Info(None));
   assert_eq!(sink.get_untracked(), None);
   assert_eq!(client.command_numbers(), NOTHING);
+}
+
+/// A server with no default sink or source, as one with no sound card,
+/// answers with an error.
+#[test]
+fn a_refused_default_shows_none() {
+  let _one = libpulse_shared();
+  let fake = FakePulse::new("refused");
+  let (mut shell, mut client) = connected(&fake);
+  let audio = shell.cx.audio();
+  shell.send(Event::Info(Some(info(3, 50, false))));
+  let microphone = node_info(1, "microphone", &[NORM; 2], false);
+  shell.send(Event::Sources(vec![microphone]));
+  shell.send(Event::DefaultSource(Some("microphone".to_owned())));
+  let (sink, source) = (audio.default_sink(), audio.default_source());
+  assert!(sink.get_untracked().is_some() && source.get_untracked().is_some());
+  shell.send(Event::Server);
+  client.refuse(2 + LISTS.len());
+  shell.run_until(|_| sink.get_untracked().is_none() && source.get_untracked().is_none());
 }
 
 #[test]

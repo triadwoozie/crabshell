@@ -660,7 +660,7 @@ v0.1 had four services in `crabshell-services`, and Phase 9 added six; the phase
 ### Audio
 
 - Run libpulse's threaded mainloop and subscribe to sink and server events.
-- On a server event, read the default sink name, then that sink's info. `volume_percent` is the average across channels, with 100% equal to `PA_VOLUME_NORM`.
+- On a server event, read the sink the server calls `@DEFAULT_SINK@`. `volume_percent` is the average across channels, with 100% equal to `PA_VOLUME_NORM`.
 - `change_volume` clamps to 0-100%.
 - If the server goes away, the signal becomes `None` and the service retries every 2 s for up to a minute after startup or after a working connection drops. Then it logs once and stops until the shell restarts.
 

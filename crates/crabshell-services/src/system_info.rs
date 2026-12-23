@@ -19,6 +19,8 @@ use std::task::{Poll, Waker};
 use crabshell_reactive::{ReadSignal, Signal};
 use crabshell_ui::Cx;
 
+#[cfg(feature = "dbus")]
+use crate::dbus;
 use crate::file::open_file;
 use crate::lines::panic_message;
 use crate::{Shared, cut};
@@ -59,8 +61,8 @@ pub struct SystemInfo {
   /// The user the shell runs as, through NSS.
   pub user: Option<String>,
   /// The user's picture: `~/.face`, else `~/.face.icon`, else the one
-  /// AccountsService keeps in `/var/lib/AccountsService/icons`, the first
-  /// that is a file.
+  /// AccountsService names while it runs, else the one it keeps in
+  /// `/var/lib/AccountsService/icons`, the first that is a file.
   pub face: Option<PathBuf>,
   /// The desktop the session runs, such as `Hyprland`, from
   /// `XDG_CURRENT_DESKTOP`, else `XDG_SESSION_DESKTOP`; a colon list such
@@ -123,21 +125,23 @@ type Answer = (Option<SystemInfo>, Option<Waker>);
 
 /// Reads on a thread of its own, since NSS may ask the network for the
 /// user and a package database can be megabytes, and sets `signal`.
-fn start(shared: &Shared, signal: Signal<SystemInfo>) {
+fn start(shared: &Rc<Shared>, signal: Signal<SystemInfo>) {
   let config = &shared.config;
   let (root, proc, sys) = (config.root.clone(), config.proc.clone(), config.sys.clone());
+  let home = config.home.clone();
   let answer: Arc<Mutex<Answer>> = Arc::default();
   let filled = Arc::clone(&answer);
   let spawned = std::thread::Builder::new()
     .name(String::from("crabshell-sysinfo"))
     .spawn(move || {
-      let info = panic::catch_unwind(AssertUnwindSafe(|| read(&root, &proc, &sys))).unwrap_or_else(
-        |payload| {
-          let why = panic_message(payload.as_ref());
-          tracing::error!(why, "reading the system info panicked");
-          SystemInfo::default()
-        },
-      );
+      let info = panic::catch_unwind(AssertUnwindSafe(|| {
+        read(&root, home.as_deref(), &proc, &sys)
+      }))
+      .unwrap_or_else(|payload| {
+        let why = panic_message(payload.as_ref());
+        tracing::error!(why, "reading the system info panicked");
+        SystemInfo::default()
+      });
       let mut answer = filled.lock().unwrap_or_else(PoisonError::into_inner);
       answer.0 = Some(info);
       if let Some(waker) = answer.1.take() {
@@ -147,6 +151,8 @@ fn start(shared: &Shared, signal: Signal<SystemInfo>) {
   if let Err(error) = spawned {
     return tracing::warn!(%error, "couldn't read the system info");
   }
+  #[cfg(feature = "dbus")]
+  let asking = Rc::clone(shared);
   shared.spawn(async move {
     let info = poll_fn(|context| {
       let mut answer = answer.lock().unwrap_or_else(PoisonError::into_inner);
@@ -159,14 +165,57 @@ fn start(shared: &Shared, signal: Signal<SystemInfo>) {
       }
     })
     .await;
+    #[cfg(feature = "dbus")]
+    let found = info.face.clone();
     signal.try_set(info);
+    #[cfg(feature = "dbus")]
+    if let Some(face) = account_face(&asking, found.as_deref()).await {
+      signal.try_update(|info| info.face = Some(face));
+    }
   });
 }
 
-/// Everything, from the system under `root`, procfs at `proc` and sysfs
-/// at `sys`. A file that can't be read is logged and leaves its fields
-/// empty.
-pub(crate) fn read(root: &Path, proc: &Path, sys: &Path) -> SystemInfo {
+/// The picture AccountsService names for the user the shell runs as, over
+/// D-Bus, since only root can read where it keeps that. `None` while the
+/// service isn't running, which this doesn't start, and when the picture
+/// `found` is in the user's home, which comes first.
+#[cfg(feature = "dbus")]
+async fn account_face(shared: &Shared, found: Option<&Path>) -> Option<PathBuf> {
+  const ACCOUNTS: &str = "org.freedesktop.Accounts";
+  let home = shared.config.home.as_deref();
+  if found
+    .zip(home)
+    .is_some_and(|(found, home)| found.starts_with(home))
+  {
+    return None;
+  }
+  let bus = shared.config.system_bus.clone()?;
+  let ask = async {
+    let connection = zbus::connection::Builder::address(bus).build().await?;
+    let Some(service) = dbus::owner(&connection, ACCOUNTS).await else {
+      return Ok(None);
+    };
+    let user = i64::from(rustix::process::getuid().as_raw());
+    let path = "/org/freedesktop/Accounts";
+    let call = connection.call_method(Some(&*service), path, Some(ACCOUNTS), "FindUserById", &user);
+    let reply = shared.timeout(dbus::CALL_TIMEOUT, call).await?;
+    let path: zbus::OwnedObjectPath = reply.body().deserialize()?;
+    let user = "org.freedesktop.Accounts.User";
+    let props = dbus::get_all(shared, &connection, &service, path.as_str(), user).await?;
+    let icon = props.get("IconFile");
+    zbus::Result::Ok(icon.and_then(|icon| icon.downcast_ref::<String>().ok()))
+  };
+  let icon = ask
+    .await
+    .inspect_err(|error| tracing::debug!(%error, "couldn't ask AccountsService for the picture"))
+    .ok()??;
+  Some(PathBuf::from(icon)).filter(|icon| icon.is_absolute() && icon.is_file())
+}
+
+/// Everything, from the system under `root`, the user's `home`, procfs at
+/// `proc` and sysfs at `sys`. A file that can't be read is logged and
+/// leaves its fields empty.
+pub(crate) fn read(root: &Path, home: Option<&Path>, proc: &Path, sys: &Path) -> SystemInfo {
   let os = read_text(&root.join("etc/os-release"))
     .or_else(|| read_text(&root.join("usr/lib/os-release")))
     .map(|text| os_release(&text))
@@ -179,7 +228,6 @@ pub(crate) fn read(root: &Path, proc: &Path, sys: &Path) -> SystemInfo {
   let uname = rustix::system::uname();
   let text = |value: &std::ffi::CStr| cut(&value.to_string_lossy(), MAX_TEXT);
   let user = crate::user_name(rustix::process::getuid().as_raw()).map(|name| cut(&name, MAX_TEXT));
-  let home = std::env::var_os("HOME").map(PathBuf::from);
   SystemInfo {
     os_name: field("NAME", "Linux"),
     os_pretty_name: field("PRETTY_NAME", "Linux"),
@@ -187,7 +235,7 @@ pub(crate) fn read(root: &Path, proc: &Path, sys: &Path) -> SystemInfo {
     os_version_id: Some(field("VERSION_ID", "")).filter(|id| !id.is_empty()),
     kernel: text(uname.release()),
     hostname: text(uname.nodename()),
-    face: face(root, home.as_deref(), user.as_deref()),
+    face: face(root, home, user.as_deref()),
     desktop: desktop(
       std::env::var("XDG_CURRENT_DESKTOP").ok(),
       std::env::var("XDG_SESSION_DESKTOP").ok(),
@@ -289,15 +337,13 @@ pub(crate) fn gpus(root: &Path, proc: &Path, sys: &Path) -> Vec<String> {
 }
 
 /// The user's picture under `root`: `home`'s `.face` or `.face.icon`, else
-/// AccountsService's for `user`, the first that is a file. A relative
-/// `home` and a user name holding a `/` are skipped.
+/// AccountsService's own copy for `user`, the first that is a file. A
+/// relative `home` and a user name holding a `/` are skipped.
 pub(crate) fn face(root: &Path, home: Option<&Path>, user: Option<&str>) -> Option<PathBuf> {
   let home = home.filter(|home| home.is_absolute());
   let own = home
     .into_iter()
     .flat_map(|home| [home.join(".face"), home.join(".face.icon")]);
-  // shortcut: AccountsService's default folder, not its IconFile over D-Bus, which can name
-  // another; ask the bus if a user's face set elsewhere goes missing.
   let accounts = user
     .filter(|user| !user.is_empty() && !user.contains('/') && *user != "..")
     .map(|user| root.join("var/lib/AccountsService/icons").join(user));

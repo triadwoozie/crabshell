@@ -1323,6 +1323,8 @@ struct Config {
   /// Where the system's files are, `/`, for os-release and the package
   /// databases.
   root: PathBuf,
+  /// The user's home, from `HOME`, for their picture.
+  home: Option<PathBuf>,
   /// Where `cx.weather` caches replies, `$XDG_CACHE_HOME/crabshell`.
   /// `None` for no cache.
   weather_cache: Option<PathBuf>,
@@ -1405,6 +1407,7 @@ impl Config {
       proc: PathBuf::from("/proc"),
       sys: PathBuf::from("/sys"),
       root: PathBuf::from("/"),
+      home: std::env::var_os("HOME").map(PathBuf::from),
       weather_cache: http::art::cache_dir().and_then(|dir| Some(dir.parent()?.to_owned())),
       forecast_api: String::from("https://api.open-meteo.com/v1/forecast"),
       geocoding_api: String::from("https://geocoding-api.open-meteo.com/v1/search"),

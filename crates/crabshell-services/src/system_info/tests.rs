@@ -54,7 +54,7 @@ fn everything_is_read_from_its_file() {
     "MemTotal:       16318060 kB\nMemFree: 1 kB\n",
   );
   write(root, "proc/stat", "cpu 1 2 3\nintr 1 2\nbtime 1764800000\n");
-  let info = read(root, &root.join("proc"), &root.join("sys"));
+  let info = read(root, None, &root.join("proc"), &root.join("sys"));
   assert_eq!(info.os_name, "Arch Linux");
   assert_eq!(info.os_id, "arch");
   assert_eq!(info.os_version_id, None);
@@ -128,7 +128,7 @@ fn a_missing_os_release_falls_back_then_defaults() {
   let dir = TempDir::new();
   let root = dir.path();
   let proc = root.join("proc");
-  let info = read(root, &proc, &root.join("sys"));
+  let info = read(root, None, &proc, &root.join("sys"));
   assert_eq!(
     (
       info.os_name.as_str(),
@@ -142,7 +142,7 @@ fn a_missing_os_release_falls_back_then_defaults() {
     (None, 0, None)
   );
   write(root, "usr/lib/os-release", "ID=fedora\nVERSION_ID=43\n");
-  let info = read(root, &proc, &root.join("sys"));
+  let info = read(root, None, &proc, &root.join("sys"));
   assert_eq!(info.os_id, "fedora");
   assert_eq!(info.os_version_id.as_deref(), Some("43"));
 }
@@ -155,7 +155,7 @@ fn reads_are_capped() {
   let long = "é".repeat(200);
   let text = format!("NAME={long}\n{}\nID=late\n", "#".repeat(64 * 1024));
   write(root, "etc/os-release", &text);
-  let info = read(root, &root.join("proc"), &root.join("sys"));
+  let info = read(root, None, &root.join("proc"), &root.join("sys"));
   assert_eq!(info.os_name.len(), 256);
   assert_eq!(info.os_id, "linux");
 }
@@ -247,7 +247,7 @@ fn each_gpu_is_named_by_its_driver_or_pci_ids_else_its_vendor_and_ids() {
       "Intel 8086:46a6",
     ]
   );
-  assert_eq!(read(root, &proc, &sys).gpus.len(), 5);
+  assert_eq!(read(root, None, &proc, &sys).gpus.len(), 5);
   assert!(gpus(root, &proc, &root.join("missing")).is_empty());
 }
 
@@ -263,14 +263,14 @@ fn laptop_detection_checks_dmi_chassis_then_system_batteries() {
   write(&sys, "class/dmi/id/chassis_type", "3\n");
   write(&sys, "class/power_supply/BAT0/type", "Battery\n");
   assert!(!is_laptop(&sys));
-  assert!(!read(dir.path(), &dir.path().join("proc"), &sys).is_laptop);
+  assert!(!read(dir.path(), None, &dir.path().join("proc"), &sys).is_laptop);
 
   // Known laptop/portable chassis types return true.
   for code in [8, 9, 10, 14, 31, 32] {
     write(&sys, "class/dmi/id/chassis_type", &format!("{code}\n"));
     assert!(is_laptop(&sys), "chassis_type {code} should be a laptop");
   }
-  assert!(read(dir.path(), &dir.path().join("proc"), &sys).is_laptop);
+  assert!(read(dir.path(), None, &dir.path().join("proc"), &sys).is_laptop);
 
   // Unknown (2) or Other (1) chassis falls back to /sys/class/power_supply.
   let fallback = TempDir::new();
@@ -331,6 +331,78 @@ fn the_info_is_read_once_on_a_thread_and_shared() {
   // Nothing reads it again: the loop only wakes for its deadline.
   let deadline = Instant::now() + Duration::from_millis(300);
   assert_eq!(shell.run_until(deadline), 1);
+}
+
+/// AccountsService may name a picture of the system's, which only it knows,
+/// while its own folder keeps an older one.
+#[cfg(feature = "dbus")]
+#[test]
+fn the_face_is_the_one_accountsservice_names_unless_the_home_has_one() {
+  use crate::testing::{FakeService, PrivateBus, reply};
+
+  const PATH: &str = "/org/freedesktop/Accounts/User1000";
+  let dir = TempDir::new();
+  let root = dir.path();
+  let own = crate::user_name(rustix::process::getuid().as_raw()).expect("a user");
+  write(root, "usr/share/pixmaps/faces/cat.jpg", "jpg");
+  write(root, &format!("var/lib/AccountsService/icons/{own}"), "old");
+  mkdir(root, "home/me");
+  let old = root.join("var/lib/AccountsService/icons").join(own);
+  let (cat, face) = (
+    root.join("usr/share/pixmaps/faces/cat.jpg"),
+    root.join("home/me/.face"),
+  );
+  let gone = root.join("gone.png");
+  for (named, running, at_home, want) in [
+    (&cat, true, false, &cat),
+    (&gone, true, false, &old),
+    (&cat, false, false, &old),
+    (&cat, true, true, &face),
+  ] {
+    if at_home {
+      write(root, "home/me/.face", "png");
+    }
+    let bus = PrivateBus::start();
+    let mut shell = Harness::new(Config {
+      root: root.to_owned(),
+      home: Some(root.join("home/me")),
+      system_bus: Some(bus.address.parse().expect("dbus-daemon's address")),
+      ..offline()
+    });
+    let accounts = FakeService::start(&mut shell, &bus, "org.freedesktop.Accounts");
+    accounts.on("FindUserById", |call| {
+      let path = zbus::ObjectPath::try_from(PATH).expect("a path");
+      reply(call, &path)
+    });
+    let named = named.to_str().expect("a path");
+    let user = "org.freedesktop.Accounts.User";
+    accounts.add(PATH, user, &[("IconFile", zbus::Variant::from(named))]);
+    if running {
+      accounts.own(&mut shell);
+    }
+    let info = shell.cx.system_info();
+    shell.retry_until(
+      "the info",
+      || info.with_untracked(|info| info.face.is_some()),
+      |_| {},
+    );
+    shell.run_until(Instant::now() + Duration::from_millis(300));
+    assert_eq!(
+      info.get_untracked().face.as_ref(),
+      Some(want),
+      "{named}, {running}, {at_home}"
+    );
+    let asked = accounts
+      .calls
+      .borrow()
+      .iter()
+      .any(|call| call.starts_with("FindUserById"));
+    assert_eq!(
+      asked,
+      running && !at_home,
+      "asked only when it could matter"
+    );
+  }
 }
 
 #[test]

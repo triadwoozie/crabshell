@@ -635,6 +635,18 @@ impl Home {
     }
   }
 
+  /// Has the config's build wait for [`let_the_build_end`](Self::let_the_build_end).
+  fn build_waits(&self) {
+    let script = "fn main() {\n  println!(\"cargo::rerun-if-changed=build.rs\");\n  \
+       while !std::path::Path::new(\"build-may-end\").exists() {\n    \
+       std::thread::sleep(std::time::Duration::from_millis(20));\n  }\n}\n";
+    std::fs::write(self.config().join("build.rs"), script).expect("a build script");
+  }
+
+  fn let_the_build_end(&self) {
+    std::fs::write(self.config().join("build-may-end"), "").expect("written");
+  }
+
   /// Waits up to `limit` for `count` starts.
   fn wait_for_starts(&self, count: usize, limit: Duration) -> Vec<(String, u32, u128)> {
     self.wait_for_starts_in(&self.config(), count, limit)
@@ -2489,22 +2501,12 @@ fn use_waits_for_a_build_underway_then_switches() {
 fn last_good_starts_while_the_first_build_runs_and_reloads_when_it_differs() {
   let home = Home::new("run-fast-last-good");
   home.fake_config("stay");
-  std::fs::write(
-    home.config().join("build.rs"),
-    "fn main() {\n  println!(\"cargo::rerun-if-changed=build.rs\");\n  \
-     std::thread::sleep(std::time::Duration::from_secs(3));\n}\n",
-  )
-  .expect("a slow build");
+  home.build_waits();
   home.fake_last_good();
-  let started = Instant::now();
   let supervised = home.supervise();
-  let first = home.wait_for_starts(1, Duration::from_secs(2));
-  assert_eq!(first[0].0, "last-good");
-  assert!(
-    started.elapsed() < Duration::from_secs(2),
-    "last-good waited for the 3 s build: {:?}",
-    started.elapsed()
-  );
+  let first = home.wait_for_starts(1, Duration::from_secs(60));
+  assert_eq!(first[0].0, "last-good", "started before the build ended");
+  home.let_the_build_end();
   let both = home.wait_for_starts(2, Duration::from_secs(60));
   assert_eq!(both[1].0, "build");
   supervised.signal("-TERM");
@@ -2565,27 +2567,22 @@ fn last_good_stays_running_when_the_first_build_matches_it() {
 fn an_edit_during_the_background_first_build_rebuilds() {
   let home = Home::new("run-edit-bg-build");
   home.fake_config("stay");
-  std::fs::write(
-    home.config().join("build.rs"),
-    "fn main() {\n  println!(\"cargo::rerun-if-changed=build.rs\");\n  \
-     std::thread::sleep(std::time::Duration::from_secs(3));\n}\n",
-  )
-  .expect("a slow build");
+  home.build_waits();
   home.fake_last_good();
   let supervised = home.supervise();
-  let first = home.wait_for_starts(1, Duration::from_secs(2));
+  let first = home.wait_for_starts(1, Duration::from_secs(60));
   assert_eq!(first[0].0, "last-good");
   std::thread::sleep(Duration::from_millis(800));
   home.edit(|code| code + "// edited during first build\n");
+  home.let_the_build_end();
   let both = home.wait_for_starts(2, Duration::from_secs(60));
   assert_eq!(both[1].0, "build");
+  // Once the files have settled.
+  let rebuilding = "the config changed; building it";
+  wait_in_log(&supervised, rebuilding, Duration::from_secs(60));
   supervised.signal("-TERM");
   let (code, log) = supervised.wait(Duration::from_secs(5));
   assert_eq!(code, Some(0), "{log}");
-  assert!(
-    log.contains("the config changed; building it"),
-    "the edit during the background first build was missed: {log}"
-  );
 }
 
 /// A running fake whose builds take `seconds` more from now on, and one

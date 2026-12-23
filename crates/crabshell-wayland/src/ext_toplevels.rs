@@ -131,16 +131,16 @@ impl Platform {
   }
 
   /// How many pixels a side a captured window has for each logical one.
-  /// Hyprland draws it at the scale of the output it is on, or the largest
-  /// one's while that isn't known; wlroots and COSMIC draw it in logical
-  /// pixels wherever it is.
-  // shortcut: niri's development version draws at the output's scale too,
-  // so its crops will miss; add it here once a release captures windows.
+  /// Hyprland and niri draw it at the scale of the output it is on, or the
+  /// largest one's while that isn't known; wlroots and COSMIC draw it in
+  /// logical pixels wherever it is.
   pub(crate) fn captured_scale(&self, handle: &ExtForeignToplevelHandleV1) -> f64 {
     let mut mapping = self
       .registry
       .globals_by_interface("hyprland_toplevel_mapping_manager_v1");
-    if mapping.next().is_none() {
+    // No niri before its first release that captures windows gets here.
+    let niri = std::env::var_os("NIRI_SOCKET").is_some_and(|path| !path.is_empty());
+    if mapping.next().is_none() && !niri {
       return 1.0;
     }
     let mut handles = self.captures.toplevels.handles.iter();

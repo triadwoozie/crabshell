@@ -11,14 +11,15 @@ use super::NoServer;
 
 /// The native protocol's command numbers, from PulseAudio's
 /// `native-common.h`.
+pub(super) const ERROR: u32 = 0;
 pub(super) const REPLY: u32 = 2;
 pub(super) const CREATE_PLAYBACK_STREAM: u32 = 3;
 pub(super) const CREATE_RECORD_STREAM: u32 = 5;
 pub(super) const AUTH: u32 = 8;
 pub(super) const SET_CLIENT_NAME: u32 = 9;
-pub(super) const GET_SERVER_INFO: u32 = 20;
 pub(super) const GET_SINK_INFO: u32 = 21;
 pub(super) const GET_SINK_INFO_LIST: u32 = 22;
+pub(super) const GET_SOURCE_INFO: u32 = 23;
 pub(super) const GET_SOURCE_INFO_LIST: u32 = 24;
 pub(super) const GET_SINK_INPUT_INFO_LIST: u32 = 30;
 pub(super) const SUBSCRIBE: u32 = 35;
@@ -118,6 +119,14 @@ impl Client {
     }
   }
 
+  /// Answers the next `count` commands with "no such entity".
+  pub(super) fn refuse(&mut self, count: usize) {
+    for _ in 0..count {
+      let (_, tag, _) = self.packet().expect("a command");
+      self.send(&[ERROR, tag, 5]);
+    }
+  }
+
   /// Just the numbers of [`commands`](Self::commands).
   pub(super) fn command_numbers(&mut self) -> Vec<u32> {
     self
@@ -140,8 +149,12 @@ impl Client {
   }
 
   fn reply(&mut self, tag: u32, value: u32) {
+    self.send(&[REPLY, tag, value]);
+  }
+
+  fn send(&mut self, words: &[u32]) {
     let mut payload = Vec::new();
-    for word in [REPLY, tag, value] {
+    for word in words {
       payload.push(b'L');
       payload.extend_from_slice(&word.to_be_bytes());
     }

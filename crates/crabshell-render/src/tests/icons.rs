@@ -642,6 +642,9 @@ fn an_svg_with_a_huge_shape_is_refused() {
     "<rect width='2e15' height='2e15' rx='50%'/>",
     "<g style='font-size:1e15px'><circle r='1em'/></g>",
     "<ellipse font-size='1e15' rx='1' ry='2ex'/>",
+    // Each level multiplies what a radius in `%` is of.
+    "<svg width='900000000%' height='100%'><circle r='50%'/></svg>",
+    "<symbol id='s'><circle r='50%'/></symbol><use href='#s' height=' 100.5 %'/>",
   ] {
     let error = parsed(huge).err();
     assert!(
@@ -652,6 +655,7 @@ fn an_svg_with_a_huge_shape_is_refused() {
   for fine in [
     "<path id='a1234567890123' fill='#1e9999' d='M0 0a5 5 0 0110-.00000000000001e3 2e-15z'/>",
     "<rect style='font-size:2em;fill:#1e9999' width='2em' height='2em' rx='50%'/>",
+    "<svg width='100%' height='50%'><rect x='-50%' width='200%' height='200%' rx='50%'/></svg>",
   ] {
     parsed(fine).expect(fine);
   }

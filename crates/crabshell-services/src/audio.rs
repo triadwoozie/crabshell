@@ -18,9 +18,7 @@ use crabshell_reactive::{Owner, ReadSignal, Signal};
 use crabshell_ui::{Cx, OnScreen};
 use libpulse_binding::callbacks::ListResult;
 use libpulse_binding::channelmap::{Map, Position};
-use libpulse_binding::context::introspect::{
-  Introspector, ServerInfo, SinkInfo, SinkInputInfo, SourceInfo,
-};
+use libpulse_binding::context::introspect::{Introspector, SinkInfo, SinkInputInfo, SourceInfo};
 use libpulse_binding::context::subscribe::{Facility, InterestMaskSet};
 use libpulse_binding::context::{Context, FlagSet, State};
 use libpulse_binding::def::SinkState;
@@ -388,8 +386,6 @@ pub(crate) enum Event {
   Server,
   /// The sink with this index changed.
   Sink(u32),
-  /// The server's default sink name.
-  Default(Option<String>),
   /// The server's default source name.
   DefaultSource(Option<String>),
   /// A source changed.
@@ -402,7 +398,7 @@ pub(crate) enum Event {
   Sources(Vec<NodeInfo>),
   /// Every stream, read.
   Streams(Vec<StreamInfo>),
-  /// The sink asked for by name, or `None` for no such sink.
+  /// The default sink, or `None` without one.
   Info(Option<Info>),
   /// The peak meter with this id has peaks to read.
   Peaks(u64),
@@ -546,16 +542,16 @@ impl AudioService {
         Ok(()) => {}
       },
       Event::Server => {
-        pulse.read_default();
+        pulse.read_default_sink();
+        pulse.read_default_source();
         pulse.read_lists();
       }
       Event::Sink(index) => {
         if pulse.shown.as_ref().is_some_and(|s| s.index == index) {
-          pulse.read_default();
+          pulse.read_default_sink();
         }
         pulse.read_sinks();
       }
-      Event::Default(name) => pulse.read_sink(name),
       Event::Info(info) => pulse.show(info),
       Event::DefaultSource(name) => {
         pulse.nodes.default_source = name;
@@ -842,7 +838,8 @@ impl Pulse {
         } else {
           tracing::debug!("connected to the audio server");
         }
-        self.read_default();
+        self.read_default_sink();
+        self.read_default_source();
         self.read_lists();
         Ok(())
       }
@@ -870,29 +867,9 @@ impl Pulse {
     }
   }
 
-  /// Asks the server for its default sink's name.
-  fn read_default(&mut self) {
-    let (sender, generation) = (Arc::clone(&self.sender), self.generation);
-    self.when_ready(|intro| {
-      // shortcut: on an error reply libpulse-binding panics on its thread instead of calling
-      // this, and the panic hook prints it raw; logging it needs the C API, so `unsafe`.
-      intro.get_server_info(on_pa_thread(move |info: &ServerInfo| {
-        let name = |name: &Option<std::borrow::Cow<'_, str>>| {
-          let name = name.as_deref().filter(|name| !name.is_empty());
-          name.map(str::to_owned)
-        };
-        let _ = sender.send((generation, Event::Default(name(&info.default_sink_name))));
-        let source = Event::DefaultSource(name(&info.default_source_name));
-        let _ = sender.send((generation, source));
-      }));
-    });
-  }
-
-  /// Asks for the sink called `name`, or shows none.
-  fn read_sink(&mut self, name: Option<String>) {
-    let Some(name) = name else {
-      return self.show(None);
-    };
+  /// Asks for the default sink by the name libpulse has for it, so the
+  /// server resolves it. `None` when it has none or refuses.
+  fn read_default_sink(&mut self) {
     let (sender, generation) = (Arc::clone(&self.sender), self.generation);
     self.when_ready(|intro| {
       let mut found = None;
@@ -902,7 +879,22 @@ impl Pulse {
           let _ = sender.send((generation, Event::Info(found.take())));
         }
       };
-      intro.get_sink_info_by_name(&name, on_pa_thread(on_result));
+      intro.get_sink_info_by_name("@DEFAULT_SINK@", on_pa_thread(on_result));
+    });
+  }
+
+  /// Asks for the default source's name, as for the default sink.
+  fn read_default_source(&mut self) {
+    let (sender, generation) = (Arc::clone(&self.sender), self.generation);
+    self.when_ready(|intro| {
+      let mut found = None;
+      let on_result = move |result: ListResult<&SourceInfo>| match result {
+        ListResult::Item(info) => found = info.name.as_deref().map(str::to_owned),
+        ListResult::End | ListResult::Error => {
+          let _ = sender.send((generation, Event::DefaultSource(found.take())));
+        }
+      };
+      intro.get_source_info_by_name("@DEFAULT_SOURCE@", on_pa_thread(on_result));
     });
   }
 

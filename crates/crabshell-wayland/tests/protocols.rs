@@ -7,6 +7,7 @@ mod fake;
 
 use std::cell::{Cell, RefCell};
 use std::io;
+use std::process::Command;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -172,15 +173,41 @@ fn a_capture_takes_its_own_window_of_two_with_the_same_names_on_hyprland() {
   }
 }
 
-/// Hyprland draws a captured window at the scale of the output it is on;
-/// wlroots draws it in logical pixels on every output.
+/// Hyprland and niri draw a captured window at the scale of the output it
+/// is on; wlroots draws it in logical pixels on every output.
 #[test]
 fn a_captured_windows_logical_size_follows_its_own_output() {
   use crabshell_ui::CaptureSource;
 
+  // The environment tells niri, and is the whole process's, so each case
+  // runs in one of its own.
+  const CASE: &str = "CRABSHELL_TEST_NIRI";
+  let Some(niri) = std::env::var_os(CASE).map(|niri| niri == "1") else {
+    for (case, socket) in [("0", ""), ("1", "/nonexistent/niri.sock")] {
+      let ran = Command::new(std::env::current_exe().expect("this test"))
+        .args([
+          "a_captured_windows_logical_size_follows_its_own_output",
+          "--exact",
+        ])
+        .env(CASE, case)
+        .env("NIRI_SOCKET", socket)
+        .output()
+        .expect("the test runs");
+      let said = String::from_utf8_lossy(&ran.stdout);
+      assert!(
+        ran.status.success() && said.contains("1 passed"),
+        "niri {case}: {said}"
+      );
+    }
+    return;
+  };
+
   let (whole, half) = ((300, 200), (150, 100));
   // The window is on FAKE-1 at scale 1 first, then on FAKE-2 at 2.
-  for (toplevel_mapping, wants) in [(true, [whole, half]), (false, [whole, whole])] {
+  for (toplevel_mapping, wants) in [
+    (true, [whole, half]),
+    (false, [whole, if niri { half } else { whole }]),
+  ] {
     // Each on its own, as either pairs the window for the other.
     for by_name in [false, true] {
       let (fake, mut event_loop) = connect(Globals {
@@ -199,6 +226,8 @@ fn a_captured_windows_logical_size_follows_its_own_output() {
       fake.run(|state| state.enter_output("editor", 0));
       run_for(&mut event_loop, Duration::from_millis(50));
       let capture = cx.capture(match by_name {
+        // Without the mapping, windows of one name pair in order.
+        true if niri && !toplevel_mapping => CaptureSource::ToplevelIdentifier("a".into()),
         true => CaptureSource::ToplevelIdentifier("b".into()),
         false => CaptureSource::Toplevel(first),
       });

@@ -71,9 +71,8 @@ pub(crate) fn svg_tree(data: &[u8]) -> Result<Tree, String> {
 
 /// The XML of the SVG `data`, read as `usvg::Tree::from_data` does, refused
 /// if a shape's number is [`MAX_SVG_NUMBER`] or more, or a radius is in
-/// `em` or `ex`, which a font size multiplies.
-// shortcut: a radius in `%` can still grow through nested `<svg>`s sized
-// past 100%; drop this once kurbo or usvg caps the curves of an arc.
+/// `em` or `ex`, which a font size multiplies, or could be in `%` of a
+/// viewport that nested ones past 100% grew.
 fn svg_xml(data: &[u8]) -> Result<usvg::roxmltree::Document<'_>, String> {
   let text = std::str::from_utf8(data).map_err(|error| error.to_string())?;
   let options = usvg::roxmltree::ParsingOptions {
@@ -82,18 +81,30 @@ fn svg_xml(data: &[u8]) -> Result<usvg::roxmltree::Document<'_>, String> {
   };
   let xml = usvg::roxmltree::Document::parse_with_options(text, options)
     .map_err(|error| error.to_string())?;
-  let refused = |name: &str, value: &str| match name {
+  let viewports = ["svg", "symbol", "use"];
+  let refused = |node: usvg::roxmltree::Node, name: &str, value: &str| match name {
+    "width" | "height" if viewports.contains(&node.tag_name().name()) && past_whole(value) => true,
     "r" | "rx" | "ry" if value.contains("em") || value.contains("ex") => true,
     "d" | "r" | "rx" | "ry" | "width" | "height" | "viewBox" => holds_huge_number(value),
     _ => false,
   };
-  let mut attributes = xml.descendants().flat_map(|node| node.attributes());
-  if attributes.any(|attribute| refused(attribute.name(), attribute.value())) {
+  let mut nodes = xml.descendants();
+  if nodes.any(|node| {
+    let mut attributes = node.attributes();
+    attributes.any(|attribute| refused(node, attribute.name(), attribute.value()))
+  }) {
     return Err(format!(
-      "the SVG has a shape with a number of {MAX_SVG_NUMBER} or more, or a radius in em"
+      "the SVG has a shape with a number of {MAX_SVG_NUMBER} or more, a radius in em or a \
+       viewport past 100%"
     ));
   }
   Ok(xml)
+}
+
+/// Whether the length `text` is more than `100%`.
+fn past_whole(text: &str) -> bool {
+  let share = text.trim().strip_suffix('%');
+  share.is_some_and(|share| share.trim().parse::<f64>().is_ok_and(|share| share > 100.0))
 }
 
 /// Whether one of the numbers in `text`, such as path data, is
