@@ -132,7 +132,9 @@ fn plain_small_and_bundled_pictures_are_not_kept() {
 fn the_pictures_used_longest_ago_go_first_past_the_limit() {
   let dir = scratch("evict");
   let now = SystemTime::now();
-  for (name, age) in [("a", 30), ("b", 20), ("c", 10), ("d", 40)] {
+  let ages = [("a", 30), ("b", 20), ("c", 10), ("d", 40)];
+  // What a shell that crashed while writing left goes too.
+  for (name, age) in ages.into_iter().chain([("f.2.part", 2 * 60 * 60)]) {
     let path = dir.join(name);
     std::fs::write(&path, [0; 100]).expect("written");
     let file = std::fs::File::options()

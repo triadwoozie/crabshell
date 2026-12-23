@@ -440,19 +440,22 @@ fn a_miss_reads_each_directory_once_and_then_nothing() {
     index.push_str(&format!("[{directory}]\nSize={directory}\nType=Fixed\n"));
     tree.file(&format!("data/icons/fake/{directory}/present.png"), "");
   }
+  // One more the theme names is empty, and one is missing.
+  let index = index.replace("Directories=", "Directories=empty,missing,");
+  let index = index + "[empty]\nSize=16\n[missing]\nSize=16\n";
+  std::fs::create_dir(tree.root.join("data/icons/fake/empty")).expect("a directory");
   tree.file("data/icons/fake/index.theme", &index);
   // The same base twice, and two bases without the theme.
   let mut bases = tree.bases();
   bases.insert(1, bases[1].clone());
   let mut themes = Themes::new(bases);
   assert_eq!(themes.find("fake", "absent", 16, 1), None);
-  let (read, checked, _) = themes.work();
-  // The 30 directories, each once, and each base directory itself for
+  let (read, kept, _) = themes.work();
+  // The 32 directories, each once, and each base directory itself for
   // the unthemed fallback; nothing twice for the duplicated base.
-  assert!(read <= 30 + 3, "{read} directories read");
-  let mut once = tree.themes();
-  once.find("fake", "absent", 16, 1);
-  assert_eq!(checked, once.work().1, "the duplicate base adds no checks");
+  assert!(read <= 32 + 3, "{read} directories read");
+  // The theme's own and the base directory it is in.
+  assert_eq!(kept, 30 + 1, "a directory that holds nothing isn't kept");
   assert_eq!(themes.find("fake", "also-absent", 16, 1), None);
   assert!(themes.find("fake", "present", 20, 1).is_some());
   assert_eq!(themes.work().0, read, "a second lookup reads no directory");

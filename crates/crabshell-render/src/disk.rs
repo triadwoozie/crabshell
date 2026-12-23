@@ -8,7 +8,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::{Read, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crabshell_ui::{Fit, ImageFilters};
 use tiny_skia::{IntSize, Pixmap};
@@ -21,6 +21,10 @@ pub(crate) const MAX_DISK_BYTES: u64 = 256 * 1024 * 1024;
 
 /// The fewest pixels a picture kept has: smaller ones are quick to make.
 const MIN_PIXELS: u64 = 256 * 256;
+
+/// How old a half-written picture is before it counts as left behind by a
+/// shell that ended while writing it.
+const STALE_PART: Duration = Duration::from_secs(60 * 60);
 
 /// What a kept picture's file starts with, before its key.
 pub(crate) const MAGIC: &[u8] = b"crabshell picture 1\n";
@@ -96,19 +100,18 @@ fn entry(
 /// A file of another key, cut short or longer is nothing.
 fn read(path: &Path, key: &str, (width, height): (u32, u32)) -> Option<Pixmap> {
   let mut file = File::open(path).ok()?;
-  if !file.metadata().ok()?.is_file() {
+  let metadata = file.metadata().ok()?;
+  let mut header = vec![0; MAGIC.len() + key.len()];
+  let bytes = width as usize * height as usize * 4;
+  if !metadata.is_file() || metadata.len() != (header.len() + bytes) as u64 {
     return None;
   }
-  let mut header = vec![0; MAGIC.len() + key.len()];
   file.read_exact(&mut header).ok()?;
   if header[..MAGIC.len()] != *MAGIC || header[MAGIC.len()..] != *key.as_bytes() {
     return None;
   }
-  let mut pixels = vec![0; width as usize * height as usize * 4];
+  let mut pixels = vec![0; bytes];
   file.read_exact(&mut pixels).ok()?;
-  if file.read(&mut [0]).ok()? != 0 {
-    return None;
-  }
   // Used now, so it is the last to go.
   let _ = file.set_modified(SystemTime::now());
   Pixmap::from_vec(pixels, IntSize::from_wh(width, height)?)
@@ -140,7 +143,7 @@ fn write(path: &Path, key: &str, pixmap: &Pixmap) -> std::io::Result<()> {
 }
 
 /// Removes the pictures in `dir` used longest ago, never `keep`, until
-/// they take at most `limit` bytes.
+/// they take at most `limit` bytes, and the half-written ones left behind.
 pub(crate) fn evict(dir: &Path, keep: &Path, limit: u64) {
   let Ok(entries) = fs::read_dir(dir) else {
     return;
@@ -150,6 +153,16 @@ pub(crate) fn evict(dir: &Path, keep: &Path, limit: u64) {
       let entry = entry.ok()?;
       let metadata = entry.metadata().ok()?;
       let path = entry.path();
+      if path
+        .extension()
+        .is_some_and(|extension| extension == "part")
+      {
+        let age = metadata.modified().ok()?.elapsed().ok()?;
+        if age > STALE_PART {
+          let _ = fs::remove_file(&path);
+        }
+        return None;
+      }
       (metadata.is_file() && path.extension().is_none()).then(|| {
         let used = metadata.modified().unwrap_or(UNIX_EPOCH);
         (used, metadata.len(), path)

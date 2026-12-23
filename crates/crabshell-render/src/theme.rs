@@ -12,9 +12,11 @@
 //! drawn.
 //!
 //! Each directory is listed once, so a lookup checks names in memory
-//! instead of asking the filesystem about every candidate.
+//! instead of asking the filesystem about every candidate. Themes name
+//! hundreds of directories most systems don't have, and only the ones that
+//! hold something are kept.
 
-use std::cell::{RefCell, RefMut};
+use std::cell::{OnceCell, RefCell, RefMut};
 use std::collections::hash_map::DefaultHasher;
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
@@ -107,7 +109,7 @@ fn checked(drawable: &mut HashMap<PathBuf, bool>, path: PathBuf) -> Option<PathB
     drawable.clear();
   }
   let ok = *drawable.entry(path.clone()).or_insert_with(|| {
-    let drawn = crate::icons::rasterize(&Encoded::File(path.clone()), 1);
+    let drawn = crate::icons::check(&Encoded::File(path.clone()));
     if let Err(error) = &drawn {
       tracing::warn!(path = %path.display(), %error, "the icon file can't be drawn");
     }
@@ -125,14 +127,17 @@ pub(crate) struct Themes {
   found: HashMap<(String, String, u32, u32), Found>,
   /// Counts lookups, to tell which was used least recently.
   tick: u64,
-  /// The names of the files in each directory read, hashed.
-  listings: HashMap<PathBuf, HashSet<u64>>,
+  /// The base directories themselves, for icons outside any theme.
+  unthemed: OnceCell<Box<[Listing]>>,
   /// Names already logged as only available as XPM.
   xpm: HashSet<String>,
-  /// How many directories were read, for tests.
-  read: u64,
-  /// How many times a directory was checked for a file, for tests.
-  checked: u64,
+}
+
+/// A directory that holds something.
+struct Listing {
+  path: PathBuf,
+  /// Its files' names, hashed and sorted.
+  names: Box<[u64]>,
 }
 
 struct Found {
@@ -156,6 +161,8 @@ struct Directory {
   min: u32,
   max: u32,
   threshold: u32,
+  /// This directory in each of the theme's roots, once it was searched.
+  listings: OnceCell<Box<[Listing]>>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -175,10 +182,8 @@ impl Themes {
       themes: HashMap::new(),
       found: HashMap::new(),
       tick: 0,
-      listings: HashMap::new(),
+      unthemed: OnceCell::new(),
       xpm: HashSet::new(),
-      read: 0,
-      checked: 0,
     }
   }
 
@@ -192,11 +197,24 @@ impl Themes {
     ))
   }
 
-  /// How many directories were read, how many times one was checked for
-  /// a file, and how many lookups are remembered, for tests.
+  /// How many directories were read, how many are kept and how many
+  /// lookups are remembered, for tests.
   #[cfg(test)]
-  pub(crate) fn work(&self) -> (u64, u64, usize) {
-    (self.read, self.checked, self.found.len())
+  pub(crate) fn work(&self) -> (usize, usize, usize) {
+    let (mut read, mut kept) = (0, 0);
+    let mut count = |roots: &[PathBuf], listings: &OnceCell<Box<[Listing]>>| {
+      if let Some(listings) = listings.get() {
+        read += roots.len();
+        kept += listings.len();
+      }
+    };
+    count(&self.bases, &self.unthemed);
+    for theme in self.themes.values().flatten() {
+      for directory in &theme.directories {
+        count(&theme.roots, &directory.listings);
+      }
+    }
+    (read, kept, self.found.len())
   }
 
   /// The file for icon `name` at `size` logical pixels and `scale`,
@@ -209,11 +227,12 @@ impl Themes {
       return found.path.clone();
     }
     let path = if safe(name) {
+      let files = EXTENSIONS.map(|extension| IconFile::new(name, extension));
       let mut visited = HashSet::new();
       self
-        .in_theme(theme, name, size, scale, &mut visited)
-        .or_else(|| self.in_theme("hicolor", name, size, scale, &mut visited))
-        .or_else(|| self.unthemed(name, &EXTENSIONS))
+        .in_theme(theme, &files, size, scale, &mut visited)
+        .or_else(|| self.in_theme("hicolor", &files, size, scale, &mut visited))
+        .or_else(|| find_in(self.unthemed(), &files))
     } else {
       None
     };
@@ -246,7 +265,7 @@ impl Themes {
   fn in_theme(
     &mut self,
     theme: &str,
-    name: &str,
+    files: &[IconFile],
     size: u32,
     scale: u32,
     visited: &mut HashSet<String>,
@@ -255,100 +274,27 @@ impl Themes {
       return None;
     }
     let parsed = self.theme(theme)?;
-    self.lookup(&parsed, name, size, scale).or_else(|| {
+    parsed.lookup(files, size, scale).or_else(|| {
       parsed
         .inherits
         .iter()
-        .find_map(|parent| self.in_theme(parent, name, size, scale, visited))
+        .find_map(|parent| self.in_theme(parent, files, size, scale, visited))
     })
   }
 
-  /// The spec's `LookupIcon`: a directory matching the size and scale
-  /// first, then the closest by the spec's distance, keeping the theme's
-  /// order on ties.
-  fn lookup(&mut self, parsed: &Theme, name: &str, size: u32, scale: u32) -> Option<PathBuf> {
-    let mut ranked: Vec<(u64, &Directory)> = parsed
-      .directories
-      .iter()
-      .map(|directory| {
-        let rank = if directory.matches(size, scale) {
-          0
-        } else {
-          directory.distance(size, scale).saturating_add(1)
-        };
-        (rank, directory)
-      })
-      .collect();
-    ranked.sort_by_key(|(rank, _)| *rank);
-    ranked
-      .iter()
-      .find_map(|(_, directory)| self.file_in(&parsed.roots, &directory.path, name, &EXTENSIONS))
-  }
-
-  /// The first file for icon `name` in `subdirectory` of any of `roots`,
-  /// trying `extensions` in order.
-  fn file_in(
-    &mut self,
-    roots: &[PathBuf],
-    subdirectory: &str,
-    name: &str,
-    extensions: &[&str],
-  ) -> Option<PathBuf> {
-    roots.iter().find_map(|root| {
-      let directory = root.join(subdirectory);
-      extensions
-        .iter()
-        .map(|extension| format!("{name}.{extension}"))
-        .find(|file| self.has(&directory, file))
-        .map(|file| directory.join(file))
-    })
-  }
-
-  /// Whether `directory` holds a regular file named `file`. The directory
-  /// is listed the first time; a name in the list is confirmed on disk,
-  /// so a hash collision can't give a wrong answer.
-  fn has(&mut self, directory: &Path, file: &str) -> bool {
-    self.checked += 1;
-    if !self.listings.contains_key(directory) {
-      self.read += 1;
-      let names = std::fs::read_dir(directory)
-        .map(|entries| {
-          entries
-            .filter_map(Result::ok)
-            .filter_map(|entry| entry.file_name().to_str().map(hashed))
-            .collect()
-        })
-        .unwrap_or_default();
-      self.listings.insert(directory.to_owned(), names);
-    }
-    self
-      .listings
-      .get(directory)
-      .is_some_and(|names| names.contains(&hashed(file)))
-      && directory.join(file).is_file()
-  }
-
-  /// A file named for the icon directly in a base directory.
-  fn unthemed(&mut self, name: &str, extensions: &[&str]) -> Option<PathBuf> {
-    let bases = self.bases.clone();
-    self.file_in(&bases, "", name, extensions)
+  /// The base directories, for a file named for the icon in one.
+  fn unthemed(&self) -> &[Listing] {
+    self.unthemed.get_or_init(|| listings(&self.bases, ""))
   }
 
   /// Whether an XPM, which can't be drawn, was all there was: unthemed, or
   /// in a directory of a theme already read.
-  fn only_xpm(&mut self, name: &str) -> bool {
-    let directories: Vec<(Rc<Theme>, usize)> = self
-      .themes
-      .values()
-      .flatten()
-      .flat_map(|theme| (0..theme.directories.len()).map(|index| (Rc::clone(theme), index)))
-      .collect();
-    self.unthemed(name, &["xpm"]).is_some()
-      || directories.into_iter().any(|(theme, index)| {
-        let subdirectory = &theme.directories[index].path;
-        self
-          .file_in(&theme.roots, subdirectory, name, &["xpm"])
-          .is_some()
+  fn only_xpm(&self, name: &str) -> bool {
+    let xpm = [IconFile::new(name, "xpm")];
+    find_in(self.unthemed(), &xpm).is_some()
+      || self.themes.values().flatten().any(|theme| {
+        let mut directories = theme.directories.iter();
+        directories.any(|directory| find_in(theme.listings(directory), &xpm).is_some())
       })
   }
 
@@ -389,6 +335,82 @@ impl Themes {
     self.themes.insert(theme.to_owned(), parsed.clone());
     parsed
   }
+}
+
+impl Theme {
+  /// The spec's `LookupIcon`: a directory matching the size and scale
+  /// first, then the closest by the spec's distance, keeping the theme's
+  /// order on ties.
+  fn lookup(&self, files: &[IconFile], size: u32, scale: u32) -> Option<PathBuf> {
+    let mut ranked: Vec<(u64, &Directory)> = self
+      .directories
+      .iter()
+      .filter(|directory| directory.listings.get().is_none_or(|kept| !kept.is_empty()))
+      .map(|directory| {
+        let rank = if directory.matches(size, scale) {
+          0
+        } else {
+          directory.distance(size, scale).saturating_add(1)
+        };
+        (rank, directory)
+      })
+      .collect();
+    ranked.sort_by_key(|(rank, _)| *rank);
+    ranked
+      .iter()
+      .find_map(|(_, directory)| find_in(self.listings(directory), files))
+  }
+
+  fn listings<'a>(&self, directory: &'a Directory) -> &'a [Listing] {
+    directory
+      .listings
+      .get_or_init(|| listings(&self.roots, &directory.path))
+  }
+}
+
+/// A file an icon may be in, with its name's hash.
+struct IconFile {
+  name: String,
+  hash: u64,
+}
+
+impl IconFile {
+  fn new(icon: &str, extension: &str) -> IconFile {
+    let name = format!("{icon}.{extension}");
+    let hash = hashed(&name);
+    IconFile { name, hash }
+  }
+}
+
+/// `subdirectory` in each of `roots` that has files there.
+fn listings(roots: &[PathBuf], subdirectory: &str) -> Box<[Listing]> {
+  roots
+    .iter()
+    .filter_map(|root| {
+      let path = root.join(subdirectory);
+      let mut names: Vec<u64> = std::fs::read_dir(&path)
+        .ok()?
+        .filter_map(Result::ok)
+        .filter_map(|entry| entry.file_name().to_str().map(hashed))
+        .collect();
+      names.sort_unstable();
+      let names = names.into_boxed_slice();
+      (!names.is_empty()).then_some(Listing { path, names })
+    })
+    .collect()
+}
+
+/// The first of `files` in the first of `listings` with one. A name in a
+/// list is confirmed on disk to be a regular file, so a hash collision
+/// can't give a wrong answer.
+fn find_in(listings: &[Listing], files: &[IconFile]) -> Option<PathBuf> {
+  listings.iter().find_map(|listing| {
+    files
+      .iter()
+      .filter(|file| listing.names.binary_search(&file.hash).is_ok())
+      .map(|file| listing.path.join(&file.name))
+      .find(|path| path.is_file())
+  })
 }
 
 /// A file name's hash, for a directory listing.
@@ -501,6 +523,7 @@ impl Directory {
       min: number("MinSize").unwrap_or(size),
       max: number("MaxSize").unwrap_or(size),
       threshold: number("Threshold").unwrap_or(2),
+      listings: OnceCell::new(),
     })
   }
 

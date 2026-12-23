@@ -1891,6 +1891,8 @@ fn still(source: &IconSource) -> ImageView<'_> {
   }
 }
 
+const NOT_AN_ICON: &str = "only .svg and .png files can be icons";
+
 /// Rasterizes an SVG or PNG file or bytes, told apart as an image's are.
 /// Icon files can come from other programs, so only regular files under a
 /// size cap are read.
@@ -1901,7 +1903,18 @@ pub(crate) fn rasterize(source: &Encoded, side: u32) -> Result<Pixmap, String> {
       &crate::images::decode_png(&source.read(MAX_PNG_BYTES)?, MAX_PNG_SIDE, |_, _| 0)?,
       side,
     ),
-    _ => Err(String::from("only .svg and .png files can be icons")),
+    _ => Err(String::from(NOT_AN_ICON)),
+  }
+}
+
+/// Whether [`rasterize`] can draw `source`, without drawing it.
+pub(crate) fn check(source: &Encoded) -> Result<(), String> {
+  match source.format() {
+    Ok(Format::Svg) => crate::svg::svg_tree(&source.read(MAX_SVG_BYTES)?).map(drop),
+    Ok(Format::Png) => {
+      crate::images::decode_png(&source.read(MAX_PNG_BYTES)?, MAX_PNG_SIDE, |_, _| 0).map(drop)
+    }
+    _ => Err(String::from(NOT_AN_ICON)),
   }
 }
 
