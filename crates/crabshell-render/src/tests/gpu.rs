@@ -122,6 +122,22 @@ fn a_gpu_ask_draws_on_the_cpu_until_one_helper_has_opened_the_device() {
   assert!(logs.matches("falling back to CPU").count() <= 1, "{logs}");
 }
 
+/// NVIDIA's driver crashes the process when two threads start it at once,
+/// which takes a third closing the last instance in between.
+#[cfg(feature = "gpu")]
+#[test]
+fn threads_make_and_close_vulkan_instances_at_the_same_time() {
+  std::thread::scope(|scope| {
+    for _ in 0..4 {
+      scope.spawn(|| {
+        for _ in 0..8 {
+          drop(crate::gpu::new_instance());
+        }
+      });
+    }
+  });
+}
+
 #[cfg(feature = "gpu")]
 #[test]
 fn giving_up_on_an_opening_device_closes_it_on_the_helper_thread() {
