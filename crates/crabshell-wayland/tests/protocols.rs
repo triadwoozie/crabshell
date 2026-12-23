@@ -293,8 +293,10 @@ fn a_spare_is_given_back_once_the_buffer_shown_is_released() {
   wait(&mut event_loop, "the spare given back", |event_loop| {
     buffers(event_loop, window) == 1
   });
-  let one = shared_kib();
-  assert!(one + 4096 <= both, "{both} KiB with both, {one} KiB after");
+  // Waits, since the count is the process's, and other tests hold buffers.
+  wait(&mut event_loop, "less shared memory", |_| {
+    shared_kib() + 4096 <= both
+  });
   // Copied, each frame goes back into the one buffer.
   for value in 2..=4 {
     tint.set(value);
