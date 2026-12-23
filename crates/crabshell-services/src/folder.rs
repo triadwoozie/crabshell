@@ -128,8 +128,8 @@ struct Folder {
   /// Follows the path through its parents, for the folder made, removed
   /// or replaced.
   follow: RefCell<Option<Rc<Follow>>>,
-  /// The watch on the folder itself, with its device and inode.
-  own: RefCell<Option<(Watch, (u64, u64))>>,
+  /// The watch on the folder itself.
+  own: RefCell<Option<Watch>>,
   /// The timer of a read waiting for [`SETTLE`] to pass.
   waiting: Cell<Option<RegistrationToken>>,
   logged_names: Cell<bool>,
@@ -221,24 +221,22 @@ impl Folder {
     let Some(shared) = &self.shared else {
       return;
     };
-    if self.own.borrow().as_ref().map(|(_, watched)| *watched) == id {
+    if self.own.borrow().as_ref().map(|own| own.inode) == id {
       return;
     }
     self.own.replace(None);
-    let Some(id) = id else {
+    if id.is_none() {
       return;
-    };
+    }
     let weak = Rc::downgrade(self);
     let listener = move |_: &watch::Change| {
       if let Some(folder) = weak.upgrade() {
         folder.queue();
       }
     };
-    // shortcut: a folder swapped in between the stat and the add is
-    // watched under the old one's id, and rewatched at the next change.
     match watch::watch(shared, &self.path, watch::DIRECTORY, listener) {
       Ok(watch) => {
-        self.own.replace(Some((watch, id)));
+        self.own.replace(Some(watch));
       }
       Err(error) => {
         let path = self.path.display();

@@ -37,13 +37,6 @@ const MAX_FILE: u64 = 64 * 1024;
 /// The most desktop files read. The rest are left out.
 const MAX_ENTRIES: usize = 10_000;
 
-/// What a link's own watch hears: its last name going, as a link renamed
-/// over it takes it, and the link itself removed or moved.
-const LINK: WatchMask = WatchMask::DONT_FOLLOW
-  .union(WatchMask::ATTRIB)
-  .union(WatchMask::DELETE_SELF)
-  .union(WatchMask::MOVE_SELF);
-
 /// An installed application, from its desktop entry.
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
@@ -637,7 +630,10 @@ struct Scan<'a> {
 
 impl Scan<'_> {
   fn root(&mut self, root: &Path) {
-    self.links(root);
+    // Each link on the way, so one swapped for another, as a NixOS profile
+    // is, reads the list again. The link itself is watched, not the
+    // directory that holds it, which may be `$HOME`.
+    watch::resolve(root, |link| self.watch(link, watch::LINK, |_| true));
     if root.is_dir() {
       return self.dir(root, root);
     }
@@ -650,36 +646,6 @@ impl Scan<'_> {
       self.watch(parent, watch::DIRECTORY, move |change| {
         change.name.as_ref().is_none_or(|changed| *changed == name)
       });
-    }
-  }
-
-  /// Watches each link on the way to `root`, and on the way to what each
-  /// names, so a link swapped for another, as a NixOS profile is, reads
-  /// the list again. The link itself is watched, not the directory that
-  /// holds it, which may be `$HOME`: renamed over, the old link loses its
-  /// last name, and the read watches the new one.
-  fn links(&mut self, root: &Path) {
-    let mut paths = vec![root.to_owned()];
-    // As many as the kernel follows before it calls it a loop.
-    let mut links = 0;
-    while let Some(path) = paths.pop() {
-      let mut prefix = PathBuf::new();
-      let mut components = path.components();
-      while let Some(component) = components.next() {
-        prefix.push(component);
-        let Ok(target) = std::fs::read_link(&prefix) else {
-          continue;
-        };
-        links += 1;
-        let (Some(dir), true) = (prefix.parent(), links <= 40) else {
-          return;
-        };
-        // shortcut: a directory swapped in for the link since `read_link`
-        // would get this mask in place of its own; nothing gives it back.
-        self.watch(&prefix, LINK, |_| true);
-        paths.push(dir.join(target).join(components.as_path()));
-        break;
-      }
     }
   }
 

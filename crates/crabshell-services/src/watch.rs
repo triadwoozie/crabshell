@@ -4,13 +4,16 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ffi::OsString;
+use std::fs::File;
 use std::io;
-use std::os::fd::AsFd;
-use std::path::Path;
+use std::os::fd::{AsFd, AsRawFd};
+use std::os::unix::fs::MetadataExt;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use calloop::{Interest, RegistrationToken};
 use inotify::{EventMask, Inotify, WatchDescriptor, WatchMask};
+use rustix::fs::{Mode, OFlags};
 
 use crate::Shared;
 
@@ -28,6 +31,13 @@ pub(crate) const DIRECTORY: WatchMask = WatchMask::CLOSE_WRITE
   .union(WatchMask::DELETE_SELF)
   .union(WatchMask::MOVE_SELF)
   .union(WatchMask::ONLYDIR);
+
+/// What a link's own watch hears: its last name going, as a link renamed
+/// over it takes it, and the link itself removed or moved.
+pub(crate) const LINK: WatchMask = WatchMask::DONT_FOLLOW
+  .union(WatchMask::ATTRIB)
+  .union(WatchMask::DELETE_SELF)
+  .union(WatchMask::MOVE_SELF);
 
 /// One change in a watched directory.
 pub(crate) struct Change {
@@ -74,12 +84,15 @@ pub(crate) struct Watch {
   shared: Rc<Shared>,
   wd: WatchDescriptor,
   id: u64,
+  /// The device and inode watched.
+  pub(crate) inode: (u64, u64),
 }
 
-/// Calls `on_change` for each change `mask` names at `path`, a directory
-/// with [`DIRECTORY`] or another inode with a mask of its own, until the
-/// returned [`Watch`] drops. An inode watched twice has two listeners,
-/// and the kernel keeps the last mask it was given. One that drops may
+/// Calls `on_change` for each change `mask` names at `path` until the
+/// returned [`Watch`] drops: a directory with [`DIRECTORY`], a link with
+/// [`LINK`], or a regular file with a mask of its own. Anything else at
+/// the path is refused, as the kernel keeps the last mask an inode was
+/// given. An inode watched twice has two listeners. One that drops may
 /// still hear the changes read along with its last.
 pub(crate) fn watch(
   shared: &Rc<Shared>,
@@ -87,6 +100,11 @@ pub(crate) fn watch(
   mask: WatchMask,
   on_change: impl Fn(&Change) + 'static,
 ) -> io::Result<Watch> {
+  let (at, inode) = open(path, mask)?;
+  // Through the descriptor, so what was checked is what is watched. It is
+  // opened on the link itself, so following it here ends there.
+  let path = format!("/proc/self/fd/{}", at.as_raw_fd());
+  let mask = mask.difference(WatchMask::DONT_FOLLOW);
   let mut slot = shared.watcher.0.borrow_mut();
   if slot.is_none() {
     *slot = Some(Instance::new(shared)?);
@@ -112,7 +130,61 @@ pub(crate) fn watch(
     shared: Rc::clone(shared),
     wd,
     id,
+    inode,
   })
+}
+
+/// What is at `path`, held open without reading it, with its device and
+/// inode, if it is the kind of thing `mask` is for.
+fn open(path: &Path, mask: WatchMask) -> io::Result<(File, (u64, u64))> {
+  let link = mask.contains(WatchMask::DONT_FOLLOW);
+  let mut flags = OFlags::PATH | OFlags::CLOEXEC;
+  flags.set(OFlags::NOFOLLOW, link);
+  let at = File::from(rustix::fs::open(path, flags, Mode::empty())?);
+  let meta = at.metadata()?;
+  let kind = meta.file_type();
+  let (fits, wanted) = if link {
+    (kind.is_symlink(), "a link")
+  } else if mask.contains(WatchMask::ONLYDIR) {
+    (kind.is_dir(), "a directory")
+  } else {
+    (kind.is_file(), "a regular file")
+  };
+  if !fits {
+    return Err(io::Error::other(format!("it isn't {wanted}")));
+  }
+  Ok((at, (meta.dev(), meta.ino())))
+}
+
+/// `path` with every link on the way followed, whether or not anything is
+/// there. `None` past 40 links, where the kernel calls it a loop. Each
+/// link is given to `found` before it is read, so a watch made there
+/// misses no swap.
+pub(crate) fn resolve(path: &Path, mut found: impl FnMut(&Path)) -> Option<PathBuf> {
+  let mut path = path.to_owned();
+  let mut links = 0;
+  'walk: loop {
+    let mut prefix = PathBuf::new();
+    let mut components = path.components();
+    while let Some(component) = components.next() {
+      prefix.push(component);
+      if !prefix.is_symlink() {
+        continue;
+      }
+      if links == 40 {
+        return None;
+      }
+      links += 1;
+      found(&prefix);
+      let Ok(target) = std::fs::read_link(&prefix) else {
+        continue;
+      };
+      prefix.pop();
+      path = prefix.join(target).join(components.as_path());
+      continue 'walk;
+    }
+    return Some(prefix);
+  }
 }
 
 impl Instance {
@@ -222,9 +294,9 @@ mod tests {
   use std::rc::Rc;
   use std::time::{Duration, Instant};
 
-  use inotify::EventMask;
+  use inotify::{EventMask, WatchMask};
 
-  use super::{DIRECTORY, watch};
+  use super::{DIRECTORY, LINK, resolve, watch};
   use crate::Shared;
   use crate::testing::{Harness, TempDir, offline};
 
@@ -341,5 +413,105 @@ mod tests {
     assert!(watch(&shared, &dir.path().join("missing"), DIRECTORY, listener).is_err());
     assert_eq!(Rc::weak_count(&shared), 0);
     assert!(shared.watcher.0.borrow().is_none());
+  }
+
+  /// The kernel keeps one mask per inode, so another kind's mask would
+  /// take a directory's or a file's own away.
+  #[test]
+  fn an_inode_of_another_kind_is_refused_and_keeps_its_mask() {
+    let mut shell = Harness::new(offline());
+    let shared = shared(&shell);
+    let dir = TempDir::new();
+    let (folder, file) = (dir.path().join("folder"), dir.path().join("file"));
+    std::fs::create_dir(&folder).expect("a directory");
+    std::fs::write(&file, "").expect("a file");
+    let (in_folder, listener) = heard();
+    let _folder = watch(&shared, &folder, DIRECTORY, listener).expect("a watch");
+    let (in_file, listener) = heard();
+    let _file = watch(&shared, &file, WatchMask::MODIFY, listener).expect("a watch");
+    for (path, mask) in [
+      (&folder, WatchMask::MODIFY),
+      (&folder, LINK),
+      (&file, LINK),
+      (&file, DIRECTORY),
+    ] {
+      assert!(
+        watch(&shared, path, mask, |_| {}).is_err(),
+        "{path:?} {mask:?}"
+      );
+    }
+    std::fs::write(folder.join("a"), "x").expect("a file");
+    std::fs::write(&file, "x").expect("written");
+    run(&mut shell, 100);
+    assert!(!in_folder.borrow().is_empty());
+    assert!(!in_file.borrow().is_empty());
+  }
+
+  /// A directory swapped in for the file while it is being watched never
+  /// loses its own mask.
+  #[test]
+  fn a_directory_swapped_in_during_the_add_keeps_its_mask() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use rustix::fs::{CWD, RenameFlags, renameat_with};
+
+    let mut shell = Harness::new(offline());
+    let shared = shared(&shell);
+    let dir = TempDir::new();
+    let (folder, file) = (dir.path().join("folder"), dir.path().join("file"));
+    std::fs::create_dir(&folder).expect("a directory");
+    std::fs::write(&file, "").expect("a file");
+    let (heard, listener) = heard();
+    let _folder = watch(&shared, &folder, DIRECTORY, listener).expect("a watch");
+    let stop = AtomicBool::new(false);
+    std::thread::scope(|scope| {
+      let swapping = scope.spawn(|| {
+        let mut swaps = 0;
+        while !stop.load(Ordering::Relaxed) || swaps % 2 == 1 {
+          renameat_with(CWD, &folder, CWD, &file, RenameFlags::EXCHANGE).expect("swapped");
+          swaps += 1;
+        }
+      });
+      for _ in 0..20_000 {
+        // Kept out of the test's way: only its mask could matter.
+        drop(watch(&shared, &file, WatchMask::MODIFY, |_| {}));
+      }
+      stop.store(true, Ordering::Relaxed);
+      swapping.join().expect("the swaps");
+    });
+    while run(&mut shell, 0) > 1 {}
+    run(&mut shell, 200);
+    heard.borrow_mut().clear();
+    std::fs::create_dir(folder.join("sub")).expect("a directory");
+    run(&mut shell, 100);
+    let made = heard.borrow().iter().any(|(name, _)| name.is_some());
+    assert!(made, "{:?}", heard.borrow());
+  }
+
+  #[test]
+  fn a_path_is_resolved_through_each_link_as_it_is_once_found() {
+    use std::os::unix::fs::symlink;
+    let dir = TempDir::new();
+    let base = dir.path();
+    std::fs::create_dir(base.join("b")).expect("a directory");
+    symlink("a", base.join("link")).expect("a link");
+    symlink("../missing", base.join("b/inner")).expect("a link");
+    let mut found = Vec::new();
+    let resolved = resolve(&base.join("link/inner/file"), |link| {
+      // Swapped once its watch would be in: the new target counts.
+      if found.is_empty() {
+        std::fs::remove_file(link).expect("removed");
+        symlink("b", link).expect("a link");
+      }
+      found.push(link.to_owned());
+    });
+    assert_eq!(found, [base.join("link"), base.join("b/inner")]);
+    assert_eq!(resolved, Some(base.join("b/../missing/file")));
+
+    // As far as the kernel goes.
+    symlink("loop", base.join("loop")).expect("a link");
+    let mut links = 0;
+    assert_eq!(resolve(&base.join("loop"), |_| links += 1), None);
+    assert_eq!(links, 40);
   }
 }

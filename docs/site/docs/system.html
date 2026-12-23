@@ -318,7 +318,10 @@ TextInput::new(query).on_accept(move |cx, _| {
   }
 })</code></pre>
         <h2 id="files">Files</h2>
-        <p><code>cx.file_view(path)</code> follows a text file.</p>
+        <p>
+          <code>cx.file_view(path)</code> follows a text file, through any links
+          on the way to it.
+        </p>
         <pre><code class="rs">let note = cx.file_view("/home/me/notes/today.txt");
 let text = note.text();
 Text::new(move || text.get().unwrap_or_default().trim().to_owned())</code></pre>

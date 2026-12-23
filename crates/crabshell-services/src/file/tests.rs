@@ -647,3 +647,115 @@ fn a_directory_made_at_the_path_reads_as_not_a_file_at_once() {
   run(&mut shell, 20);
   assert_eq!(kind(&view), Some(FileErrorKind::NotAFile));
 }
+
+/// Puts a link to `target` at `path`, renamed over what is there.
+fn relink(target: &Path, path: &Path) {
+  let new = path.with_extension("relinked");
+  std::os::unix::fs::symlink(target, &new).unwrap();
+  std::fs::rename(new, path).unwrap();
+}
+
+/// As an editor saves a dotfile its manager linked into place.
+#[test]
+fn a_linked_file_replaced_in_its_own_directory_is_followed() {
+  let dir = Dir::new();
+  std::fs::create_dir(dir.join("dotfiles")).unwrap();
+  let (real, path) = (dir.join("dotfiles/note"), dir.join("note"));
+  std::fs::write(&real, "one").unwrap();
+  std::os::unix::fs::symlink("dotfiles/note", &path).unwrap();
+  let mut shell = Harness::new(offline());
+  let text = shell.cx.file_view(&path).text();
+  for next in ["two", "three"] {
+    std::fs::write(dir.join("dotfiles/new"), next).unwrap();
+    std::fs::rename(dir.join("dotfiles/new"), &real).unwrap();
+    run(&mut shell, 50);
+    assert_eq!(text.get_untracked().as_deref(), Some(next));
+  }
+  std::fs::remove_file(&real).unwrap();
+  run(&mut shell, 50);
+  assert_eq!(text.get_untracked(), None, "a dangling link");
+  // Written by a process of its own, so nothing closes it later.
+  let mut file = Writer::open(&real);
+  file.write("four");
+  file.close();
+  run(&mut shell, 100);
+  assert_eq!(text.get_untracked().as_deref(), Some("four"));
+  assert_eq!(run(&mut shell, 300), 1, "asleep again");
+}
+
+/// As a theme switcher points `current` at another theme's directory.
+#[test]
+fn a_link_on_the_way_to_a_file_swapped_for_another_is_followed() {
+  let dir = Dir::new();
+  for theme in ["light", "dark"] {
+    std::fs::create_dir(dir.join(theme)).unwrap();
+    std::fs::write(dir.join(theme).join("colors"), theme).unwrap();
+  }
+  let current = dir.join("current");
+  std::os::unix::fs::symlink("light", &current).unwrap();
+  let mut shell = Harness::new(offline());
+  let text = shell.cx.file_view(current.join("colors")).text();
+  relink(Path::new("dark"), &current);
+  run(&mut shell, 50);
+  assert_eq!(text.get_untracked().as_deref(), Some("dark"));
+  // The file behind the new link is followed too.
+  std::fs::write(dir.join("dark/colors"), "darker").unwrap();
+  run(&mut shell, 50);
+  assert_eq!(text.get_untracked().as_deref(), Some("darker"));
+  // Removed and made again, as `ln -sf` does.
+  std::fs::remove_file(&current).unwrap();
+  run(&mut shell, 50);
+  assert_eq!(text.get_untracked(), None);
+  std::os::unix::fs::symlink("light", &current).unwrap();
+  run(&mut shell, 50);
+  assert_eq!(text.get_untracked().as_deref(), Some("light"));
+  assert_eq!(run(&mut shell, 300), 1, "asleep again");
+}
+
+#[test]
+fn a_file_replaced_by_a_link_and_a_link_loop_are_followed() {
+  let dir = Dir::new();
+  let path = dir.join("note");
+  std::fs::write(&path, "own").unwrap();
+  std::fs::create_dir(dir.join("dotfiles")).unwrap();
+  let real = dir.join("dotfiles/note");
+  std::fs::write(&real, "linked").unwrap();
+  let mut shell = Harness::new(offline());
+  let text = shell.cx.file_view(&path).text();
+  relink(&real, &path);
+  run(&mut shell, 50);
+  assert_eq!(text.get_untracked().as_deref(), Some("linked"));
+  std::fs::write(dir.join("dotfiles/new"), "replaced").unwrap();
+  std::fs::rename(dir.join("dotfiles/new"), &real).unwrap();
+  run(&mut shell, 50);
+  assert_eq!(text.get_untracked().as_deref(), Some("replaced"));
+  // A link to itself reads as an error, and is followed out of it.
+  relink(&path, &path);
+  run(&mut shell, 50);
+  assert_eq!(text.get_untracked(), None);
+  relink(&real, &path);
+  run(&mut shell, 50);
+  assert_eq!(text.get_untracked().as_deref(), Some("replaced"));
+}
+
+#[test]
+fn a_link_swapped_once_is_read_once() {
+  use std::cell::Cell;
+  use std::rc::Rc;
+  let dir = Dir::new();
+  let path = dir.join("note");
+  for name in ["one", "two"] {
+    std::fs::create_dir(dir.join(name)).unwrap();
+  }
+  std::os::unix::fs::symlink("one", &path).unwrap();
+  let mut shell = Harness::new(offline());
+  let files = shell.cx.service::<super::Files>().unwrap();
+  let reads = Rc::new(Cell::new(0));
+  let counted = Rc::clone(&reads);
+  let _follow = super::Follow::new(&files.0, path.clone(), move || {
+    counted.set(counted.get() + 1);
+  });
+  relink(Path::new("two"), &path);
+  run(&mut shell, 100);
+  assert_eq!(reads.get(), 1);
+}

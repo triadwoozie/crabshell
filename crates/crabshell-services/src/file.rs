@@ -40,15 +40,19 @@ pub(crate) struct Files(pub(crate) Rc<Shared>);
 
 /// Follows the file at a path through whatever happens to the directories
 /// on the way: one not made yet is waited for from the nearest one that
-/// is there, and one removed, renamed or made again is followed anew.
-// shortcut: watches the directory the path names, not a link's target's,
-// so a target replaced by a rename in its own directory isn't seen, while
-// writes to it are, through its inode; follow the link when a config
-// needs that.
+/// is there, and one removed, renamed or made again is followed anew. A
+/// link on the way is followed to what it names, and anew when it is
+/// swapped for another.
 pub(crate) struct Follow {
   shared: Rc<Shared>,
   path: PathBuf,
+  /// A watch on the directory of what the path leads to.
   watch: RefCell<Option<Watch>>,
+  /// Watches on the links on the way, themselves.
+  links: RefCell<Vec<Watch>>,
+  /// Counts each time it is all watched anew, so what a link's old watch
+  /// still hears is passed over.
+  round: Cell<u32>,
   /// A watch on the file's own inode for writes while it is open, as its
   /// directory's watch hears only their close.
   file: RefCell<Option<Watch>>,
@@ -70,6 +74,8 @@ impl Follow {
       shared: Rc::clone(shared),
       path,
       watch: RefCell::new(None),
+      links: RefCell::default(),
+      round: Cell::new(0),
       file: RefCell::new(None),
       writing: Cell::new(None),
       changed: Box::new(changed),
@@ -78,12 +84,16 @@ impl Follow {
     follow
   }
 
-  /// Watches the file's directory, or while it is missing the nearest
-  /// directory above it that is there, for the next name on the way.
+  /// Watches the links on the way and the file's directory, or while that
+  /// is missing the nearest directory above it that is there, for the next
+  /// name on the way.
   fn rewatch(self: &Rc<Self>) {
     self.watch.replace(None);
     self.file.replace(None);
-    let (Some(dir), Some(name)) = (self.path.parent(), self.path.file_name()) else {
+    let Some(target) = self.watch_links() else {
+      return;
+    };
+    let (Some(dir), Some(name)) = (target.parent(), target.file_name()) else {
       return;
     };
     let mut dir = if dir.as_os_str().is_empty() {
@@ -104,7 +114,7 @@ impl Follow {
         above
       };
     }
-    let weak = Rc::downgrade(self);
+    let (weak, file) = (Rc::downgrade(self), target.clone());
     let listener = move |change: &watch::Change| {
       let Some(follow) = weak.upgrade() else {
         return;
@@ -118,21 +128,21 @@ impl Follow {
           }
           follow.read();
         }
+        // A directory on the way came or went, or the file became a link.
+        Some(changed) if *changed == next && (!own || file.is_symlink()) => {
+          follow.rewatch();
+          follow.read();
+        }
         // Not on a file's create, when a writer hasn't written yet: its
         // writes or its close come next. One that wrote before the
         // watch on the new file was in is read after [`WRITING`].
-        Some(changed) if *changed == next && own => {
+        Some(changed) if *changed == next => {
           follow.watch_file();
           if !change.mask.contains(EventMask::CREATE) || change.mask.contains(EventMask::ISDIR) {
             follow.read();
           } else if follow.path.metadata().is_ok_and(|meta| meta.len() > 0) {
             follow.written();
           }
-        }
-        // A directory on the way came or went.
-        Some(changed) if *changed == next => {
-          follow.rewatch();
-          follow.read();
         }
         Some(_) => {}
       }
@@ -149,6 +159,32 @@ impl Follow {
     if own {
       self.watch_file();
     }
+  }
+
+  /// Watches each link on the way to the path, and gives the path with all
+  /// of them followed.
+  fn watch_links(self: &Rc<Self>) -> Option<PathBuf> {
+    let round = self.round.get().wrapping_add(1);
+    self.round.set(round);
+    let mut links = Vec::new();
+    let target = watch::resolve(&self.path, |link| {
+      let weak = Rc::downgrade(self);
+      let listener = move |_: &watch::Change| {
+        if let Some(follow) = weak.upgrade().filter(|now| now.round.get() == round) {
+          follow.rewatch();
+          follow.read();
+        }
+      };
+      match watch::watch(&self.shared, link, watch::LINK, listener) {
+        Ok(watch) => links.push(watch),
+        Err(error) => {
+          let (path, link) = (self.path.display(), link.display());
+          tracing::info!(%path, %link, %error, "can't watch a link to the file, so a swap of it isn't seen");
+        }
+      }
+    });
+    self.links.replace(links);
+    target
   }
 
   /// Watches the regular file at the path, if one is there, for writes
@@ -169,9 +205,6 @@ impl Follow {
       }
     };
     // The new one first, so the same inode keeps its kernel watch.
-    // shortcut: a directory swapped in for the file between the check and
-    // the add would get this mask in place of its own, and dropping ours
-    // wouldn't give it back; watch by descriptor if that ever happens.
     let watched = watch::watch(&self.shared, &self.path, WatchMask::MODIFY, listener);
     if let Err(error) = &watched {
       let path = self.path.display();

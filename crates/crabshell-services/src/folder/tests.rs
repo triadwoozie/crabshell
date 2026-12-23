@@ -300,6 +300,14 @@ fn a_folder_reached_through_a_link_is_listed_and_followed() {
   touch(&target.join("b"));
   run(&mut shell, 100);
   assert_eq!(names(view), ["a", "b"]);
+  // Removed and made again behind the link.
+  std::fs::remove_dir_all(&target).unwrap();
+  run(&mut shell, 100);
+  assert_eq!(kind(view), Some(FileErrorKind::NotFound));
+  std::fs::create_dir(&target).unwrap();
+  touch(&target.join("c"));
+  run(&mut shell, 100);
+  assert_eq!(names(view), ["c"]);
 }
 
 #[test]
