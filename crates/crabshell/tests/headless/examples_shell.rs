@@ -448,13 +448,19 @@ impl Overview {
   }
 
   pub(super) fn launched(&self) -> Option<String> {
-    std::fs::read_to_string(self.dir.join("launched")).ok()
+    self.line("launched")
   }
 
   /// The activation token the last launched application was given, in
   /// both variables.
   pub(super) fn token(&self) -> Option<String> {
-    std::fs::read_to_string(self.dir.join("token")).ok()
+    self.line("token")
+  }
+
+  /// A file a launched script writes, once its whole line is there.
+  fn line(&self, name: &str) -> Option<String> {
+    let text = std::fs::read_to_string(self.dir.join(name)).ok()?;
+    text.ends_with('\n').then_some(text)
   }
 }
 
@@ -512,7 +518,7 @@ fn the_overview_opens_from_the_command_line_launches_an_app_and_sleeps() {
   pointer.move_to(1920 / 2 - 300, 40 + 76 + 2 * 30 + 14, (1920, 1080));
   pointer.click();
   let deadline = Instant::now() + TIMEOUT;
-  while overview.launched().is_none() {
+  while overview.launched().is_none() || overview.token().is_none() {
     assert!(Instant::now() < deadline, "nothing was launched");
     std::thread::sleep(Duration::from_millis(50));
   }
