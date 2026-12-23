@@ -8,7 +8,8 @@ use wayland_protocols::xdg::shell::client::xdg_positioner::{
 use wayland_protocols::xdg::shell::client::xdg_toplevel::ResizeEdge;
 
 use crate::popups::{adjustment, corner};
-use crate::toplevels::{app_id, limits, resize_edge, unfitted};
+use crate::surface::{MAX_STRING, namespace};
+use crate::toplevels::{app_id, limits, resize_edge, title, unfitted};
 
 #[test]
 fn size_limits_never_send_a_protocol_error() {
@@ -18,7 +19,10 @@ fn size_limits_never_send_a_protocol_error() {
     (Some((100, 50)), Some((800, 0)))
   );
   // A maximum below the minimum is raised to it, side by side.
-  assert_eq!(limits((400, 0), (300, 0)), (Some((400, 0)), Some((400, 0))));
+  let logs = super::capture_logs(|| {
+    assert_eq!(limits((400, 0), (300, 0)), (Some((400, 0)), Some((400, 0))));
+  });
+  assert!(logs.contains("maximum size is below its minimum"), "{logs}");
   // Huge sides are capped.
   assert_eq!(
     limits((u32::MAX, 1), (u32::MAX, 0)),
@@ -65,6 +69,17 @@ fn adjustments_map_flag_by_flag() {
 fn an_app_id_with_a_nul_byte_falls_back_to_the_default() {
   assert_eq!(app_id("shell.dialog"), "shell.dialog");
   assert_eq!(app_id("shell\0dialog"), "crabshell");
+  assert_eq!(app_id(&"x".repeat(MAX_STRING + 1)), "crabshell");
+  assert_eq!(namespace("bar"), "bar");
+  assert_eq!(namespace(&"x".repeat(MAX_STRING + 1)), "crabshell");
+}
+
+#[test]
+fn a_title_is_cut_to_what_a_message_holds() {
+  assert_eq!(title("a\0 title"), "a title");
+  let long = "é".repeat(MAX_STRING);
+  assert_eq!(title(&long).len(), MAX_STRING);
+  assert_eq!(title(&format!("x{long}")).len(), MAX_STRING - 1);
 }
 
 #[test]

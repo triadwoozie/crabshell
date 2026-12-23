@@ -1653,16 +1653,26 @@ pub(crate) const SIZE_ROUNDS: usize = 4;
 /// next event instead of spinning.
 const PASSES: usize = 4;
 
-/// Resolves `SubpixelOrder::Auto` against the output `window` sits on.
-fn resolve_subpixel(
+/// Resolves `SubpixelOrder::Auto` against the output a window sits on. A
+/// floating window doesn't say, so it takes the order all outputs share.
+pub(crate) fn resolve_subpixel<O: PartialEq>(
   order: crabshell_ui::SubpixelOrder,
-  output: Option<&WlOutput>,
-  known: &[(WlOutput, OutputInfo)],
+  output: Option<&O>,
+  known: &[(O, OutputInfo)],
 ) -> crabshell_ui::SubpixelOrder {
-  match order {
-    crabshell_ui::SubpixelOrder::Auto => output
-      .and_then(|wl| known.iter().find(|(k, _)| k == wl))
-      .map_or(crabshell_ui::SubpixelOrder::None, |(_, info)| info.subpixel),
-    other => other,
+  use crabshell_ui::SubpixelOrder;
+
+  if order != SubpixelOrder::Auto {
+    return order;
+  }
+  let mut on = known
+    .iter()
+    .filter(|(ours, _)| output.is_none_or(|output| ours == output))
+    .map(|(_, info)| info.subpixel);
+  let first = on.next().unwrap_or(SubpixelOrder::None);
+  if on.all(|other| other == first) {
+    first
+  } else {
+    SubpixelOrder::None
   }
 }

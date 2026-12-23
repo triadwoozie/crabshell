@@ -46,7 +46,7 @@ Rules settled while building `crabshell-wayland` (Phase 4, step 4):
 
 Rules settled while building `crabshell-wayland` (Phase 7):
 
-- On-demand keyboard focus needs layer-shell version 4; before it, a window asking for it takes no keys instead of all of them. A namespace holding a NUL byte is replaced with the default.
+- On-demand keyboard focus needs layer-shell version 4; before it, a window asking for it takes no keys instead of all of them. A namespace or app id the protocol can't carry, over 4,000 bytes or holding a NUL byte, is replaced with the default. A title is cut, and a clipboard type is left out.
 - A mask is cut to the surface's size and sent before the commit that applies it, again whenever the size changes.
 - sctk repeats a held key with a calloop timer that exists only while the key is down. Text typed is printable only. Shortcuts in another script go by the US letter at that key, so Ctrl+C copies with a Hebrew layout.
 - Sway gives an exclusive layer surface the keyboard only if a keyboard exists when it maps, so the tests' virtual keyboard comes first. A virtual keyboard sends its own modifiers.

@@ -498,6 +498,42 @@ fn an_activation_token_names_the_last_clicks_press_and_its_window() {
 }
 
 #[test]
+fn a_panic_over_an_activation_token_is_logged_and_the_shell_goes_on() {
+  let (_fake, mut event_loop, _, cx) = tapped();
+  let logs = capture_logs(|| {
+    let platform = event_loop.platform();
+    // An app id the protocol can't carry is left out.
+    assert!(platform.request_activation_token(Some("a\0b"), |_| panic!("launching")));
+    assert_eq!(token(&mut event_loop, None), "token-2");
+  });
+  let line = "what an activation token was asked for panicked: launching";
+  assert_eq!(logs.matches(line).count(), 1, "{logs}");
+  cx.owner().dispose();
+}
+
+/// The bindings panic on a NUL byte, and a message over 4096 bytes ends
+/// the connection.
+#[test]
+fn a_clipboard_type_the_protocol_cant_carry_is_left_out() {
+  let (fake, mut event_loop, cx) = dnd_bars(|_| {
+    let button = || Button::new(Text::new("copy"));
+    (button(), button())
+  });
+  fake.run(|state| state.tap((10.0, 10.0), 0.0, false));
+  wait(&mut event_loop, "the tap", |_| !fake.log().is_empty());
+  run_for(&mut event_loop, Duration::from_millis(50));
+  let long = "x".repeat(5000);
+  let platform = event_loop.platform();
+  platform.set_clipboard(&["a\0b", &long], b"none".to_vec());
+  platform.set_clipboard(&["a\0b", &long, "text/plain"], b"one".to_vec());
+  let ticket = platform.sync();
+  wait(&mut event_loop, "the compositor", |event_loop| {
+    event_loop.platform().synced(ticket)
+  });
+  cx.owner().dispose();
+}
+
+#[test]
 fn without_xdg_activation_no_token_is_asked_for() {
   let (_fake, mut event_loop) = connect(Globals::default());
   let platform = event_loop.platform();

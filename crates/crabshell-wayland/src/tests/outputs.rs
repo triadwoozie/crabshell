@@ -8,6 +8,7 @@ use smithay_client_toolkit::reexports::client::protocol::wl_output::Transform;
 use crate::outputs::{
   Mode, OutputInfo, current_mode, fractional_scale, logical_size, replace, turn,
 };
+use crate::platform::resolve_subpixel;
 
 fn mode(dimensions: (i32, i32), refresh_rate: i32, current: bool) -> output::Mode {
   output::Mode {
@@ -110,9 +111,9 @@ fn the_fractional_scale_is_the_one_that_gives_back_the_logical_size() {
   assert_eq!(at(1920, 1080, (1, 1)), None);
 }
 
-#[test]
-fn only_what_differs_is_told_as_a_change() {
-  let mut known = OutputInfo {
+/// A 1920 by 1080 output.
+fn info() -> OutputInfo {
+  OutputInfo {
     name: String::from("DP-1"),
     description: String::new(),
     make: String::new(),
@@ -129,7 +130,12 @@ fn only_what_differs_is_told_as_a_change() {
     transform: UPRIGHT,
     subpixel: crabshell_ui::SubpixelOrder::None,
     work_area: None,
-  };
+  }
+}
+
+#[test]
+fn only_what_differs_is_told_as_a_change() {
+  let mut known = info();
   // A `done` that says what was said before changes nothing.
   let same = known.clone();
   assert_eq!(replace(&mut known, same), None);
@@ -208,4 +214,20 @@ fn subpixel_order_follows_output_rotation_and_flip() {
     subpixel_order(Subpixel::VerticalRgb, turn(Transform::Normal)),
     SubpixelOrder::None
   );
+}
+
+#[test]
+fn a_window_with_no_output_draws_text_for_the_order_all_outputs_share() {
+  use crabshell_ui::SubpixelOrder::{Auto, Bgr, None as Gray, Rgb};
+
+  let on = |name: u8, subpixel| (name, OutputInfo { subpixel, ..info() });
+  let same = [on(1, Rgb), on(2, Rgb)];
+  let mixed = [on(1, Rgb), on(2, Bgr)];
+  let order = |output: Option<&u8>, known| resolve_subpixel(Auto, output, known);
+  assert_eq!(order(Some(&2), &mixed), Bgr);
+  assert_eq!(order(None, &same), Rgb);
+  assert_eq!(order(None, &mixed), Gray);
+  assert_eq!(order(None, &[]), Gray);
+  assert_eq!(order(Some(&3), &same), Gray, "an output that went");
+  assert_eq!(resolve_subpixel(Bgr, None, &same), Bgr);
 }

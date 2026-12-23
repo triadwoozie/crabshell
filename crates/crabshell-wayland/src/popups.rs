@@ -82,6 +82,8 @@ impl Platform {
     else {
       return;
     };
+    // Where it most likely shows, for the output's order of subpixels.
+    let output = parent.output.clone();
     let side = Side::of(
       parent_surface.popup().is_some(),
       parent.window.surface().anchors.edge(),
@@ -145,7 +147,9 @@ impl Platform {
     });
     let mut surface = Surface::new(role, fractional, scale);
     surface.size = Some(size);
-    self.windows.entries[index].surface = Some(surface);
+    let entry = &mut self.windows.entries[index];
+    entry.surface = Some(surface);
+    entry.output = output;
   }
 
   fn by_popup(&mut self, popup: &Popup) -> Option<&mut Entry<Surface, WlOutput>> {

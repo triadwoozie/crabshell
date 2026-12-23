@@ -5,6 +5,7 @@
 //! key with a calloop timer that exists only while the key is down, so an
 //! idle keyboard wakes nothing.
 
+use std::panic::{self, AssertUnwindSafe};
 use std::time::Instant;
 
 use crabshell_ui::{Clipboard, Key, KeyEvent, Modifiers};
@@ -145,15 +146,20 @@ impl Platform {
       ..key_event(event, ours.modifiers, false)
     };
     entry.window.key_release(&event);
-    if let Some(watch) = self.key_releases.as_mut() {
-      watch(&event);
+    // Whoever watches may panic; the shell goes on.
+    if let Some(watch) = self.key_releases.as_mut()
+      && let Err(payload) = panic::catch_unwind(AssertUnwindSafe(|| watch(&event)))
+    {
+      let message = crate::events::panic_message(payload.as_ref());
+      tracing::error!("a watch of released keys panicked: {message}");
     }
   }
 
   /// Calls `on_release` with each key let go while any of the shell's
   /// windows has the keyboard, after that window's own `on_key_release`,
   /// as a window switcher accepts on Alt's release wherever its window
-  /// is. A later call replaces the earlier closure.
+  /// is. A later call replaces the earlier closure. If it panics, the
+  /// panic is logged and the watch kept.
   pub fn watch_key_releases(&mut self, on_release: impl FnMut(&KeyEvent) + 'static) {
     self.key_releases = Some(Box::new(on_release));
   }

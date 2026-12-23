@@ -1,6 +1,7 @@
 //! Activation tokens through `xdg-activation-v1`, for the programs the
 //! shell starts, so the compositor may focus their windows.
 
+use std::panic::{self, AssertUnwindSafe};
 use std::time::{Duration, Instant};
 
 use smithay_client_toolkit::reexports::client::{
@@ -12,6 +13,7 @@ use wayland_protocols::xdg::activation::v1::client::{
 };
 
 use crate::platform::Platform;
+use crate::surface::sendable;
 
 /// What a requested token is handed to.
 type Done = Box<dyn FnOnce(String)>;
@@ -75,7 +77,7 @@ impl Platform {
         token.set_surface(surface.wl_surface());
       }
     }
-    if let Some(app_id) = app_id {
+    if let Some(app_id) = app_id.filter(|app_id| sendable(app_id)) {
       token.set_app_id(app_id.to_owned());
     }
     token.commit();
@@ -117,7 +119,11 @@ impl Dispatch<XdgActivationTokenV1, u64> for Platform {
     let waiting = &mut platform.activation.waiting;
     if let Some(index) = waiting.iter().position(|(ours, _)| ours == number) {
       let (_, done) = waiting.swap_remove(index);
-      done(token);
+      // Whoever asked may panic; the shell goes on.
+      if let Err(payload) = panic::catch_unwind(AssertUnwindSafe(|| done(token))) {
+        let message = crate::events::panic_message(payload.as_ref());
+        tracing::error!("what an activation token was asked for panicked: {message}");
+      }
     }
   }
 }

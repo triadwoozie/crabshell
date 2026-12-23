@@ -12,7 +12,7 @@ use wayland_protocols::xdg::shell::client::xdg_toplevel::ResizeEdge;
 
 use crate::platform::Platform;
 use crate::scale::Scale;
-use crate::surface::{Role, Surface};
+use crate::surface::{MAX_STRING, Role, Surface, sendable};
 use crate::windows::WindowId;
 
 impl Platform {
@@ -171,8 +171,7 @@ pub(crate) fn unfitted(given: (u32, u32), config: &FloatingConfig) -> (u32, u32)
 fn apply(toplevel: &Toplevel, config: &FloatingConfig, old: Option<&FloatingConfig>) {
   let changed = |pick: fn(&FloatingConfig) -> bool| old.is_none_or(|old| pick(old) != pick(config));
   if old.is_none_or(|old| old.title != config.title) {
-    // The protocol's strings can't hold a NUL byte; the bindings panic.
-    toplevel.set_title(config.title.replace('\0', ""));
+    toplevel.set_title(title(&config.title));
   }
   if old.is_none_or(|old| old.app_id != config.app_id) {
     toplevel.set_app_id(app_id(&config.app_id));
@@ -198,18 +197,24 @@ fn apply(toplevel: &Toplevel, config: &FloatingConfig, old: Option<&FloatingConf
   }
 }
 
-/// The app id to send for `asked`. One holding a NUL byte, which the
-/// protocol can't carry, is logged and replaced with the default.
+/// The title to send for `asked`: without NUL bytes, and cut at a
+/// character if the protocol can't carry it whole.
+pub(crate) fn title(asked: &str) -> String {
+  let mut title = asked.replace('\0', "");
+  title.truncate(title.floor_char_boundary(MAX_STRING));
+  title
+}
+
+/// The app id to send for `asked`. One the protocol can't carry is logged
+/// and replaced with the default.
 pub(crate) fn app_id(asked: &str) -> String {
-  if asked.contains('\0') {
-    tracing::warn!(
-      app_id = asked,
-      "an app id can't hold a NUL byte; using the default"
-    );
-    SurfaceConfig::default().namespace
-  } else {
-    asked.to_owned()
+  if sendable(asked) {
+    return asked.to_owned();
   }
+  tracing::warn!(
+    "an app id can't hold a NUL byte or be over {MAX_STRING} bytes; using the default"
+  );
+  SurfaceConfig::default().namespace
 }
 
 /// The size limits to send for `min` and `max`, where 0 leaves a side
@@ -219,8 +224,8 @@ pub(crate) fn limits(min: Limit, max: Limit) -> (Option<Limit>, Option<Limit>) {
   let cap = |side: u32| side.min(MAX_SIDE);
   let min = (cap(min.0), cap(min.1));
   let raise = |max: u32, min: u32| if max == 0 { 0 } else { cap(max).max(min) };
-  let max = (raise(max.0, min.0), raise(max.1, min.1));
-  if max != (cap(max.0), cap(max.1)) {
+  let sent = (raise(max.0, min.0), raise(max.1, min.1));
+  if sent != (cap(max.0), cap(max.1)) {
     tracing::warn!(
       ?min,
       ?max,
@@ -228,7 +233,7 @@ pub(crate) fn limits(min: Limit, max: Limit) -> (Option<Limit>, Option<Limit>) {
     );
   }
   let set = |(width, height): (u32, u32)| (width > 0 || height > 0).then_some((width, height));
-  (set(min), set(max))
+  (set(min), set(sent))
 }
 
 /// A width and height; 0 leaves a side free.

@@ -768,19 +768,26 @@ pub(crate) fn keyboard(focus: KeyboardFocus, version: u32) -> KeyboardInteractiv
   }
 }
 
-/// The namespace to send for `asked`. The protocol's strings can't hold a
-/// NUL byte, and sending one panics in the bindings, so such a name is
+/// The longest string sent, in bytes. A whole message is at most 4096, and
+/// a longer one ends the connection.
+pub(crate) const MAX_STRING: usize = 4000;
+
+/// Whether the protocol can carry `text`: sending a NUL byte panics in the
+/// bindings.
+pub(crate) fn sendable(text: &str) -> bool {
+  text.len() <= MAX_STRING && !text.contains('\0')
+}
+
+/// The namespace to send for `asked`. One the protocol can't carry is
 /// logged and replaced with the default.
 pub(crate) fn namespace(asked: &str) -> String {
-  if asked.contains('\0') {
-    tracing::warn!(
-      namespace = asked,
-      "a namespace can't hold a NUL byte; using the default"
-    );
-    SurfaceConfig::default().namespace
-  } else {
-    asked.to_owned()
+  if sendable(asked) {
+    return asked.to_owned();
   }
+  tracing::warn!(
+    "a namespace can't hold a NUL byte or be over {MAX_STRING} bytes; using the default"
+  );
+  SurfaceConfig::default().namespace
 }
 
 /// The layer-shell anchors for `anchors`.

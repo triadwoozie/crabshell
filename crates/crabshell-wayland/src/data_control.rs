@@ -23,6 +23,7 @@ use wayland_protocols::ext::data_control::v1::client::{
 
 use crate::clipboard::{Received, TEXT_TYPES};
 use crate::platform::Platform;
+use crate::surface::sendable;
 
 /// The text types read, best first.
 const READ_TEXT: [&str; 3] = ["text/plain;charset=utf-8", "UTF8_STRING", "text/plain"];
@@ -125,13 +126,23 @@ impl Platform {
   /// Sets the clipboard to `bytes`, offered as each of `types`: through
   /// data control when the compositor has it, and otherwise
   /// `wl_data_device` with the latest input on one of the shell's
-  /// windows, logged when there was none.
+  /// windows, logged when there was none. A type holding a NUL byte or
+  /// over 4000 bytes, which the protocol can't carry, is left out.
   pub fn set_clipboard(&mut self, types: &[&str], bytes: Vec<u8>) {
     let bytes: Rc<[u8]> = bytes.into();
+    let types: Vec<&str> = types
+      .iter()
+      .copied()
+      .filter(|kind| sendable(kind))
+      .collect();
+    if types.is_empty() {
+      tracing::warn!("nothing was copied: no type the protocol can carry was given");
+      return;
+    }
     if let (Some(manager), Some((_, device))) = (&self.control.manager, &self.control.device) {
       let source = manager.create_data_source(&self.qh, ());
       for kind in types {
-        source.offer((*kind).to_owned());
+        source.offer(kind.to_owned());
       }
       device.set_selection(Some(&source));
       if let Some((old, _)) = self.control.source.replace((source, bytes)) {
@@ -143,7 +154,7 @@ impl Platform {
       tracing::warn!("nothing was copied: no input on the shell's windows has come yet");
       return;
     };
-    self.offer_selection(&seat, serial, types, bytes);
+    self.offer_selection(&seat, serial, &types, bytes);
   }
 
   /// Sets text as the clipboard's, as [`set_clipboard`](Self::set_clipboard)

@@ -1,3 +1,5 @@
+use std::cell::Cell;
+
 use super::*;
 
 /// A bar that takes the keyboard, on HEADLESS-1 at scale 1, and a
@@ -102,6 +104,13 @@ fn alt_held_before_the_bar_takes_the_keyboard_is_released_to_it() {
   let mut shell = Shell::new(&sway);
   shell.wait_for_bar("HEADLESS-1");
   let knobs = shell.knobs;
+  // A watch that panics is told of each key all the same.
+  let told = Rc::new(Cell::new(0));
+  let tell = Rc::clone(&told);
+  shell.event_loop.platform().watch_key_releases(move |_| {
+    tell.set(tell.get() + 1);
+    panic!("watching");
+  });
   // Alt goes down elsewhere, as for Alt+Tab, then the switcher shows.
   keyboard.alt(true);
   settle(&mut shell.event_loop);
@@ -118,6 +127,7 @@ fn alt_held_before_the_bar_takes_the_keyboard_is_released_to_it() {
     .released
     .with_untracked(|keys| keys.iter().map(|key| key.key.clone()).collect());
   assert_eq!(released, [Key::Tab, Key::Alt]);
+  assert_eq!(told.get(), 2);
   let event = knobs.released.with_untracked(|keys| keys[1].clone());
   assert_eq!((event.text, event.repeat), (None, false));
   let pressed: Vec<Key> = knobs
