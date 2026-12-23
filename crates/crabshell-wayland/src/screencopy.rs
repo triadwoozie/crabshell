@@ -576,10 +576,11 @@ impl Platform {
     }
   }
 
-  /// The largest scale of any output, at which views are cut.
-  fn largest_scale(&self) -> f32 {
-    let scales = self.known.iter().map(|(_, info)| info.scale);
-    scales.max().unwrap_or(1).max(1) as f32
+  /// The largest scale windows draw at on any output, at which views are
+  /// cut.
+  fn largest_scale(&self) -> f64 {
+    let scales = self.known.iter().map(|(_, info)| info.fractional_scale);
+    scales.fold(1.0, f64::max)
   }
 
   /// Asks for the next frame of each live session whose frame a window
@@ -603,11 +604,11 @@ impl Platform {
       Target::Toplevel(_) => None,
     }
     .map(|(_, info)| (info.width, info.height));
+    // `as` saturates, and the scale is at least 1.
     // shortcut: a window's logical pixels are taken as the largest output
     // scale's, wrong for a window on a smaller-scale output beside a larger
     // one; take its own output's scale once a window's output is known.
-    let fractional = self.known.iter().map(|(_, info)| info.fractional_scale);
-    let fractional = fractional.fold(1.0, f64::max);
+    let in_logical = |pixels: u32| ((f64::from(pixels) / scale).round() as u32).max(1);
     let Captures {
       views, sessions, ..
     } = &mut self.captures;
@@ -641,8 +642,6 @@ impl Platform {
       tracing::warn!(width, height, "a captured frame doesn't fit its buffer");
       return None;
     };
-    // `as` saturates, and the scale is at least 1.
-    let in_logical = |pixels: u32| ((f64::from(pixels) / fractional).round() as u32).max(1);
     (frame.logical_width, frame.logical_height) = logical.unwrap_or((
       in_logical(frame.logical_width),
       in_logical(frame.logical_height),
@@ -669,11 +668,11 @@ impl Platform {
 }
 
 /// A view's box in buffer pixels at `scale`.
-fn cover(size: crabshell_ui::Size, scale: f32) -> (u32, u32) {
+fn cover(size: crabshell_ui::Size, scale: f64) -> (u32, u32) {
   // `as` saturates, and a view is at most 16384 logical pixels a side.
   (
-    (size.width * scale).ceil() as u32,
-    (size.height * scale).ceil() as u32,
+    (f64::from(size.width) * scale).ceil() as u32,
+    (f64::from(size.height) * scale).ceil() as u32,
   )
 }
 

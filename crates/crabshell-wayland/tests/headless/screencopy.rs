@@ -404,6 +404,32 @@ fn a_one_shot_view_that_grows_captures_again_at_its_new_size() {
   );
 }
 
+#[test]
+#[ignore = "needs headless Sway"]
+fn a_frame_is_cut_for_the_scale_windows_draw_at() {
+  let sway = Sway::start();
+  sway.msg(&["output", "HEADLESS-1", "mode", "1280x720", "scale", "1.25"]);
+  sway.msg(&["create_output"]);
+  sway.msg(&["output", "HEADLESS-2", "mode", "640x360", "scale", "1"]);
+  let cx = Cx::new(Runtime::current().new_owner());
+  let mut event_loop = sway.connect();
+  let source = CaptureSource::Output(String::from("HEADLESS-2"));
+  let viewer = PanelWindow::new(&Output::new("HEADLESS-1"))
+    .anchors(Edge::Top | Edge::Left)
+    .width(VIEW.0)
+    .height(VIEW.1)
+    .child(Row::new().child(
+      ScreencopyView::new(source).style(Style::new().width(VIEW.0 as f32).height(VIEW.1 as f32)),
+    ));
+  let viewer = event_loop.platform().add_window(Window::new(&cx, viewer));
+  run_until(&mut event_loop, "the view's frame", |platform| {
+    frame_of(platform, viewer).is_some()
+  });
+  let frame = frame_of(event_loop.platform(), viewer).expect("a frame");
+  // 320 by 180 at 1.25, not at the 2 `wl_output.scale` says.
+  assert_eq!((frame.width, frame.height), (400, 225));
+}
+
 /// Every frame the views in `window` show, in the order they are drawn.
 fn frames_in(platform: &Platform, window: WindowId) -> Vec<CaptureFrame> {
   fn walk(node: crabshell_ui::NodeView<'_>, out: &mut Vec<CaptureFrame>) {
