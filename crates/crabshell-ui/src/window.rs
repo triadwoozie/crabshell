@@ -617,7 +617,7 @@ impl Window {
     let cx = cx
       .child()
       .named(path.to_string())
-      .at(Rc::new(Anchor::default()));
+      .in_window(Rc::new(Anchor::default()));
     // Every panel has one, so the feeds it shows know when it is hidden.
     let shown = *panel.shown.get_or_insert_with(|| cx.signal(false));
     on_screen.add(shown);
@@ -690,6 +690,20 @@ impl Window {
   /// windows.
   pub fn wants_surface(&self) -> bool {
     self.tree.borrow().surface.mapped
+  }
+
+  /// Tells the window the scale it draws at, which
+  /// [`Cx::scale`](crate::Cx::scale) gives its widgets.
+  #[doc(hidden)]
+  pub fn set_scale(&self, scale: f64) {
+    // Cloned, so the tree isn't borrowed while the signal is written.
+    let cx = {
+      let tree = self.tree.borrow();
+      tree.node(tree.root).map(|root| root.cx.clone())
+    };
+    if let Some(cx) = cx {
+      cx.set_scale(scale);
+    }
   }
 
   /// The signal a panel or floating window tracks whether it is shown

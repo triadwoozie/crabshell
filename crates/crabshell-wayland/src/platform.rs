@@ -1149,6 +1149,7 @@ impl Platform {
     self.advance_at_callback();
     self.answer_gone();
     self.fire_after_frames();
+    self.tell_scales();
     // Effects created in a flush run in it, so every popup opened so far,
     // by a handler or an effect, has its bindings run.
     self.runtime.flush();
@@ -1217,6 +1218,17 @@ impl Platform {
     self.arm_after_frames(&drawn);
     if let Err(error) = self.connection.flush() {
       tracing::warn!(%error, "couldn't flush the Wayland connection");
+    }
+  }
+
+  /// Tells each window with a surface the scale it draws at, for
+  /// `cx.scale()`. A new surface hears it before its first frame, since
+  /// that waits for the compositor's configure and so another iteration.
+  fn tell_scales(&self) {
+    for entry in &self.windows.entries {
+      if let Some(surface) = &entry.surface {
+        entry.window.set_scale(surface.frames.scale.exact());
+      }
     }
   }
 

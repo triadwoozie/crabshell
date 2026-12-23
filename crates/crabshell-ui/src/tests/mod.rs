@@ -60,6 +60,7 @@ mod region;
 mod renderer;
 mod revision;
 mod rich;
+mod scale;
 mod screen_corners;
 mod screencopy;
 mod scroll;

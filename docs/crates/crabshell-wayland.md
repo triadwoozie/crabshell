@@ -22,6 +22,7 @@ Rules settled while building `crabshell-wayland` (Phase 2, step 3):
 - <a id="required-protocols"></a>`wl_compositor` must be version 4 or later, for `damage_buffer`.
 - <a id="buffer-scale"></a>Buffer size is logical × scale rounded halfway away from zero, computed in 120ths and capped at 16384 px.
 - The first frame is drawn at the output's whole scale until the compositor sends a preferred fractional scale. A pure scale change repaints whole without a new layout, since layout is in logical pixels. A mode change arrives as a configure and lays out again.
+- Each turn of the loop tells every window with a surface its scale before the flush, so `cx.scale()` holds the scale of the first frame by the time it is drawn, and a turn that changes no scale writes nothing.
 - A configure side of 0 takes the requested size for that side. If both are 0, the configure is ignored and logged.
 - Each window has its own `SlotPool` with up to three buffers, and reuses the free buffer drawn most recently.
 - A failed draw or attach resets the window's damage history and asks for a redraw, so the next frame repaints whole.

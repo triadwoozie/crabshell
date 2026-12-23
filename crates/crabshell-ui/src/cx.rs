@@ -41,6 +41,9 @@ pub struct Cx {
   pub(crate) activity: Option<Rc<Activity>>,
   /// The windows of the scope this context is in, if it counts them.
   on_screen: OnScreen,
+  /// The scale of the window this context is in, which a child context
+  /// shares; outside a window, the root's signal that stays 1.
+  scale: Signal<f64>,
 }
 
 /// Whether any window built in a scope that counts its windows, as
@@ -118,6 +121,7 @@ impl Cx {
   pub fn new(owner: Owner) -> Cx {
     Cx {
       leaving: owner.signal(false).read_only(),
+      scale: owner.signal(1.0),
       owner,
       services: Rc::default(),
       anchor: None,
@@ -143,6 +147,7 @@ impl Cx {
       leaving: self.leaving,
       activity: self.activity.clone(),
       on_screen: self.on_screen,
+      scale: self.scale,
     }
   }
 
@@ -162,6 +167,36 @@ impl Cx {
   #[doc(hidden)]
   pub fn on_screen(&self) -> OnScreen {
     self.on_screen
+  }
+
+  /// How many physical pixels a logical one takes in the window this
+  /// context is in, such as 1.5, for picking or making a picture at the size
+  /// it shows at. It follows the compositor, and is 1 until the window has
+  /// a surface. A popup starts with its opener's scale.
+  ///
+  /// The contexts that `per_output` and a floating window's builder get are
+  /// outside the window they build, where this stays 1. Read it from a
+  /// widget's context there, such as a `children_keyed` item's, or the
+  /// output's `fractional_scale` from `cx.output_info`.
+  pub fn scale(&self) -> ReadSignal<f64> {
+    self.scale.read_only()
+  }
+
+  /// The context of a new window's root, at `anchor`, with a scale of its
+  /// own that starts as the one around it.
+  pub(crate) fn in_window(self, anchor: Rc<Anchor>) -> Cx {
+    let around = untrack(|| self.scale.try_get());
+    Cx {
+      scale: self.signal(around.unwrap_or(1.0)),
+      ..self.at(anchor)
+    }
+  }
+
+  /// Writes the window's scale, if it is a new one.
+  pub(crate) fn set_scale(&self, scale: f64) {
+    if untrack(|| self.scale.try_get()).is_some_and(|now| now != scale) {
+      self.scale.set(scale);
+    }
   }
 
   /// Whether the keyed item this context is in is leaving: `true` from

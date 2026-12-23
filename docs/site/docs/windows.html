@@ -345,6 +345,27 @@ PanelWindow::new(output)
 let info = cx.output_info(output.name());
 let size = move || info.with(|info| info.as_ref().map(|info| (info.width, info.height)));</code></pre>
         <p>
+          With Crabshell 1.4 or later, <code>cx.scale()</code> is the scale the
+          window around a widget draws at, such as 1.5, as a
+          <code>ReadSignal&lt;f64&gt;</code> that follows its monitor. Use it to
+          pick a picture with enough pixels. Read it from the <code>cx</code> a
+          function inside the window receives, such as <code>child_when</code>'s
+          or <code>children_keyed</code>'s. Outside a window it stays 1, and
+          <code>cx.output_info(name)</code> has the monitor's
+          <code>fractional_scale</code>.
+        </p>
+        <pre><code class="rs">// The smallest logo with enough pixels for 32 logical ones, up to scale 2.
+Row::new().child_when(true, |cx| {
+  let scale = cx.scale();
+  let logo = move || {
+    let name = if scale.get() &gt; 1.0 { "logo-64.png" } else { "logo-32.png" };
+    PathBuf::from(name)
+  };
+  Image::new(logo)
+    .width(32)
+    .height(32)
+})</code></pre>
+        <p>
           <code>cx.work_area(name)</code> gives the logical size other layers'
           exclusive zones, such as a bar's, leave of a monitor, as a memo of
           <code>Option&lt;(u32, u32)&gt;</code>. No Wayland protocol says where

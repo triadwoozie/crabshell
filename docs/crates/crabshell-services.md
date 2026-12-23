@@ -197,6 +197,7 @@ Rules settled while building `crabshell-services` (0.16):
 
 Rules settled while building the `Tray` widget (Phase 4, step 5):
 
+- `Tray` draws the smallest pixmap that covers `icon_size` times `cx.scale()`, and the largest when none does. `TrayItem::icon(size)` still takes the closest.
 - `Tray` has the builder methods `icon_size` (16 by default) and `menu_style`, the menu popup's style (light text on dark gray by default). Each takes a value or a closure.
 - It is built from `crabshell-ui`'s widgets. `cx.tray()` needs a context, which a keyed child's view gets, so the tray is one such child holding a row of the items. `Prop::shared` lets one property feed many widgets.
 - A click opens the menu popup at once, so it grabs the pointer with the click's serial. The popup is clear and empty until the app's layout arrives. It closes once the tray stops following its opening: the app's menu went, a read failed (the first one too), or the app left. `menu_style` is the `Menu`'s style, so submenus get it too.

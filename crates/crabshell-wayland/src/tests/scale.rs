@@ -46,6 +46,8 @@ fn sizes_and_scales_out_of_range_are_refused() {
 fn factors_and_conversions() {
   assert_eq!(Scale::Fractional(180).factor(), 1.5);
   assert_eq!(Scale::Integer(3).factor(), 3.0);
+  assert_eq!(Scale::Fractional(192).exact(), 1.6);
+  assert_eq!(Scale::Integer(3).exact(), 3.0);
   assert_eq!(Scale::Integer(2).as_fractional(), Scale::Fractional(240));
   assert_eq!(
     Scale::Fractional(150).as_fractional(),

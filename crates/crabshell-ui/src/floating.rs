@@ -439,7 +439,7 @@ impl Window {
     let cx = cx
       .child()
       .named(path.to_string())
-      .at(Rc::new(Anchor::default()));
+      .in_window(Rc::new(Anchor::default()));
     // Track whether the floating window's surface is actually shown.
     let shown = cx.signal(false);
     on_screen.add(shown);

@@ -843,8 +843,59 @@ fn the_icon_is_the_attention_name_the_name_or_the_closest_pixmap() {
   item.icon_pixmaps = vec![pixels(16), pixels(22), pixels(48)];
   assert_eq!(item.icon(24), Some(IconSource::Pixels(pixels(22))));
   assert_eq!(item.icon(40), Some(IconSource::Pixels(pixels(48))));
+  // The widget's own pick is never made larger if one covers the size.
+  assert_eq!(item.icon_covering(22), Some(IconSource::Pixels(pixels(22))));
+  assert_eq!(item.icon_covering(24), Some(IconSource::Pixels(pixels(48))));
+  assert_eq!(item.icon_covering(64), Some(IconSource::Pixels(pixels(48))));
   item.icon_pixmaps.clear();
   assert_eq!(item.icon(24), None);
+}
+
+#[test]
+fn the_tray_picks_each_pixmap_for_the_windows_scale() {
+  let bus = PrivateBus::start();
+  let mut shell = Harness::new(online(&bus));
+  let mut text = TextSystem::new();
+  let items = shell.cx.tray().items();
+  let pixmap = |side: i32| (side, side, vec![255; (side * side * 4) as usize]);
+  let properties = Properties {
+    status: Some("Active".into()),
+    icon_name: None,
+    icon_theme_path: None,
+    attention_icon_name: None,
+    icon_pixmap: Some([16, 24, 32, 64].map(pixmap).into()),
+    ..sample()
+  };
+  let name = item_name();
+  let app = FakeItem::start(&mut shell, &bus, &[name], ITEM_PATH, Some(properties));
+  app.register(&mut shell, name);
+  wait_for(&mut shell, "the item", || !items.get_untracked().is_empty());
+
+  // 16 logical pixels, plain and through filters.
+  let plain = tray_bar(&mut shell, &mut text);
+  let tray = Tray::new()
+    .icon_size(16)
+    .icon_filters(ImageFilters::new().saturation(0.0));
+  let filtered = Window::new(
+    &shell.cx,
+    PanelWindow::new(&Output::new("DP-1")).child(tray),
+  );
+  for (scale, side) in [(1.0, 16), (1.25, 24), (1.5, 24), (1.75, 32), (2.0, 32)] {
+    for window in [&plain, &filtered] {
+      window.set_scale(scale);
+      frame(window, &mut text);
+    }
+    let shown = [
+      tray_buttons(&plain)[0].1.clone(),
+      Some(tray_images(&filtered)[0].2.clone()),
+    ];
+    for source in shown {
+      let Some(IconSource::Pixels(pixels)) = source else {
+        panic!("expected pixels at scale {scale}: {source:?}");
+      };
+      assert_eq!(pixels.width, side, "at scale {scale}");
+    }
+  }
 }
 
 #[test]

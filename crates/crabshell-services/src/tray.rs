@@ -133,6 +133,18 @@ impl TrayItem {
   /// pixmaps, if it sent any, come before the name. With no name, it is
   /// the pixmap closest to `size`. `None` when there is nothing to draw.
   pub fn icon(&self, size: u32) -> Option<IconSource> {
+    self.icon_by(|side| side.abs_diff(size))
+  }
+
+  /// As [`icon`](Self::icon), but the smallest pixmap that covers `size`,
+  /// since one made larger blurs more than one made smaller. The largest
+  /// when none does.
+  fn icon_covering(&self, size: u32) -> Option<IconSource> {
+    self.icon_by(|side| (side < size, side.abs_diff(size)))
+  }
+
+  /// What to draw, with the pixmap whose longer side has the least `rank`.
+  fn icon_by<R: Ord>(&self, rank: impl Fn(u32) -> R) -> Option<IconSource> {
     let name = match self.status {
       TrayStatus::NeedsAttention if !self.attention_icon_name.is_empty() => {
         &self.attention_icon_name
@@ -145,7 +157,7 @@ impl TrayItem {
     let closest = self
       .icon_pixmaps
       .iter()
-      .min_by_key(|pixels| pixels.width.max(pixels.height).abs_diff(size));
+      .min_by_key(|pixels| rank(pixels.width.max(pixels.height)));
     match closest {
       Some(pixels) if name.is_empty() || !self.icon_theme_path.is_empty() => {
         Some(IconSource::Pixels(pixels.clone()))

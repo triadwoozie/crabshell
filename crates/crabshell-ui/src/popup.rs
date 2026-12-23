@@ -229,7 +229,10 @@ impl Cx {
     };
     let path: Rc<str> = format!("{opener}/PopupWindow").into();
     let root = Rc::new(Anchor::default());
-    let cx = self.child().named(path.to_string()).at(Rc::clone(&root));
+    let cx = self
+      .child()
+      .named(path.to_string())
+      .in_window(Rc::clone(&root));
     // Untracked, so an effect that opens a popup doesn't rerun, and open
     // another, when something `build` read changes.
     let built = panic::catch_unwind(AssertUnwindSafe(|| {

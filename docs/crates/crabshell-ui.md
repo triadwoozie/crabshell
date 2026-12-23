@@ -39,6 +39,7 @@ Rules settled while building `crabshell-ui` (Phase 2, step 1):
 - The exclusive zone defaults to the height for a top or bottom bar, the width for a left or right one, and 0 otherwise. Width and height default to 0, which lets the compositor decide. `surface()` is valid only after the first flush.
 - The window's child is exactly the window's size. Content that doesn't fit overflows and is not clipped, as in CSS, unless a style sets `clip` or the widget is a scroll view or text field. Damage covers everything a widget paints, including text lines taller than their box, so the renderer clips only where those say.
 - `into_element` describes the whole subtree as plain data, untracked, before the window's tree is borrowed.
+- Each window, popup, floating window and lock surface gives its content a `Cx` with a scale signal of its own, which starts at the scale around it, and children inherit it. `cx.scale()` reads it, and only the platform writes it, through the hidden `Window::set_scale`.
 - Child contexts come from the parent `Cx` through `Cx::child`, so the services map reaches every widget. `cx.per_output` reaches the platform the same way.
 - Font fallback asks fontconfig per character, family and weight. fontconfig's face index carries a variable font's named instance in its upper 16 bits, so mask it with `0xFFFF` before passing it to fontdb.
 - `Icon::new` accepts a theme name as `&str` or `String`, a file path, or an `IconSource`: raw ARGB pixels from a tray item, or pixel art made by `IconSource::pixels`. The default size is 16.

@@ -482,6 +482,40 @@ fn a_spare_is_given_back_once_the_buffer_shown_is_released() {
   cx.owner().dispose();
 }
 
+/// `cx.scale()` in a window is what its buffer is drawn at, by the first
+/// frame.
+#[test]
+fn a_window_knows_its_scale_by_its_first_frame() {
+  for scale in [1, 2] {
+    let (_fake, mut event_loop) = connect(Globals {
+      scale,
+      ..Globals::default()
+    });
+    let cx = Cx::new(Runtime::current().new_owner());
+    let seen: Rc<Cell<Option<f64>>> = Rc::default();
+    let told = Rc::clone(&seen);
+    let row = Row::new().children_keyed(
+      || vec![()],
+      |_| (),
+      move |cx: &Cx, _| {
+        let (scale, told) = (cx.scale(), Rc::clone(&told));
+        Text::new(move || {
+          told.set(Some(scale.get()));
+          format!("{}x", scale.get())
+        })
+      },
+    );
+    let panel = PanelWindow::new(&Output::new("FAKE-1"))
+      .anchors(Edge::Top | Edge::Left | Edge::Right)
+      .height(30)
+      .child(row);
+    let bar = event_loop.platform().add_window(Window::new(&cx, panel));
+    frames(&mut event_loop, bar, 1);
+    assert_eq!(seen.get(), Some(f64::from(scale)));
+    cx.owner().dispose();
+  }
+}
+
 #[test]
 fn blur_goes_out_in_surface_pixels_once_and_clears_at_scales_1_and_2() {
   for scale in [1, 2] {

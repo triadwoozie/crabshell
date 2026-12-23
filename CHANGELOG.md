@@ -45,6 +45,7 @@
 - Capped SVG `data:` URI decoding (refusing compressed SVGZ and capping embedded count, nesting depth, and decoded raster pixels), destination pixmaps (8192 px a side, 24 million pixels), and content/canvas shadow blur and cell layers (256 buffer px radius, 4 Mi pixel cell limit) in `crabshell-render`.
 - Added a content-hashed binary cache (`~/.cache/crabshell/bins/`, controlled by `CRABSHELL_BIN_CACHE_MAX`, default 6) in `crabshell-cli` so repeat config switches with `crabshell use` or `--restore` skip Cargo and reload in under a second.
 - Changed `crabshell-cli`'s dev profile to compile the config crate at `opt-level = 0` while keeping dependencies at `opt-level = "s"` and the hot rasterization, image-decoding, and glyph crates at `opt-level = 3`, cutting cold full-config rebuilds by about 3x without slowing incremental edits.
+- Added `cx.scale()`, the scale the window around a widget draws at, as a signal that follows its monitor. The `Tray` uses it to pick icons sent as pixels: it takes the smallest one that covers the icon's size on that monitor, where it used to pick for scale 2 on every monitor.
 
 ## 1.3.0
 

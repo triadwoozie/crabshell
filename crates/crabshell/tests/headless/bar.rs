@@ -188,6 +188,46 @@ fn output_info_follows_a_scale_change() {
   run_until(&mut shell, "scale 1", |_| size() == Some((1920, 1080, 1.0)));
 }
 
+/// `cx.scale()` inside a window follows its output's scale, fractional ones
+/// included.
+#[test]
+#[ignore = "needs headless Sway"]
+fn a_windows_scale_follows_its_outputs() {
+  let sway = Sway::start();
+  sway.msg(&["output", "HEADLESS-1", "scale", "1.5"]);
+  let seen = Rc::new(Cell::new(None));
+  let told = Rc::clone(&seen);
+  let mut shell = Shell::new(sway.connect(), move |cx| {
+    cx.per_output(move |_, output| {
+      let told = Rc::clone(&told);
+      let row = Row::new().children_keyed(
+        || vec![()],
+        |_| (),
+        move |cx, _| {
+          let (scale, told) = (cx.scale(), Rc::clone(&told));
+          Text::new(move || {
+            told.set(Some(scale.get()));
+            format!("{}", scale.get())
+          })
+        },
+      );
+      let edges = Edge::Top | Edge::Left | Edge::Right;
+      vec![
+        PanelWindow::new(output)
+          .anchors(edges)
+          .height(30)
+          .child(row),
+      ]
+    });
+  })
+  .expect("the root closure runs");
+  for scale in ["1.5", "1.25", "1.75", "2", "1"] {
+    sway.msg(&["output", "HEADLESS-1", "scale", scale]);
+    let wanted = scale.parse().ok();
+    run_until(&mut shell, scale, |_| seen.get() == wanted);
+  }
+}
+
 /// A seconds clock ticks while its panel is on the screen and wakes
 /// nothing while the panel is hidden, as it would be on another
 /// workspace's output or behind `visible`.

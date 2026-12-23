@@ -228,7 +228,7 @@ impl Lock {
       .cx
       .child()
       .named(path.to_string())
-      .at(Rc::new(Anchor::default()));
+      .in_window(Rc::new(Anchor::default()));
     // Untracked, as a popup's builder: nothing reruns it.
     let built = panic::catch_unwind(AssertUnwindSafe(|| {
       untrack(|| build.map(|build| build(&cx, output).into_element()))

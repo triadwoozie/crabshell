@@ -138,7 +138,7 @@ impl Widget for Tray {
         Row::new().align(Align::Center).children_keyed(
           move || items.get(),
           |item| item.id.clone(),
-          move |_, item| item_button(&host, item, &size, filters.as_ref(), &style),
+          move |cx, item| item_button(cx, &host, item, &size, filters.as_ref(), &style),
         )
       },
     );
@@ -160,6 +160,7 @@ impl Widget for Tray {
 
 /// The button for one item.
 fn item_button(
+  cx: &Cx,
   host: &TrayHost,
   item: Memo<TrayItem>,
   size: &Shared<u32>,
@@ -168,13 +169,10 @@ fn item_button(
 ) -> Button {
   // The id is the key, so it stays for the button's life.
   let id: Rc<str> = item.with_untracked(|item| item.id.as_str().into());
-  let pick = Rc::clone(size);
+  let (pick, scale) = (Rc::clone(size), cx.scale());
   let source = move || {
-    // shortcut: a widget doesn't know its output's scale, so pixmaps are
-    // picked for twice the size, which a 1x output scales down well; pick
-    // for the real scale once a context knows it.
-    let pixels = pick().saturating_mul(2);
-    let source = item.with(|item| item.icon(pixels));
+    let pixels = (f64::from(pick()) * scale.get()).round() as u32;
+    let source = item.with(|item| item.icon_covering(pixels));
     source.unwrap_or_else(|| IconSource::Name(NO_ICON.into()))
   };
   let button = match filters {

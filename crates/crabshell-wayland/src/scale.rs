@@ -44,6 +44,14 @@ impl Scale {
     }
   }
 
+  /// Physical pixels per logical pixel, exact: 1.6 as an `f32` isn't.
+  pub(crate) fn exact(self) -> f64 {
+    match self {
+      Scale::Fractional(scale_120) => f64::from(scale_120) / 120.0,
+      Scale::Integer(factor) => f64::from(factor),
+    }
+  }
+
   /// Physical pixels per logical pixel.
   pub(crate) fn factor(self) -> f32 {
     match self {
