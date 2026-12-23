@@ -12,6 +12,7 @@ use zbus::message::Flags;
 use zbus::{Connection, Message, Signature, Type};
 
 use super::{CloseReason, HANDOFF, NOTIFICATIONS_PATH, Notification, Service, Timeout, Urgency};
+use crate::cut;
 
 /// The most bytes kept of a summary and of a body. With every other
 /// cap, 256 notifications stay within a few MiB however apps fill them.
@@ -308,11 +309,6 @@ fn entity(name: &str) -> Option<char> {
       char::from_u32(code)
     }
   }
-}
-
-/// `text`'s first `max` bytes at most, cut at a char boundary.
-pub(super) fn cut(text: &str, max: usize) -> String {
-  text[..text.floor_char_boundary(max)].to_owned()
 }
 
 /// A picture in the spec's `(iiibiiay)`: width, height, row stride,

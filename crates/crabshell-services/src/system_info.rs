@@ -19,9 +19,9 @@ use std::task::{Poll, Waker};
 use crabshell_reactive::{ReadSignal, Signal};
 use crabshell_ui::Cx;
 
-use crate::Shared;
 use crate::file::open_file;
 use crate::lines::panic_message;
+use crate::{Shared, cut};
 
 /// The most read from os-release, cpuinfo and meminfo.
 const MAX_READ: u64 = 64 * 1024;
@@ -177,8 +177,8 @@ pub(crate) fn read(root: &Path, proc: &Path, sys: &Path) -> SystemInfo {
       .map_or_else(|| default.to_owned(), |(_, value)| value.clone())
   };
   let uname = rustix::system::uname();
-  let text = |value: &std::ffi::CStr| cut(&value.to_string_lossy());
-  let user = crate::user_name(rustix::process::getuid().as_raw()).map(|name| cut(&name));
+  let text = |value: &std::ffi::CStr| cut(&value.to_string_lossy(), MAX_TEXT);
+  let user = crate::user_name(rustix::process::getuid().as_raw()).map(|name| cut(&name, MAX_TEXT));
   let home = std::env::var_os("HOME").map(PathBuf::from);
   SystemInfo {
     os_name: field("NAME", "Linux"),
@@ -198,7 +198,7 @@ pub(crate) fn read(root: &Path, proc: &Path, sys: &Path) -> SystemInfo {
         .lines()
         .filter_map(|line| line.split_once(':'))
         .find(|(key, _)| key.trim() == "model name")
-        .map(|(_, model)| cut(model.trim()))
+        .map(|(_, model)| cut(model.trim(), MAX_TEXT))
     }),
     memory_total: read_text(&proc.join("meminfo"))
       .and_then(|text| {
@@ -284,7 +284,7 @@ pub(crate) fn gpus(root: &Path, proc: &Path, sys: &Path) -> Vec<String> {
   cards
     .iter()
     .take(MAX_GPUS)
-    .filter_map(|(_, device)| name(device).map(|model| cut(&model)))
+    .filter_map(|(_, device)| name(device).map(|model| cut(&model, MAX_TEXT)))
     .collect()
 }
 
@@ -311,7 +311,7 @@ pub(crate) fn desktop(current: Option<String>, session: Option<String>) -> Optio
     .into_iter()
     .flatten()
     .find(|desktop| !desktop.is_empty())
-    .map(|desktop| cut(&desktop))
+    .map(|desktop| cut(&desktop, MAX_TEXT))
 }
 
 /// os-release's assignments, unquoted as os-release(5) says: a value may
@@ -342,7 +342,7 @@ pub(crate) fn os_release(text: &str) -> Vec<(String, String)> {
           unescaped.push(c);
         }
       }
-      (key.trim().to_owned(), cut(&unescaped))
+      (key.trim().to_owned(), cut(&unescaped, MAX_TEXT))
     })
     .collect()
 }
@@ -462,13 +462,4 @@ fn read_text(path: &Path) -> Option<String> {
     return None;
   }
   Some(String::from_utf8_lossy(&bytes).into_owned())
-}
-
-/// `text` cut to [`MAX_TEXT`] bytes at a character.
-fn cut(text: &str) -> String {
-  let mut end = text.len().min(MAX_TEXT);
-  while !text.is_char_boundary(end) {
-    end -= 1;
-  }
-  text[..end].to_owned()
 }

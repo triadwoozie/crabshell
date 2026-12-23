@@ -20,9 +20,9 @@ use inotify::{EventMask, WatchMask};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
-use crate::Shared;
 use crate::lines::panic_message;
 use crate::watch::{self, Watch};
+use crate::{Shared, set_changed};
 
 /// The largest file read; a larger one reads as missing, and that is
 /// logged.
@@ -333,8 +333,8 @@ impl FileView {
     let text = text.as_ref();
     match write_whole(&self.inner.path, text.as_bytes()) {
       Ok(()) => {
-        set(self.inner.text, Some(text.to_owned()));
-        set(self.inner.error, None);
+        set_changed(self.inner.text, Some(text.to_owned()));
+        set_changed(self.inner.error, None);
       }
       Err(error) => {
         let path = self.inner.path.display();
@@ -358,8 +358,8 @@ impl ViewInner {
         (None, Some(error))
       }
     };
-    set(self.text, text);
-    set(self.error, error);
+    set_changed(self.text, text);
+    set_changed(self.error, error);
   }
 }
 
@@ -432,7 +432,7 @@ where
       let read = serde_json::from_str::<T>(&text)?;
       let normal = serde_json::to_string_pretty(&read).unwrap_or_else(|_| text.clone());
       self.on_disk.replace(Some(normal));
-      set(self.value, read);
+      set_changed(self.value, read);
       serde_json::Result::Ok(())
     }));
     match applied {
@@ -589,12 +589,4 @@ pub(crate) fn write_whole(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     tracing::debug!(%error, "couldn't start a thread to sync a saved file");
   }
   Ok(())
-}
-
-/// Sets `signal` unless it holds `value` or is gone. The read is
-/// untracked, so an effect that opens a file doesn't run again for it.
-pub(crate) fn set<T: PartialEq + 'static>(signal: Signal<T>, value: T) {
-  if untrack(|| signal.try_with(|old| *old != value)) == Some(true) {
-    signal.try_set(value);
-  }
 }

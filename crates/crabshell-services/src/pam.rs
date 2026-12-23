@@ -16,7 +16,7 @@ use crabshell_reactive::{ReadSignal, Signal, untrack};
 use crabshell_ui::Cx;
 use nonstick::{AuthnFlags, ConversationAdapter, ErrorCode, Transaction, TransactionBuilder};
 
-use crate::{Shared, wipe};
+use crate::{Shared, cut, set_changed, wipe};
 
 /// The longest question or message passed on, in bytes. The rest is cut.
 const MAX_TEXT: usize = 4096;
@@ -172,7 +172,7 @@ impl Talk {
   /// `None` when it was refused: the attempt was aborted, its context
   /// went, or the shell is gone.
   pub(crate) fn ask(&self, question: &OsStr, visible: bool) -> Option<Secret> {
-    let message = cut(question);
+    let message = cut(&question.to_string_lossy(), MAX_TEXT);
     self.events.send(Event::Ask { message, visible }).ok()?;
     self.answers.recv().ok()
   }
@@ -180,16 +180,10 @@ impl Talk {
   /// Passes `text`, cut to 4 KiB, on as a message.
   pub(crate) fn tell(&self, kind: fn(String) -> PamMessage, text: &OsStr) {
     // Refused once the attempt is gone, when nobody reads it.
-    let _ = self.events.send(Event::Tell(kind(cut(text))));
+    let _ = self
+      .events
+      .send(Event::Tell(kind(cut(&text.to_string_lossy(), MAX_TEXT))));
   }
-}
-
-/// `text` as UTF-8 with bad bytes replaced, cut to [`MAX_TEXT`] bytes on
-/// a character's boundary.
-fn cut(text: &OsStr) -> String {
-  let mut text = text.to_string_lossy().into_owned();
-  text.truncate(text.floor_char_boundary(MAX_TEXT));
-  text
 }
 
 /// An answer on its way to libpam. Its bytes are zeroed when it drops, and
@@ -382,8 +376,8 @@ impl Inner {
     }
     if self.abandoned.borrow().is_some() {
       *self.waiting.borrow_mut() = Some(user);
-      set(self.messages, Vec::new());
-      return set(self.state, PamState::Busy);
+      set_changed(self.messages, Vec::new());
+      return set_changed(self.state, PamState::Busy);
     }
     let (events, channel) = calloop::channel::channel();
     let (answers, inbox) = mpsc::channel();
@@ -419,8 +413,8 @@ impl Inner {
       answers,
       asking: false,
     });
-    set(self.messages, Vec::new());
-    set(self.state, PamState::Busy);
+    set_changed(self.messages, Vec::new());
+    set_changed(self.state, PamState::Busy);
   }
 
   fn arrived(self: &Rc<Self>, number: u64, event: Arrived<Event>) {
@@ -441,7 +435,7 @@ impl Inner {
         if let Some(password) = ready {
           return self.respond(password);
         }
-        set(self.state, PamState::Asking { message, visible });
+        set_changed(self.state, PamState::Asking { message, visible });
       }
       Arrived::Msg(Event::Tell(message)) => {
         self.messages.try_update(|messages| {
@@ -471,12 +465,12 @@ impl Inner {
       // Fails only once the thread is gone, and drops `secret`, zeroed.
       let _ = attempt.answers.send(secret);
     }
-    set(self.state, PamState::Busy);
+    set_changed(self.state, PamState::Busy);
   }
 
   fn finish(&self, result: PamResult) {
     if self.end() {
-      set(self.state, PamState::Done(result));
+      set_changed(self.state, PamState::Done(result));
     }
   }
 
@@ -491,7 +485,7 @@ impl Inner {
       *self.abandoned.borrow_mut() = Some(attempt.source);
     }
     if waited || attempt.is_some() {
-      set(self.state, PamState::Idle);
+      set_changed(self.state, PamState::Idle);
     }
   }
 
@@ -613,13 +607,5 @@ impl ConversationAdapter for Adapter<'_> {
 
   fn info_msg(&self, message: impl AsRef<OsStr>) {
     self.0.tell(PamMessage::Info, message.as_ref());
-  }
-}
-
-/// Sets `signal` to `value` unless it holds it already, so nothing wakes
-/// for a value that didn't change.
-fn set<T: PartialEq + 'static>(signal: Signal<T>, value: T) {
-  if untrack(|| signal.try_with(|old| *old != value)) == Some(true) {
-    signal.try_set(value);
   }
 }

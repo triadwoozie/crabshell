@@ -21,8 +21,8 @@ use crabshell_ui::Cx;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use crate::Shared;
 use crate::unix::{Outbox, open, zero};
+use crate::{Shared, cut, set_changed};
 
 /// The largest message read from greetd; a larger one drops the
 /// connection.
@@ -264,7 +264,7 @@ impl Service {
       );
     }
     let (_, messages) = self.signals();
-    set(messages, Vec::new());
+    set_changed(messages, Vec::new());
     self.send(
       Kind::Create,
       json!({"type": "create_session", "username": user}),
@@ -304,7 +304,7 @@ impl Service {
   fn queue(self: &Rc<Self>, kind: Kind, bytes: Vec<u8>, front: bool) {
     let (state, _) = self.signals();
     if kind != (Kind::Cancel { asked: false }) {
-      set(state, GreetState::Busy);
+      set_changed(state, GreetState::Busy);
     }
     let mut inner = self.inner.borrow_mut();
     match kind {
@@ -482,11 +482,13 @@ impl Service {
       // A cancel's error means greetd had no session left to end.
       (Kind::Cancel { asked }, _) => {
         if asked {
-          set(state, GreetState::Idle);
+          set_changed(state, GreetState::Idle);
         }
       }
-      (Kind::Create | Kind::Respond, Reply::Success) => set(state, GreetState::Authenticated),
-      (Kind::Start, Reply::Success) => set(state, GreetState::Started),
+      (Kind::Create | Kind::Respond, Reply::Success) => {
+        set_changed(state, GreetState::Authenticated)
+      }
+      (Kind::Start, Reply::Success) => set_changed(state, GreetState::Started),
       (
         kind,
         Reply::Error {
@@ -495,10 +497,10 @@ impl Service {
         },
       ) => {
         let auth = error_type == "auth_error";
-        set(
+        set_changed(
           state,
           GreetState::Failed {
-            message: cut(description),
+            message: cut(&description, MAX_TEXT),
             auth,
           },
         );
@@ -516,16 +518,16 @@ impl Service {
           auth_message,
         },
       ) => match auth_message_type.as_str() {
-        kind @ ("visible" | "secret") => set(
+        kind @ ("visible" | "secret") => set_changed(
           state,
           GreetState::Asking {
-            message: cut(auth_message),
+            message: cut(&auth_message, MAX_TEXT),
             visible: kind == "visible",
           },
         ),
         kind => {
           let message = GreetMessage {
-            text: cut(auth_message),
+            text: cut(&auth_message, MAX_TEXT),
             error: kind == "error",
           };
           messages.try_update(|all| {
@@ -545,7 +547,7 @@ impl Service {
   /// The request in flight failed for `message`.
   fn fail(&self, message: String, auth: bool) {
     let (state, _) = self.signals();
-    set(state, GreetState::Failed { message, auth });
+    set_changed(state, GreetState::Failed { message, auth });
     let mut inner = self.inner.borrow_mut();
     inner.drop_queue();
     inner.asked = None;
@@ -593,19 +595,4 @@ fn answer_frame(answer: Option<&str>) -> Vec<u8> {
   let length = u32::try_from(bytes.len() - 4).unwrap_or(u32::MAX);
   bytes[..4].copy_from_slice(&length.to_ne_bytes());
   bytes
-}
-
-/// `text` cut to [`MAX_TEXT`] bytes at a character.
-fn cut(mut text: String) -> String {
-  if text.len() > MAX_TEXT {
-    text.truncate(text.floor_char_boundary(MAX_TEXT));
-  }
-  text
-}
-
-/// Sets `signal` unless it holds `value` or is gone.
-fn set<T: PartialEq + 'static>(signal: Signal<T>, value: T) {
-  if untrack(|| signal.try_with(|old| *old != value)) == Some(true) {
-    signal.try_set(value);
-  }
 }

@@ -35,9 +35,9 @@ use zbus::fdo::{RequestNameFlags, RequestNameReply};
 use zbus::message::Type as Kind;
 use zbus::{Connection, Message};
 
-use crate::Shared;
 use crate::dbus::{BUS, BUS_PATH, Messages, set_changed};
 use crate::lines::panic_message;
+use crate::{Shared, cut};
 
 const NOTIFICATIONS: &str = "org.freedesktop.Notifications";
 const NOTIFICATIONS_PATH: &str = "/org/freedesktop/Notifications";
@@ -523,7 +523,7 @@ impl Kept {
   /// The notification, within the caps of one that arrives, since the
   /// file it came from is outside data.
   fn notification(self) -> Notification {
-    use server::{MAX_ACTIONS, MAX_BODY, MAX_PATH, MAX_SUMMARY, MAX_TEXT, cut, cut_markup};
+    use server::{MAX_ACTIONS, MAX_BODY, MAX_PATH, MAX_SUMMARY, MAX_TEXT, cut_markup};
 
     let text = |text: &str| cut(text, MAX_TEXT);
     let app_icon = text(&self.app_icon);

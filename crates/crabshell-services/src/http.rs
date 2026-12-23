@@ -22,7 +22,7 @@ use crabshell_ui::{Cx, IntoProp};
 use rustix::process::{Pid, PidfdFlags, Signal as Kill, kill_process_group, pidfd_open};
 
 use crate::lines::panic_message;
-use crate::{Shared, spawn};
+use crate::{Shared, set_changed, spawn};
 
 /// The largest body [`Http`] keeps unless [`Http::max_size`] says
 /// otherwise.
@@ -579,7 +579,7 @@ impl Inner {
     drop(running);
     let (Some(url), Some(service)) = (url.filter(|url| !url.is_empty()), self.service.clone())
     else {
-      set(self.loading, false);
+      set_changed(self.loading, false);
       return;
     };
     let (cap, timeout) = {
@@ -595,7 +595,7 @@ impl Inner {
     match fetch(&service, &url, cap, timeout, Sink::Memory(Vec::new()), done) {
       Ok(fetch) => {
         self.state.borrow_mut().fetch = Some(fetch);
-        set(self.loading, true);
+        set_changed(self.loading, true);
       }
       Err(error) => self.failed(error),
     }
@@ -605,7 +605,7 @@ impl Inner {
   fn stop(&self) {
     let fetch = self.state.borrow_mut().fetch.take();
     drop(fetch);
-    set(self.loading, false);
+    set_changed(self.loading, false);
   }
 
   fn done(&self, result: Result<Sink, HttpError>) {
@@ -618,9 +618,9 @@ impl Inner {
     });
     match text {
       Ok(text) => {
-        set(self.body, Some(text));
-        set(self.error, None);
-        set(self.loading, false);
+        set_changed(self.body, Some(text));
+        set_changed(self.error, None);
+        set_changed(self.loading, false);
       }
       Err(error) => self.failed(error),
     }
@@ -631,14 +631,7 @@ impl Inner {
     if untrack(|| self.error.try_with(|old| old.as_ref() != Some(&error))) == Some(true) {
       tracing::info!(error = error.message, "a request failed");
     }
-    set(self.error, Some(error));
-    set(self.loading, false);
-  }
-}
-
-/// Sets `signal` unless it holds `value` or is gone, reading it untracked.
-fn set<T: PartialEq + 'static>(signal: Signal<T>, value: T) {
-  if untrack(|| signal.try_with(|old| *old != value)) == Some(true) {
-    signal.try_set(value);
+    set_changed(self.error, Some(error));
+    set_changed(self.loading, false);
   }
 }

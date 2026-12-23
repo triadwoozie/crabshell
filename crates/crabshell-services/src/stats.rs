@@ -26,10 +26,10 @@ use crabshell_reactive::{ReadSignal, Signal, untrack};
 use crabshell_ui::Cx;
 use rustix::process::{Pid, PidfdFlags, Signal as Kill, kill_process_group, pidfd_open};
 
-use crate::Shared;
-use crate::file::{FileError, FileErrorKind, open_file, set};
+use crate::file::{FileError, FileErrorKind, open_file};
 use crate::lines::panic_message;
 use crate::spawn;
+use crate::{Shared, set_changed};
 
 /// The shortest period, so stats can't keep the shell busy.
 const MIN_PERIOD: Duration = Duration::from_millis(250);
@@ -338,13 +338,13 @@ impl Service {
         let Sample::System(stats) = sample else {
           unreachable!("invariant: a sampler reads for its own target");
         };
-        set(signal, stats);
+        set_changed(signal, stats);
       }
       Action::Publish(Target::Gpus(signal)) => {
         let Sample::Gpus(gpus) = sample else {
           unreachable!("invariant: a sampler reads for its own target");
         };
-        set(signal, gpus);
+        set_changed(signal, gpus);
       }
     }
   }

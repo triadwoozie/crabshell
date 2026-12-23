@@ -23,7 +23,7 @@ use rustix::process::{Pid, PidfdFlags, Signal as Kill, kill_process_group, pidfd
 
 use crate::lines::{Lines, decode, panic_message};
 use crate::unix::Outbox;
-use crate::{Shared, activation, spawn};
+use crate::{Shared, activation, set_changed, spawn};
 
 /// The most of each output kept in [`Process::stdout`] and
 /// [`Process::stderr`]. Lines still reach `on_line` past it.
@@ -425,7 +425,7 @@ impl Inner {
     self.stop_run();
     let Some(command) = command else {
       tracing::warn!("cx.process() got an empty command; nothing runs");
-      set(self.running, false);
+      set_changed(self.running, false);
       return;
     };
     let Some(event_loop) = self.event_loop() else {
@@ -445,10 +445,10 @@ impl Inner {
       );
     }
     drop(state);
-    set(self.running, true);
-    set(self.status, None);
-    set(self.stdout, String::new());
-    set(self.stderr, String::new());
+    set_changed(self.running, true);
+    set_changed(self.status, None);
+    set_changed(self.stdout, String::new());
+    set_changed(self.stderr, String::new());
   }
 
   fn spawn_pending(self: &Rc<Self>) {
@@ -491,7 +491,7 @@ impl Inner {
         state.ran = true;
         state.closing = false;
         drop(state);
-        set(self.running, false);
+        set_changed(self.running, false);
         return;
       }
     };
@@ -611,8 +611,8 @@ impl Inner {
     }
     self.deliver(true, &run.program);
     self.remove_sources(&mut run);
-    set(self.status, status);
-    set(self.running, false);
+    set_changed(self.status, status);
+    set_changed(self.running, false);
   }
 
   /// Adds `text` to the output's signal.
@@ -825,7 +825,7 @@ impl Inner {
     self.stop_run();
     let ran = self.state.borrow().run.is_none();
     if ran {
-      set(self.running, false);
+      set_changed(self.running, false);
     }
   }
 
@@ -913,13 +913,5 @@ impl Run {
     }
     output.kept += text.len();
     text
-  }
-}
-
-/// Sets `signal` unless it holds `value` or is gone. The read is
-/// untracked, so an effect that starts a process doesn't run again for it.
-fn set<T: PartialEq + 'static>(signal: Signal<T>, value: T) {
-  if untrack(|| signal.try_with(|old| *old != value)) == Some(true) {
-    signal.try_set(value);
   }
 }

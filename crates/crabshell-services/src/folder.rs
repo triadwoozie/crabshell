@@ -20,10 +20,10 @@ use calloop::timer::TimeoutAction;
 use crabshell_reactive::{ReadSignal, Signal, untrack};
 use crabshell_ui::{Cx, IntoProp};
 
-use crate::Shared;
-use crate::file::{FileError, FileErrorKind, Files, Follow, Keep, set};
+use crate::file::{FileError, FileErrorKind, Files, Follow, Keep};
 use crate::lines::panic_message;
 use crate::watch::{self, Watch};
+use crate::{Shared, set_changed};
 
 /// The most entries a folder view lists; the rest are dropped, logged.
 const MAX_ENTRIES: usize = 10_000;
@@ -111,8 +111,8 @@ pub(crate) fn folder_view(
       scope.signal(Keep(folder));
     }
     None => {
-      set(view.entries, Vec::new());
-      set(view.error, None);
+      set_changed(view.entries, Vec::new());
+      set_changed(view.error, None);
     }
   });
   view
@@ -211,8 +211,8 @@ impl Folder {
         (Vec::new(), Some(error))
       }
     };
-    set(self.view.entries, entries);
-    set(self.view.error, error);
+    set_changed(self.view.entries, entries);
+    set_changed(self.view.error, error);
   }
 
   /// Watches the folder at `id`, the device and inode of what is at the

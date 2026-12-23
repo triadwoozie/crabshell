@@ -15,7 +15,8 @@ use std::time::{Duration, SystemTime};
 use crabshell_reactive::{ReadSignal, Signal, untrack};
 use crabshell_ui::{Cx, IntoProp};
 
-use super::{Fetch, HttpError, Service, Sink, TIMEOUT, allowed, chosen, fetch, set};
+use super::{Fetch, HttpError, Service, Sink, TIMEOUT, allowed, chosen, fetch};
+use crate::set_changed;
 
 /// The largest picture downloaded.
 pub(crate) const MAX_ART: u64 = 16 * 1024 * 1024;
@@ -108,7 +109,7 @@ impl Art {
     let old = self.download.borrow_mut().take();
     drop(old);
     let found = self.find(url);
-    set(self.path, found);
+    set_changed(self.path, found);
   }
 
   /// The art's file, if it is here now. One to download starts.
@@ -214,7 +215,7 @@ impl Art {
     match found {
       Ok(path) => {
         trim(dir);
-        set(self.path, Some(path));
+        set_changed(self.path, Some(path));
       }
       Err(error) => {
         failed(url, &error.message);

@@ -29,8 +29,8 @@ use crabshell_ui::{Cx, IntoProp, OnScreen};
 use zbus::message::Type as Kind;
 use zbus::{Connection, DynamicType, Message, OwnedObjectPath, OwnedVariant, Variant};
 
-use crate::Shared;
 use crate::dbus::{self, BUS, BUS_PATH, CALL_TIMEOUT, Messages, PROPERTIES, Props, set_changed};
+use crate::{Shared, cut};
 
 /// What every player's bus name starts with.
 const PREFIX: &str = "org.mpris.MediaPlayer2.";
@@ -253,7 +253,7 @@ impl TrackMeta {
         }
         "xesam:title" => {
           if let Variant::Str(text) = &**value {
-            title = Some(cut(text.as_str()));
+            title = Some(cut(text.as_str(), MAX_TEXT));
           }
         }
         "xesam:url" => {
@@ -268,13 +268,13 @@ impl TrackMeta {
               .iter()
               .filter_map(|name| <&str>::try_from(name).ok())
               .take(MAX_ARTISTS)
-              .map(cut)
+              .map(|name| cut(name, MAX_TEXT))
               .collect();
           }
         }
         "xesam:album" => {
           if let Variant::Str(album) = &**value {
-            track.album = cut(album.as_str());
+            track.album = cut(album.as_str(), MAX_TEXT);
           }
         }
         _ => {}
@@ -405,7 +405,7 @@ impl PlayerProps {
 
 /// `value` as a string cut to [`MAX_TEXT`], or `""`.
 fn text_value(value: &OwnedVariant) -> String {
-  cut(<&str>::try_from(value).unwrap_or_default())
+  cut(<&str>::try_from(value).unwrap_or_default(), MAX_TEXT)
 }
 
 /// A title for a track that has none, as VLC sends a file without tags:
@@ -450,12 +450,7 @@ fn title_from_url(url: &str) -> String {
       }
     }
   }
-  cut(&String::from_utf8_lossy(&bytes))
-}
-
-/// `text` cut to [`MAX_TEXT`] bytes, at a char boundary.
-fn cut(text: &str) -> String {
-  text[..text.floor_char_boundary(MAX_TEXT)].to_owned()
+  cut(&String::from_utf8_lossy(&bytes), MAX_TEXT)
 }
 
 /// A time in microseconds, as MPRIS gives them, of any integer type.

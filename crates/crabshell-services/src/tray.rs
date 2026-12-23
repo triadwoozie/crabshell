@@ -30,8 +30,8 @@ use zbus::message::Type as Kind;
 use zbus::names::BusName;
 use zbus::{Connection, DeserializeDict, DynamicType, Message, ObjectPath, Type};
 
-use crate::Shared;
 use crate::dbus::{BUS, BUS_PATH, CALL_TIMEOUT, Messages, PROPERTIES, bus_call, owner_rule};
+use crate::{Shared, cut};
 use menu::{DBUSMENU, OpenMenu};
 pub use menu::{MenuEntry, MenuToggle, TrayMenu};
 pub use widget::Tray;
@@ -783,11 +783,6 @@ fn parse_service(service: &str, sender: Option<&str>) -> Option<(String, String)
   Some((bus.to_owned(), path.to_owned()))
 }
 
-/// `text` cut to [`MAX_TEXT`] bytes, at a char boundary.
-fn cut(text: &str) -> String {
-  text[..text.floor_char_boundary(MAX_TEXT)].to_owned()
-}
-
 /// An icon in the spec's `a(iiay)`: width, height and ARGB32 bytes.
 type Pixmaps = Vec<(i32, i32, Vec<u8>)>;
 
@@ -842,11 +837,14 @@ impl Properties {
     };
     TrayItem {
       icon_pixmaps: pixmaps(&id, self.icon_pixmap.unwrap_or_default()),
-      app_id: cut(self.id.as_deref().unwrap_or_default()),
-      title: cut(self.title.as_deref().unwrap_or_default()),
+      app_id: cut(self.id.as_deref().unwrap_or_default(), MAX_TEXT),
+      title: cut(self.title.as_deref().unwrap_or_default(), MAX_TEXT),
       status,
-      icon_name: cut(self.icon_name.as_deref().unwrap_or_default()),
-      attention_icon_name: cut(self.attention_icon_name.as_deref().unwrap_or_default()),
+      icon_name: cut(self.icon_name.as_deref().unwrap_or_default(), MAX_TEXT),
+      attention_icon_name: cut(
+        self.attention_icon_name.as_deref().unwrap_or_default(),
+        MAX_TEXT,
+      ),
       // A cut path would point to a different directory or D-Bus object.
       icon_theme_path: self
         .icon_theme_path
@@ -857,6 +855,7 @@ impl Properties {
           .tool_tip
           .as_ref()
           .map_or("", |(_, _, title, _)| title.as_str()),
+        MAX_TEXT,
       ),
       item_is_menu: self.item_is_menu.unwrap_or_default(),
       // Some apps name this path for "no menu".

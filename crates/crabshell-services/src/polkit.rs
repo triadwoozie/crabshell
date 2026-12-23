@@ -31,8 +31,8 @@ use zbus::message::{Flags, Type as Kind};
 use zbus::{Connection, Message, OwnedVariant, Variant};
 
 use self::helper::{Helper, Line, Secret};
-use crate::Shared;
 use crate::dbus::{CALL_TIMEOUT, Messages, bus_call, owner_changed, owner_rule, set_changed};
+use crate::{Shared, cut};
 
 const AUTHORITY: &str = "org.freedesktop.PolicyKit1";
 const AUTHORITY_PATH: &str = "/org/freedesktop/PolicyKit1/Authority";
@@ -926,11 +926,6 @@ fn begin_args(call: &Message, id: u64) -> Result<(Begin, Vec<u32>), (&'static st
     },
   };
   Ok((begin, uids))
-}
-
-/// `text`'s first `max` bytes at most, cut at a char boundary.
-fn cut(text: &str, max: usize) -> String {
-  text[..text.floor_char_boundary(max)].to_owned()
 }
 
 /// Who the agent answers for: this login session when `session` names

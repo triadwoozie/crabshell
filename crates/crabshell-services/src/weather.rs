@@ -20,9 +20,9 @@ use jiff::Timestamp;
 use jiff::civil::{Date, DateTime};
 use serde::{Deserialize, Serialize};
 
-use crate::Shared;
 use crate::http::{self, Fetch, Sink};
 use crate::lines::panic_message;
+use crate::{Shared, cut};
 
 /// How often a forecast is fetched again while shown, and how long a
 /// cached one counts as new.
@@ -612,7 +612,7 @@ pub(crate) fn parse_place(body: &str) -> Result<((f64, f64), String), String> {
     Some(country) => format!("{}, {country}", place.name),
     None => place.name,
   };
-  Ok(((place.latitude, place.longitude), cut(name)))
+  Ok(((place.latitude, place.longitude), cut(&name, MAX_PLACE)))
 }
 
 /// Open-Meteo's columns, hourly or daily: a list of times and a list of
@@ -744,7 +744,7 @@ fn read_cache(path: &std::path::Path) -> Option<Cached> {
       current,
       hourly,
       daily,
-      place: file.place.map(cut),
+      place: file.place.map(|place| cut(&place, MAX_PLACE)),
       fetched: Timestamp::from_millisecond(file.fetched).ok(),
       error: None,
     },
@@ -787,12 +787,4 @@ fn write_cache(
   if let Err(error) = written {
     tracing::info!(%error, path = %path.display(), "the weather couldn't be cached");
   }
-}
-
-/// `text` cut to [`MAX_PLACE`] bytes at a character.
-fn cut(mut text: String) -> String {
-  if text.len() > MAX_PLACE {
-    text.truncate(text.floor_char_boundary(MAX_PLACE));
-  }
-  text
 }

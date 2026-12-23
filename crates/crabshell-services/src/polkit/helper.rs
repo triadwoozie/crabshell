@@ -16,10 +16,10 @@ use std::rc::Rc;
 
 use calloop::RegistrationToken;
 
-use super::{MAX_TEXT, cut};
+use super::MAX_TEXT;
 use crate::lines::Lines;
 use crate::unix::{open, send};
-use crate::{Shared, spawn};
+use crate::{Shared, cut, spawn};
 
 /// A response on its way to the helper. It has no `Debug`, so it can't be
 /// logged, and its bytes are zeroed when it goes.

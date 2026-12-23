@@ -15,8 +15,8 @@ use crabshell_ui::Cx;
 use zbus::message::{Flags, Type as Kind};
 use zbus::{Connection, Message, ObjectPath};
 
-use crate::Shared;
 use crate::dbus::{CALL_TIMEOUT, Messages, bus_call, owner_changed, owner_rule, set_changed};
+use crate::{Shared, cut};
 
 const BLUEZ: &str = "org.bluez";
 const MANAGER_PATH: &str = "/org/bluez";
@@ -510,11 +510,6 @@ impl Service {
       }
     });
   }
-}
-
-/// `text`'s first `max` bytes at most, cut at a char boundary.
-fn cut(text: &str, max: usize) -> String {
-  text[..text.floor_char_boundary(max)].to_owned()
 }
 
 fn agent_path() -> ObjectPath<'static> {

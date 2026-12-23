@@ -345,6 +345,12 @@ pub(crate) fn set_changed<T: PartialEq + 'static>(signal: Signal<T>, value: T) {
   }
 }
 
+/// The first `max` bytes of `text` at most, cut at a character, so text
+/// from another program stays small.
+pub(crate) fn cut(text: &str, max: usize) -> String {
+  text[..text.floor_char_boundary(max)].to_owned()
+}
+
 /// Zeroes every byte `bytes` holds room for.
 #[cfg(any(feature = "dbus", feature = "pam"))]
 pub(crate) fn wipe(bytes: &mut Vec<u8>) {
