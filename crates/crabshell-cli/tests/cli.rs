@@ -2598,6 +2598,10 @@ fn a_report_asked_right_after_an_edit_is_for_the_build_after_it() {
   let log = supervised.log();
   assert!(log.contains("(from cache)"), "{log}");
   drop(waiting);
+  // Stopped once the reload is over: a signal just as a shell starts can end
+  // the supervisor without its handler.
+  let limit = Duration::from_secs(20);
+  wait_in_log_times(&supervised, "the old shell ended", 2, limit);
   supervised.signal("-TERM");
   let (code, log) = supervised.wait(Duration::from_secs(5));
   assert_eq!(code, Some(0), "{log}");

@@ -819,3 +819,153 @@ fn bad_tile_bounds_are_logged_without_losing_other_windows() {
   assert_eq!(rects.len(), 1);
   assert_eq!(rects[&12].width, 20.0);
 }
+
+#[test]
+fn ordered_actions_wait_for_each_reply_before_sending_next() {
+  let fake = FakeNiri::new();
+  let (mut shell, niri, _stream) = connect(&fake);
+  let logs = capture_logs(|| {
+    niri.actions([
+      json!({"FocusWindow":{"id":11}}),
+      json!({"CloseOverview":{}}),
+      json!({"FocusWorkspace":{"reference":{"Id":1}}}),
+    ]);
+    // Only the first action may be sent before its reply arrives.
+    let (req1, mut s1) = fake.accept().expect("first action");
+    assert_eq!(req1, "{\"Action\":{\"FocusWindow\":{\"id\":11}}}\n");
+    assert!(
+      fake.accept().is_none(),
+      "second action sent before first replied"
+    );
+
+    s1.write_all(b"{\"Ok\":\"Handled\"}\n").expect("reply 1");
+    drop(s1);
+    shell.settle();
+
+    let (req2, mut s2) = fake.accept().expect("second action");
+    assert_eq!(req2, "{\"Action\":{\"CloseOverview\":{}}}\n");
+    assert!(
+      fake.accept().is_none(),
+      "third action sent before second replied"
+    );
+
+    s2.write_all(b"{\"Ok\":\"Handled\"}\n").expect("reply 2");
+    drop(s2);
+    shell.settle();
+
+    let (req3, mut s3) = fake.accept().expect("third action");
+    assert_eq!(
+      req3,
+      "{\"Action\":{\"FocusWorkspace\":{\"reference\":{\"Id\":1}}}}\n"
+    );
+    s3.write_all(b"{\"Ok\":\"Handled\"}\n").expect("reply 3");
+    drop(s3);
+    shell.settle();
+
+    assert!(fake.accept().is_none());
+  });
+  assert!(!logs.contains("refused"), "{logs}");
+}
+
+#[test]
+fn ordered_actions_stop_on_first_error_and_log_refusal() {
+  let fake = FakeNiri::new();
+  let (mut shell, niri, _stream) = connect(&fake);
+  let logs = capture_logs(|| {
+    niri.actions([
+      json!({"FocusWindow":{"id":999}}),
+      json!({"CloseOverview":{}}),
+    ]);
+    let (req1, mut s1) = fake.accept().expect("first action");
+    assert_eq!(req1, "{\"Action\":{\"FocusWindow\":{\"id\":999}}}\n");
+    s1.write_all(b"{\"Err\":\"no such window\"}\n")
+      .expect("err reply");
+    drop(s1);
+    shell.settle();
+    assert!(
+      fake.accept().is_none(),
+      "second action must not be sent after Err"
+    );
+  });
+  assert!(logs.contains("niri refused an action"), "{logs}");
+  assert!(logs.contains("no such window"), "{logs}");
+  assert!(logs.contains("unsent=1"), "{logs}");
+}
+
+#[test]
+fn a_batch_waits_for_the_whole_reply() {
+  let fake = FakeNiri::new();
+  let (mut shell, niri, _stream) = connect(&fake);
+  niri.actions([json!({ "One": {} }), json!({ "Two": {} })]);
+  let (_, mut stream) = fake.accept().expect("the first action");
+  stream.write_all(b"{\"Ok\":").expect("half a reply");
+  shell.settle();
+  assert!(fake.accept().is_none(), "sent on half a reply");
+  stream.write_all(b"\"Handled\"}\n").expect("the rest");
+  drop(stream);
+  shell.settle();
+  let (request, _stream) = fake.accept().expect("the second action");
+  assert_eq!(request, "{\"Action\":{\"Two\":{}}}\n");
+}
+
+#[test]
+fn a_batch_that_loses_the_socket_says_how_many_are_left() {
+  let fake = FakeNiri::new();
+  let (mut shell, niri, _stream) = connect(&fake);
+  niri.actions((0..4).map(|id| json!({ "FocusWindow": { "id": id } })));
+  let (_, mut stream) = fake.accept().expect("the first action");
+  std::fs::remove_file(fake.dir.join("niri.sock")).expect("the socket's file");
+  let logs = capture_logs(|| {
+    stream
+      .write_all(b"{\"Ok\":\"Handled\"}\n")
+      .expect("a reply");
+    drop(stream);
+    shell.settle();
+  });
+  assert!(logs.contains("can't send niri an action"), "{logs}");
+  assert!(logs.contains("unsent=2"), "{logs}");
+}
+
+#[test]
+fn every_action_of_a_batch_counts_toward_the_64_waiting() {
+  let fake = FakeNiri::new();
+  let (mut shell, niri, _stream) = connect(&fake);
+  let some = |count| std::iter::repeat_with(|| json!({ "One": {} })).take(count);
+
+  // An endless batch is refused rather than read forever.
+  let logs = capture_logs(|| niri.actions(std::iter::repeat_with(|| json!({ "One": {} }))));
+  assert!(logs.contains("64 actions wait for niri"), "{logs}");
+  assert!(fake.accept().is_none(), "part of a refused batch was sent");
+
+  niri.actions(some(MAX_ACTIONS - 1));
+  niri.actions(some(1));
+  let logs = capture_logs(|| niri.actions(some(1)));
+  assert!(logs.contains("64 actions wait for niri"), "{logs}");
+
+  // Room again once one was answered.
+  assert_eq!(fake.actions(r#"{"Ok":"Handled"}"#).len(), 2);
+  shell.settle();
+  let logs = capture_logs(|| niri.actions(some(2)));
+  assert!(logs.is_empty(), "{logs}");
+}
+
+#[test]
+fn ordered_actions_empty_and_oversized_send_nothing() {
+  let fake = FakeNiri::new();
+  let (_shell, niri, _stream) = connect(&fake);
+  niri.actions([]);
+  assert!(fake.accept().is_none());
+
+  let huge = "x".repeat(MAX_REQUEST);
+  let logs = capture_logs(|| {
+    niri.actions([
+      json!({"FocusWindow":{"id":11}}),
+      json!({"Spawn":{"command":[huge]}}),
+    ]);
+  });
+  assert!(logs.contains("over 8 KiB"), "{logs}");
+  assert!(
+    fake.accept().is_none(),
+    "no action may be sent if any exceeds MAX_REQUEST"
+  );
+}

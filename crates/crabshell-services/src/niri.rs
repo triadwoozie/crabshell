@@ -7,7 +7,7 @@
 mod tests;
 
 use std::cell::{RefCell, RefMut};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::io::{ErrorKind, Read};
 use std::net::Shutdown;
 use std::os::fd::AsFd;
@@ -37,8 +37,8 @@ pub(crate) const MAX_LIST: usize = 4096;
 /// The longest action sent, as a JSON line.
 pub(crate) const MAX_REQUEST: usize = 8 * 1024;
 
-/// The most actions waiting for niri's reply; one past it isn't sent, so
-/// a config acting in a loop can't pile up connections.
+/// The most actions waiting for niri's reply or for their turn in a batch;
+/// past it none is taken, so a config acting in a loop can't pile them up.
 pub(crate) const MAX_ACTIONS: usize = 64;
 
 /// One of niri's workspaces, as its IPC describes it.
@@ -168,6 +168,24 @@ impl Niri {
     }
   }
 
+  /// Sends `actions` to niri in order, each once niri has run the one
+  /// before it, without waiting here. Each is JSON as [`action`](Self::action)
+  /// takes, such as focusing a window, then `json!({ "CloseOverview": {} })`.
+  ///
+  /// The first one niri refuses, or that can't be sent, ends the batch, and
+  /// the log says how many were left. niri doesn't refuse an action that has
+  /// nothing to act on, such as `FocusWindow` with the id of a closed window,
+  /// so the batch goes on past it. Other actions may run between two of these.
+  ///
+  /// None is sent if one is over 8 KiB, or if more than 64 actions would
+  /// wait, counting every action here and those sent before.
+  pub fn actions(&self, actions: impl IntoIterator<Item = Value>) {
+    match &self.service {
+      Some(service) => service.actions(actions),
+      None => tracing::warn!("no niri to send an action to"),
+    }
+  }
+
   /// Calls `handler` with every event niri sends, as its JSON, such as
   /// `{"OverviewOpenedOrClosed":{"is_open":true}}`, until the context
   /// `cx.niri()` was called on goes. The lists have taken the event in
@@ -281,6 +299,8 @@ struct Action {
   stream: UnixStream,
   reader: RegistrationToken,
   reply: Vec<u8>,
+  /// The rest of its batch, as JSON lines to send in turn.
+  rest: VecDeque<String>,
 }
 
 /// A config's raw-event handler.
@@ -517,20 +537,40 @@ impl Service {
 
   /// Sends `{"Action": action}` on a connection of its own.
   fn action(self: &Rc<Self>, action: Value) {
+    self.actions(std::iter::once(action));
+  }
+
+  /// Sends `actions` one after another, each on a connection of its own.
+  fn actions(self: &Rc<Self>, actions: impl IntoIterator<Item = Value>) {
+    let mut requests = VecDeque::new();
+    // One past the most that may wait is enough to refuse the batch, however
+    // long it is. The iterator is the config's, so nothing is borrowed yet.
+    for action in actions.into_iter().take(MAX_ACTIONS + 1) {
+      let mut request = serde_json::json!({ "Action": action }).to_string();
+      request.push('\n');
+      if request.len() > MAX_REQUEST {
+        return tracing::warn!("a niri action over 8 KiB is too long to send");
+      }
+      requests.push_back(request);
+    }
+    let mut state = self.state.borrow_mut();
+    let state = state.as_mut().expect("invariant: started by cx.niri()");
+    let waiting: usize = state.actions.iter().map(|sent| 1 + sent.rest.len()).sum();
+    if waiting + requests.len() > MAX_ACTIONS {
+      return tracing::warn!("at most 64 actions wait for niri, so no more are sent");
+    }
+    self.send_next(state, requests);
+  }
+
+  /// Sends the first of `requests` and keeps the rest until niri answers it.
+  fn send_next(self: &Rc<Self>, state: &mut State, mut requests: VecDeque<String>) {
+    let Some(request) = requests.pop_front() else {
+      return;
+    };
     let (Some(path), Some(event_loop)) = (&self.shared.config.niri, self.shared.event_loop())
     else {
       return tracing::warn!("no niri to send an action to");
     };
-    let mut request = serde_json::json!({ "Action": action }).to_string();
-    request.push('\n');
-    if request.len() > MAX_REQUEST {
-      return tracing::warn!("a niri action over 8 KiB is too long to send");
-    }
-    let mut state = self.state.borrow_mut();
-    let state = state.as_mut().expect("invariant: started by cx.niri()");
-    if state.actions.len() >= MAX_ACTIONS {
-      return tracing::warn!("64 actions wait for niri, so this one isn't sent");
-    }
     let opened = open(path).and_then(|mut stream| {
       send(&mut stream, request.as_bytes())?;
       // niri answers, then reads the end and closes.
@@ -540,7 +580,10 @@ impl Service {
     });
     let (stream, fd) = match opened {
       Ok(opened) => opened,
-      Err(error) => return tracing::warn!(%error, "can't send niri an action"),
+      Err(error) => {
+        tracing::warn!(%error, "can't send niri an action");
+        return log_unsent(&requests);
+      }
     };
     let id = state.next_action;
     state.next_action += 1;
@@ -552,12 +595,13 @@ impl Service {
         stream,
         reader,
         reply: Vec::new(),
+        rest: requests,
       });
     }
   }
 
-  /// Reads what came of an action's reply, and logs a refusal once niri
-  /// closed the connection.
+  /// Reads what came of an action's reply. Once niri closed the connection,
+  /// sends the next of its batch, or logs a refusal.
   fn on_reply(self: &Rc<Self>, id: u64) {
     if !self.alive() {
       return self.close();
@@ -584,7 +628,9 @@ impl Service {
     }
     if let Some(why) = failed.or_else(|| refusal(&action.reply)) {
       tracing::warn!(why, "niri refused an action");
+      return log_unsent(&action.rest);
     }
+    self.send_next(state, action.rest);
   }
 
   /// The event stream ended for `why`. niri closes a client that falls
@@ -901,6 +947,13 @@ fn whole_lines(inbox: &mut Vec<u8>) -> Option<Vec<u8>> {
     .split(|&byte| byte == b'\n')
     .any(|line| line.len() > MAX_LINE);
   (!long && inbox.len() <= MAX_LINE).then_some(whole)
+}
+
+/// Logs how many of a batch that ended early weren't sent.
+fn log_unsent(rest: &VecDeque<String>) {
+  if !rest.is_empty() {
+    tracing::warn!(unsent = rest.len(), "the rest of a niri batch isn't sent");
+  }
 }
 
 /// Why niri's `reply` to a request refuses it, or `None` for `Ok`.
