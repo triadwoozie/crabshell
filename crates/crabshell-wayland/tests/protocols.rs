@@ -3037,3 +3037,42 @@ fn a_panel_and_a_capture_take_the_newest_output_of_a_name() {
   assert!(event_loop.platform().window_info(hidden).is_some());
   cx.owner().dispose();
 }
+
+#[test]
+fn the_compositor_hears_what_startup_asks_before_the_first_dispatch() {
+  let (fake, _event_loop) = connect(Globals::default());
+  let (tell, told) = std::sync::mpsc::channel();
+  let deadline = Instant::now() + Duration::from_secs(5);
+  loop {
+    let tell = tell.clone();
+    fake.run(move |state| tell.send(state.outputs_bound()).expect("the test runs"));
+    if told.recv().expect("the fake runs") > 0 {
+      break;
+    }
+    assert!(Instant::now() < deadline, "the output was never bound");
+    std::thread::sleep(Duration::from_millis(5));
+  }
+}
+
+#[test]
+fn a_window_that_cannot_draw_is_tried_once_a_turn_and_draws_again_once_it_can() {
+  let (fake, mut event_loop) = connect(Globals {
+    scale: 2,
+    ..Globals::default()
+  });
+  let cx = Cx::new(Runtime::current().new_owner());
+  let (tint, id) = full_window(&cx, &mut event_loop);
+  // 20,000 pixels at scale 2, and buffers stop at 16,384 a side.
+  let logs = capture_logs(|| {
+    fake.run(|state| state.configure_layer(0, 10_000, 30));
+    wait(&mut event_loop, "the configure", |event_loop| {
+      let info = event_loop.platform().window_info(id);
+      info.expect("the window").size == Some((10_000, 30))
+    });
+  });
+  assert_eq!(logs.matches("too large to draw").count(), 1, "{logs}");
+  fake.run(|state| state.configure_layer(0, 640, 480));
+  tint.set(9);
+  frames(&mut event_loop, id, 1);
+  cx.owner().dispose();
+}

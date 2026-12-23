@@ -285,6 +285,9 @@ pub(crate) struct Surface {
   pub(crate) commits: u64,
   /// The first frame's wait for pictures being decoded, once held.
   pub(crate) held: Option<Hold>,
+  /// Whether the last draw couldn't be made, as with every buffer busy.
+  /// Another in the same turn would fail alike.
+  pub(crate) blocked: bool,
   /// What the last frame reported with `damage_buffer`.
   pub(crate) last_damage: Vec<PixelRect>,
   /// The size of the last buffer committed.
@@ -330,6 +333,7 @@ impl Surface {
       told: None,
       commits: 0,
       held: None,
+      blocked: false,
       last_damage: Vec::new(),
       buffer_size: None,
       namespace: String::new(),
@@ -561,6 +565,7 @@ impl Surface {
     let Some((width, height)) = self.size else {
       return false;
     };
+    self.blocked = true;
     let Some((buffer_width, buffer_height)) = self.frames.scale.buffer_size(width, height) else {
       tracing::warn!(
         width,
@@ -592,6 +597,7 @@ impl Surface {
     let Some(report) = frames.draw(window, renderer, text, canvas, &mut slot.age) else {
       return false;
     };
+    self.blocked = false;
     // A first frame without its pictures would flash: a lock surface's
     // locks the screen, and a wallpaper's shows only its background. A
     // redraw whose evicted picture is decoding again with no fallback holds

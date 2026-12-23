@@ -108,6 +108,9 @@ impl EventLoop {
       inner.handle(),
       inner.get_signal(),
     )?;
+    // The compositor answers while the shell builds its windows. A failed
+    // connection is `dispatch`'s to report.
+    let _ = connection.flush();
     inner
       .handle()
       .insert_source(
@@ -744,11 +747,12 @@ impl Platform {
     if crabshell_ui::animating() || self.images.is_some() {
       return;
     }
-    let mut all_settled = !self.renderer.decoding()
-      && !self
-        .keyboards
-        .iter()
-        .any(|keyboard| keyboard.focus.is_some());
+    // A compositor needn't tell the keyboard left a surface that went.
+    let focused = self.keyboards.iter().any(|keyboard| {
+      let entry = keyboard.focus.and_then(|id| self.windows.get(id));
+      entry.is_some_and(|entry| entry.surface.is_some())
+    });
+    let mut all_settled = !self.renderer.decoding() && !focused;
     for entry in &mut self.windows.entries {
       let Some(surface) = &mut entry.surface else {
         continue;
@@ -1337,6 +1341,7 @@ impl Platform {
       // asks would draw on the GPU without the whole repaint.
       let backend = renderer.set_backend(asked);
       surface.frames.set_renderer(asked, backend);
+      surface.blocked = false;
       if surface.frames.pacing.should_draw(entry.window.has_damage()) {
         let started = Instant::now();
         renderer.set_subpixel_order(resolve_subpixel(*subpixel, entry.output.as_ref(), known));
@@ -1406,7 +1411,8 @@ impl Platform {
           || entry.surface.as_ref().is_some_and(|surface| {
             window.surface_changed()
               || surface.frames.pacing.configured()
-                && (window.needs_layout() || surface.frames.pacing.should_draw(window.has_damage()))
+                && (window.needs_layout()
+                  || !surface.blocked && surface.frames.pacing.should_draw(window.has_damage()))
           })
       })
   }

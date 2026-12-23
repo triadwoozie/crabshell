@@ -373,6 +373,11 @@ impl State {
     layers.nth(index).expect("a panel").clone()
   }
 
+  /// How many times the client bound an output.
+  pub fn outputs_bound(&self) -> usize {
+    self.outputs.len()
+  }
+
   /// Configures the layer surface made `index`th at `width` by `height`,
   /// as a compositor does when another layer's exclusive zone changes.
   pub fn configure_layer(&mut self, index: usize, width: u32, height: u32) {
