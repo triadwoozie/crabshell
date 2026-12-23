@@ -413,12 +413,6 @@ impl Supervisor {
     let now = Instant::now();
     self.policy.started();
     self.told_alone = false;
-    // A child inherits the blocked signals signalfd needs, so they are
-    // unblocked while it starts; one arriving just then ends the
-    // supervisor as if it had no handler.
-    if let Err(error) = self.signals.as_source_mut().remove_signals(&STOP_SIGNALS) {
-      log(&format!("can't unblock signals for the shell: {error}"));
-    }
     self.ending = None;
     let mut command = Command::new(&program);
     // The shell names its state directory after argv[0], so last-good
@@ -434,14 +428,20 @@ impl Supervisor {
     for (name, value) in gpu_env() {
       command.env(name, value);
     }
-    let spawned = command
+    command
       .env(CONTROL, &self.socket)
       .env(
         "GLIBC_TUNABLES",
         tunables(std::env::var_os("GLIBC_TUNABLES")),
       )
-      .stdin(Stdio::null())
-      .spawn();
+      .stdin(Stdio::null());
+    // A child inherits the blocked signals signalfd needs, so they are
+    // unblocked while it starts; one arriving just then ends the
+    // supervisor as if it had no handler, so nothing else belongs in between.
+    if let Err(error) = self.signals.as_source_mut().remove_signals(&STOP_SIGNALS) {
+      log(&format!("can't unblock signals for the shell: {error}"));
+    }
+    let spawned = command.spawn();
     if let Err(error) = self.signals.as_source_mut().add_signals(&STOP_SIGNALS) {
       log(&format!("can't watch for signals again: {error}"));
     }
