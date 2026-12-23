@@ -15,6 +15,7 @@ use crabshell_ui::{Color, Projective, ShaderView};
 use vello::peniko::{Color as PenikoColor, ImageData};
 use vello::{AaConfig, RenderParams, Scene};
 
+use super::scene::{BlurredAt, BlurredKey};
 use super::{IMAGE_RECENT, block_on, preserve_image_atlas};
 use crate::draw::effects::MAX_SHADOW_RADIUS;
 use crate::picture::Ready;
@@ -342,6 +343,17 @@ struct ShadowTarget {
   used: u64,
 }
 
+/// A blurred box the CPU drew.
+struct Blurred {
+  /// The picture and its top-left corner, or `None` for one too large.
+  picture: Option<(Ready, (f64, f64))>,
+  used: u64,
+}
+
+/// How many GPU draws an unused blurred box stays: few, as one whose size is
+/// animated is a new one every draw, and a panel's takes several MB.
+const BLURRED_RECENT: u64 = 4;
+
 /// Manages custom WGSL pipelines, offscreen targets registered with Vello,
 /// 3D projective warp targets, and uploaded input textures (`tex0` / `tex1`).
 /// Allocates nothing until the first `ShaderEffect` or 3D widget draws.
@@ -356,6 +368,7 @@ pub(super) struct ShaderEngine {
   proj_targets: HashMap<u64, ProjectiveTarget>,
   shadow_pipeline: Option<ShadowPipeline>,
   shadow_targets: HashMap<u64, ShadowTarget>,
+  blurred: HashMap<BlurredKey, Blurred>,
   frame: u64,
 }
 
@@ -1013,7 +1026,14 @@ impl ShaderEngine {
     !(self.targets.is_empty()
       && self.proj_targets.is_empty()
       && self.shadow_targets.is_empty()
-      && self.inputs.is_empty())
+      && self.inputs.is_empty()
+      && self.blurred.is_empty())
+  }
+
+  /// How many blurred boxes it holds, for tests.
+  #[cfg(test)]
+  pub(super) fn blurred_boxes(&self) -> usize {
+    self.blurred.len()
   }
 
   /// Frees what no draw since `keep_since` used.
@@ -1052,6 +1072,23 @@ impl ShaderEngine {
       }
     }
     self.inputs.retain(|_, tex| tex.used >= keep_since);
+    let keep_since = keep_since.max(self.frame.saturating_sub(BLURRED_RECENT));
+    self.blurred.retain(|_, blurred| blurred.used >= keep_since);
+  }
+
+  /// The blurred box `at` names and where it goes, drawn unless a recent
+  /// frame drew it.
+  pub(super) fn blurred_box(&mut self, at: BlurredAt) -> Option<(&Ready, (f64, f64))> {
+    let BlurredAt { key, by } = at;
+    let blurred = self.blurred.entry(key).or_insert_with_key(|key| Blurred {
+      picture: key
+        .draw()
+        .map(|(pixmap, x, y)| (Ready::from(pixmap), (f64::from(x), f64::from(y)))),
+      used: 0,
+    });
+    blurred.used = self.frame;
+    let (picture, (x, y)) = blurred.picture.as_ref()?;
+    Some((picture, (x + by.0, y + by.1)))
   }
 
   /// Uploads `pixmap` (unpremultiplied to straight RGBA) into a cached `wgpu`

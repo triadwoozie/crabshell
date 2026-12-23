@@ -188,13 +188,13 @@ pub(super) fn blend_subpixel_mask(
 ///
 /// cosmic-text doesn't re-export swash's `Source`, and swash isn't a
 /// dependency of this crate, so the variant is read from its name.
-pub(super) fn is_color_outline(image: &SwashImage) -> bool {
+pub(crate) fn is_color_outline(image: &SwashImage) -> bool {
   format!("{:?}", image.source).starts_with("ColorOutline")
 }
 
 /// Blends a color glyph's RGBA pixels at `opacity` out of 255. `rgba` says
 /// whether they are premultiplied already.
-pub(super) fn blend_rgba(
+pub(crate) fn blend_rgba(
   pixmap: &mut PixmapMut<'_>,
   left: i32,
   top: i32,

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fixed shader pictures and faded emoji in `crabshell-render` with the `gpu` feature. `ShaderEffect::image` and `image2` now take every format an `Image` does; a JPEG, WebP or GIF used to draw nothing. Emoji now fade with their text's color. A shadow behind corners of different radii is also cheaper: the CPU draws it once while it is shown, not again each frame.
 - A change to a signal that many bindings read, such as a theme color, is cheaper in `crabshell-reactive`: with 1,000 memos and effects on one signal it takes about 0.4 ms instead of 2.4 ms. Disposing many of its readers is faster too.
 - Added seven Cargo features to `crabshell`, all on by default: `audio`, `dbus`, `pam`, `svg`, `webp`, `gif` and `jpeg`. A config that sets `default-features = false` and names only what it uses builds as few as 112 crates instead of 156, and links libpulse or libpam only with `audio` or `pam`. If your config already set `default-features = false`, which did nothing until now, name the features you use or remove it. `tracing` no longer builds its attribute macros, which nothing used.
 - Scrolling and moving the caret past a lot of text is about twice as fast in `crabshell-ui`: a text keeps its size until it is shaped again or gets another width, instead of adding its lines up each frame.

@@ -22,7 +22,7 @@ use crate::theme::IconLookup;
 mod blend;
 pub(crate) mod canvas;
 pub(crate) mod effects;
-mod glyphs;
+pub(crate) mod glyphs;
 mod gradient;
 mod kept;
 mod painter;
@@ -315,6 +315,12 @@ impl Renderer {
   #[cfg(all(test, feature = "gpu"))]
   pub(crate) fn gpu_holds_targets(&self) -> bool {
     self.gpu.as_ref().is_some_and(|gpu| gpu.holds_targets())
+  }
+
+  /// How many blurred boxes the GPU renderer keeps, for tests.
+  #[cfg(all(test, feature = "gpu"))]
+  pub(crate) fn gpu_blurred_boxes(&self) -> usize {
+    self.gpu.as_ref().map_or(0, |gpu| gpu.blurred_boxes())
   }
 
   /// Whether the GPU device is open.

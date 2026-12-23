@@ -1002,7 +1002,9 @@ cx.lazy_window(
           <code>color</code>, <code>color2</code>) and optional
           <code>tex0</code> / <code>tex1</code> textures bound with
           <code>image</code> and <code>image2</code>. Both take a value or a
-          closure of <code>Option&lt;IconSource&gt;</code>.
+          closure of <code>Option&lt;IconSource&gt;</code>, in any format an
+          <code>Image</code> shows, and stretch the picture to the shader's box.
+          Before Crabshell 1.4.0 only PNG and SVG files worked.
         </p>
         <div class="warn">
           <p class="callout-title">Animated shaders redraw every frame</p>

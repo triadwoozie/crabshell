@@ -314,7 +314,8 @@ impl ShaderEffect {
     self
   }
 
-  /// Optional image bound to `tex0` in WGSL.
+  /// Optional image bound to `tex0` in WGSL, in any format an `Image` shows,
+  /// stretched to the box.
   pub fn image(mut self, source: impl IntoProp<Option<IconSource>>) -> ShaderEffect {
     self.props.image = Some(source.into_prop());
     self

@@ -4,6 +4,8 @@
 use std::f64::consts::TAU;
 use std::path::Path;
 
+use cosmic_text::skrifa::FontRef;
+use cosmic_text::skrifa::raw::TableProvider;
 use cosmic_text::{CacheKeyFlags, FontSystem, LayoutGlyph, SwashCache, SwashContent};
 use crabshell_ui::{
   Affine as UiAffine, CanvasOp, CanvasView, Cap, CaptureView, Color, Content, Fit, Gradient,
@@ -845,13 +847,15 @@ impl Encoder<'_, '_> {
         f64::from(corners[0]),
         sigma,
       );
-    } else if let Some((pixmap, ox, oy)) =
-      raster_blurred_box(shape, corners, sigma as f32, shadow.color, false)
+    } else if let Some((blurred, at)) =
+      self
+        .shaders
+        .engine
+        .blurred_box(BlurredAt::new(shape, corners, sigma, shadow.color, false))
     {
-      let img = Ready::from(pixmap).image();
       self.scene.draw_image(
-        &ImageBrush::new(img),
-        self.transform * Affine::translate((f64::from(ox), f64::from(oy))),
+        &ImageBrush::new(blurred.image()),
+        self.transform * Affine::translate(at),
       );
     }
     if shadow.cut_out {
@@ -960,9 +964,13 @@ impl Encoder<'_, '_> {
         sigma,
         true,
       );
-    } else if let Some((pixmap, x, y)) =
-      raster_blurred_box(hole, hole_corners, sigma as f32, shadow.color, true)
-    {
+    } else if let Some((blurred, at)) = self.shaders.engine.blurred_box(BlurredAt::new(
+      hole,
+      hole_corners,
+      sigma,
+      shadow.color,
+      true,
+    )) {
       self.scene.push_layer(
         Fill::NonZero,
         BlendMode::default(),
@@ -970,10 +978,9 @@ impl Encoder<'_, '_> {
         self.transform,
         &inside_path,
       );
-      let img = Ready::from(pixmap).image();
       self.scene.draw_image(
-        &ImageBrush::new(img),
-        self.transform * Affine::translate((f64::from(x), f64::from(y))),
+        &ImageBrush::new(blurred.image()),
+        self.transform * Affine::translate(at),
       );
       self.scene.pop_layer();
     }
@@ -1213,10 +1220,6 @@ impl Encoder<'_, '_> {
     if !ShaderEngine::supports_size((width, height)) {
       return;
     }
-    let side = width.max(height).max(1);
-    let logical_size = shader.rect.width.max(shader.rect.height).round().max(1.0) as u32;
-    let theme_scale = self.scale.ceil().max(1.0) as u32;
-    let sizes = (side, logical_size, theme_scale);
     let input0 = shader.capture.as_ref().and_then(|capture| {
       let pixels = self.icons.capture(
         capture,
@@ -1234,11 +1237,11 @@ impl Encoder<'_, '_> {
     let input0 = input0.or_else(|| {
       shader
         .image
-        .and_then(|source| self.shader_image(source, sizes))
+        .and_then(|source| self.shader_image(source, (width, height)))
     });
     let input1 = shader
       .image2
-      .and_then(|source| self.shader_image(source, sizes));
+      .and_then(|source| self.shader_image(source, (width, height)));
     let Some(image) = self.shaders.engine.render(
       self.shaders.device,
       self.shaders.queue,
@@ -1263,9 +1266,9 @@ impl Encoder<'_, '_> {
   fn shader_image(
     &mut self,
     source: &crabshell_ui::IconSource,
-    sizes: (u32, u32, u32),
+    box_size: (u32, u32),
   ) -> Option<wgpu::TextureView> {
-    let pixmap = self.icons.get(source, sizes, None)?;
+    let pixmap = self.icons.shader_input(source, box_size, self.scale)?;
     Some(
       self
         .shaders
@@ -1540,7 +1543,32 @@ impl Encoder<'_, '_> {
             .cache_key_flags
             .contains(CacheKeyFlags::FAKE_ITALIC)
             .then(|| Affine::new([1.0, 0.0, 14.0_f64.to_radians().tan(), 1.0, 0.0, 0.0]));
-          let peniko_color = to_peniko_color(color);
+          // An emoji keeps its own colors and takes only the alpha. Vello
+          // gives a bitmap the brush's alpha, not its color's, and a glyph
+          // of color layers none, so those fade as one layer.
+          let opaque = to_peniko_color(Color { a: 255, ..color });
+          let alpha = f32::from(color.a) / 255.0;
+          let layered = alpha < 1.0
+            && FontRef::from_index(font_data.data.as_ref(), font_data.index)
+              .is_ok_and(|font| font.colr().is_ok());
+          if layered {
+            let em = f64::from(first.font_size * scale);
+            let last = &batch[batch.len() - 1];
+            let (from, to) = (
+              first.x.min(last.x),
+              (first.x + first.w).max(last.x + last.w),
+            );
+            let around = KurboRect::new(
+              f64::from(origin_x + from * scale) - em,
+              f64::from(baseline) - 2.0 * em,
+              f64::from(origin_x + to * scale) + em,
+              f64::from(baseline) + em,
+            );
+            let blend = BlendMode::default();
+            self
+              .scene
+              .push_layer(Fill::NonZero, blend, alpha, self.transform, &around);
+          }
           let bold = synthetic_bold(first) * scale;
           // Synthetic bold draws the glyphs again, shifted right by the
           // width it adds, as the CPU's outlines grow to the right.
@@ -1559,8 +1587,12 @@ impl Encoder<'_, '_> {
               .hint(text.hinting() == crabshell_ui::TextHinting::Normal)
               .transform(self.transform)
               .glyph_transform(skew)
-              .brush(peniko_color)
+              .brush(opaque)
+              .brush_alpha(if layered { 1.0 } else { alpha })
               .draw(Fill::NonZero, vello_glyphs);
+          }
+          if layered {
+            self.scene.pop_layer();
           }
         } else {
           // Fallback through SwashCache if font bytes can't be obtained directly.
@@ -1624,9 +1656,16 @@ impl Encoder<'_, '_> {
         }
       }
       SwashContent::Color => {
-        if image.data.len() == pixmap.data().len() {
-          pixmap.data_mut().copy_from_slice(&image.data);
-        }
+        let premultiplied = draw::glyphs::is_color_outline(image);
+        draw::glyphs::blend_rgba(
+          &mut pixmap.as_mut(),
+          0,
+          0,
+          w,
+          h,
+          (&image.data, premultiplied),
+          color.a,
+        );
       }
       SwashContent::SubpixelMask => return,
     }
@@ -2107,6 +2146,61 @@ fn draw_image_transition(
       let img = to.image();
       scene.draw_image(&ImageBrush::new(img), at);
     }
+  }
+}
+
+/// A blurred box whose corners differ, which vello can't draw: its place
+/// within its first pixel, as `f64` bits, and how it looks. A box that
+/// moves by whole pixels keeps its key.
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub(super) struct BlurredKey {
+  sides: [u64; 4],
+  corners: [u32; 4],
+  sigma: u32,
+  color: Color,
+  invert: bool,
+}
+
+/// A [`BlurredKey`] and the whole pixels it is moved by.
+pub(super) struct BlurredAt {
+  pub(super) key: BlurredKey,
+  pub(super) by: (f64, f64),
+}
+
+impl BlurredAt {
+  fn new(shape: KurboRect, corners: Corners, sigma: f64, color: Color, invert: bool) -> BlurredAt {
+    let by = (shape.x0.floor(), shape.y0.floor());
+    let sides = [
+      shape.x0 - by.0,
+      shape.y0 - by.1,
+      shape.x1 - by.0,
+      shape.y1 - by.1,
+    ];
+    BlurredAt {
+      key: BlurredKey {
+        sides: sides.map(f64::to_bits),
+        corners: corners.map(f32::to_bits),
+        sigma: (sigma as f32).to_bits(),
+        color,
+        invert,
+      },
+      by,
+    }
+  }
+}
+
+impl BlurredKey {
+  /// Draws it on the CPU, with the analytic [`BlurredBox`]. Returns its
+  /// top-left corner too.
+  pub(super) fn draw(&self) -> Option<(Pixmap, i32, i32)> {
+    let [x0, y0, x1, y1] = self.sides.map(f64::from_bits);
+    raster_blurred_box(
+      KurboRect::new(x0, y0, x1, y1),
+      self.corners.map(f32::from_bits),
+      f32::from_bits(self.sigma),
+      self.color,
+      self.invert,
+    )
   }
 }
 

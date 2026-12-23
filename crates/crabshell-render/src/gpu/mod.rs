@@ -245,6 +245,12 @@ impl GpuRenderer {
     self.target.is_some() || self.shaders.holds_targets()
   }
 
+  /// How many blurred boxes it keeps, for tests.
+  #[cfg(test)]
+  pub(crate) fn blurred_boxes(&self) -> usize {
+    self.shaders.blurred_boxes()
+  }
+
   /// Draws `view`'s dirty area into `pixels` and returns the areas to report
   /// with `wl_surface.damage_buffer`.
   #[allow(clippy::too_many_arguments)]

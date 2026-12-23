@@ -896,6 +896,94 @@ mod accelerated {
     assert!(logs.contains("invalid capture pixels"), "{logs}");
   }
 
+  /// A photo is no icon: any format an `Image` shows, stretched to the box.
+  #[test]
+  fn gpu_shader_images_load_as_an_image_does() {
+    use crabshell_ui::{IconSource, ShaderEffect};
+
+    let mut gpu = gpu_scene();
+    for name in ["stripes.jpg", "stripes.png"] {
+      let build = |shader: bool| {
+        let style = Style::new().width(96.0).height(48.0);
+        let source = IconSource::File(super::super::fixture(name));
+        let panel = PanelWindow::new(&Output::new("DP-1"));
+        match shader {
+          true => panel.child(
+            ShaderEffect::new(
+              "fn shade(uv: vec2<f32>) -> vec4<f32> { return textureSample(tex0, samp, uv); }",
+            )
+            .image(Some(source))
+            .style(style),
+          ),
+          false => panel.child(
+            crabshell_ui::Image::from_source(source)
+              .width(96)
+              .height(48)
+              .fit(crabshell_ui::Fit::Fill),
+          ),
+        }
+      };
+      let (shader, image) = (
+        gpu.window(build(true), 96.0, 48.0),
+        gpu.window(build(false), 96.0, 48.0),
+      );
+      let (shader, image) = (gpu.full(&shader, 1.0), gpu.full(&image, 1.0));
+      for (x, y) in [(3, 3), (48, 24), (90, 5), (20, 44)] {
+        let (got, want) = (shader.pixel(x, y), image.pixel(x, y));
+        assert!(want[3] > 0, "{name} is blank at {x},{y}");
+        assert!(
+          close(got, want, 3),
+          "{name} at {x},{y}: {got:?}, not {want:?}"
+        );
+      }
+    }
+  }
+
+  #[test]
+  fn gpu_emoji_fade_with_the_texts_color() {
+    let mut gpu = gpu_scene();
+    let mut cpu = Scene::new();
+    // A bitmap, and a glyph of color layers.
+    let glyphs = [
+      ("Noto Color Emoji", "\u{1F600}"),
+      ("Noto Znamenny Musical Notation", "\u{1CF01}"),
+    ];
+    for ((family, glyph), alpha) in glyphs.into_iter().flat_map(|g| [(g, 255), (g, 128)]) {
+      // Room for a combining mark, which hangs left.
+      let build = || {
+        let color = Color::rgba(0, 0, 255, alpha);
+        let font = crabshell_ui::Font::new(family, 48.0);
+        PanelWindow::new(&Output::new("DP-1")).child(
+          Row::new()
+            .padding(20, 40)
+            .child(Text::new(glyph).style(Style::new().font(font).color(color))),
+        )
+      };
+      let on_gpu = gpu.window(build(), 160.0, 100.0);
+      let on_cpu = cpu.window(build(), 160.0, 100.0);
+      // The two smooth edges differently, so all the ink is compared, by
+      // channel, and how solid it gets.
+      let ink = |buffer: Buffer| {
+        let pixels = (0..100).flat_map(|y| (0..160).map(move |x| (x, y)));
+        pixels.fold(([0_u32; 4], 0), |(sums, most), (x, y)| {
+          let pixel = buffer.pixel(x, y);
+          let sums = std::array::from_fn(|at| sums[at] + u32::from(pixel[at]));
+          (sums, most.max(pixel[3]))
+        })
+      };
+      let (got, solid) = ink(gpu.full(&on_gpu, 1.0));
+      let (want, _) = ink(cpu.full(&on_cpu, 1.0));
+      assert!(want[3] > 1_000, "{family}: no glyph drawn");
+      assert!(solid.abs_diff(alpha) <= 2, "{family}: {solid} for {alpha}");
+      for (got, want) in got.into_iter().zip(want) {
+        assert!(
+          got.abs_diff(want) <= want / 20 + 2_000,
+          "{family} at {alpha}: {got}, not {want}"
+        );
+      }
+    }
+  }
+
   #[test]
   fn gpu_shader_capture_rescales_shared_pixels_when_the_source_changes_shape() {
     use crabshell_ui::{CaptureFrame, ShaderEffect};
@@ -1169,6 +1257,56 @@ mod accelerated {
     gpu.renderer.trim_idle_images();
     assert!(!gpu.renderer.gpu_holds_targets());
     assert_eq!(gpu.full(&window, 1.0).pixels, first.pixels);
+  }
+
+  /// Vello can't blur a box whose corners differ, so the CPU does, once.
+  #[test]
+  fn gpu_shadows_of_uneven_corners_are_drawn_once_and_only_while_shown() {
+    let card = |inset: bool, left: f32, height: f32| {
+      let shadow = Shadow::new(0.0, 4.0, 12.0, Color::rgb(0, 0, 0));
+      let style = Style::new()
+        .left(left)
+        .top(30.0)
+        .width(60.0)
+        .height(height)
+        .radii(4.0, 20.0, 0.0, 12.0)
+        .shadow(if inset { shadow.inset() } else { shadow });
+      PanelWindow::new(&Output::new("DP-1"))
+        .style(Style::new().background(Color::rgb(0xff, 0xff, 0xff)))
+        .child(
+          Stack::new()
+            .style(Style::new().width(120.0).height(100.0))
+            .child(Row::new().style(style)),
+        )
+    };
+    let mut gpu = gpu_scene();
+    let mut cpu = Scene::new();
+    for inset in [false, true] {
+      gpu.renderer.trim_idle_images();
+      for left in [30.0, 37.0, 30.0] {
+        let window = gpu.window(card(inset, left, 40.0), 120.0, 100.0);
+        let got = gpu.full(&window, 1.0);
+        assert_eq!(gpu.renderer.gpu_blurred_boxes(), 1, "{inset} {left}");
+        let window = cpu.window(card(inset, left, 40.0), 120.0, 100.0);
+        let want = cpu.full(&window, 1.0);
+        for at in [(60, 72), (60, 50), (28, 50), (40, 36), (88, 33), (60, 32)] {
+          let (got, want) = (got.pixel(at.0, at.1), want.pixel(at.0, at.1));
+          assert!(
+            close(got, want, 4),
+            "{inset} {left} {at:?}: {got:?}, not {want:?}"
+          );
+        }
+      }
+    }
+
+    // One that grows is another picture each time.
+    for step in 0..20 {
+      let window = gpu.window(card(false, 30.0, 20.0 + step as f32), 120.0, 100.0);
+      gpu.full(&window, 1.0);
+    }
+    assert!(gpu.renderer.gpu_blurred_boxes() <= 5);
+    gpu.renderer.trim_idle_images();
+    assert_eq!(gpu.renderer.gpu_blurred_boxes(), 0);
   }
 
   #[test]

@@ -935,17 +935,7 @@ impl Icons {
   /// is logged once per path, so a box that changes size logs once.
   pub(crate) fn mask(&mut self, path: &Path, size: (u32, u32), scale: f32) -> Option<&Ready> {
     let source = IconSource::File(path.to_owned());
-    let image = ImageView {
-      id: u64::MAX,
-      source: &source,
-      rect: crabshell_ui::Rect::default(),
-      fit: Fit::Fill,
-      filters: ImageFilters::default(),
-      playing: false,
-      transition: ImageTransition::None,
-      leaving: None,
-      preload: false,
-    };
+    let image = still(&source);
     let log = !self.failed_masks.contains(path);
     let key = self.load(&source, &image, size, scale, log, None);
     self.masked.insert(key.clone(), self.frame);
@@ -960,6 +950,27 @@ impl Icons {
       self.failed_masks.insert(path.to_owned());
       return None;
     }
+    frame(&self.cache, &key, 0)
+  }
+
+  /// What a shader samples as `source`: an icon theme's icon, or any
+  /// picture an `Image` shows, stretched to the shader's box of `size`.
+  #[cfg(feature = "gpu")]
+  pub(crate) fn shader_input(
+    &mut self,
+    source: &IconSource,
+    size: (u32, u32),
+    scale: f32,
+  ) -> Option<&Ready> {
+    if let IconSource::Name(_) = source {
+      let side = size.0.max(size.1);
+      let logical = (side as f32 / scale).round().max(1.0) as u32;
+      return self.get(source, (side, logical, scale.ceil().max(1.0) as u32), None);
+    }
+    // shortcut: a large photo decodes on the loop's thread the first time;
+    // give the shader a waiter as images have if that is seen to stall.
+    let key = self.load(source, &still(source), size, scale, true, None);
+    self.cache.get_mut(&key)?.used = self.frame;
     frame(&self.cache, &key, 0)
   }
 
@@ -1862,6 +1873,21 @@ fn describe(source: &IconSource) -> String {
     IconSource::Pixels(pixels) => format!("{}x{} pixels", pixels.width, pixels.height),
     IconSource::Bytes(data) => format!("{} bytes", data.len()),
     _ => String::from("icon"),
+  }
+}
+
+/// `source` stretched to its box, unfiltered and paused on its first frame.
+fn still(source: &IconSource) -> ImageView<'_> {
+  ImageView {
+    id: u64::MAX,
+    source,
+    rect: crabshell_ui::Rect::default(),
+    fit: Fit::Fill,
+    filters: ImageFilters::default(),
+    playing: false,
+    transition: ImageTransition::None,
+    leaving: None,
+    preload: false,
   }
 }
 
