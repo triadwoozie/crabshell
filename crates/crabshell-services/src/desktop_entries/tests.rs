@@ -64,6 +64,20 @@ fn write(dir: &Path, relative: &str, text: &str) {
   std::fs::write(&path, text).expect("a desktop file");
 }
 
+/// Like [`write`], but made by a `cp` of its own, so its last close isn't
+/// heard later: see [`Writer`](crate::testing::Writer).
+fn write_apart(dir: &Path, relative: &str, text: &str) {
+  let made = TempDir::new();
+  write(made.path(), "file", text);
+  let path = dir.join(relative);
+  std::fs::create_dir_all(path.parent().expect("a file in a directory")).expect("its directory");
+  let copied = std::process::Command::new("cp")
+    .arg(made.path().join("file"))
+    .arg(path)
+    .status();
+  assert!(copied.expect("cp runs").success());
+}
+
 /// An application named `name` that runs `exec`, and `extra` keys.
 fn app(name: &str, exec: &str, extra: &str) -> String {
   format!("[Desktop Entry]\nType=Application\nName={name}\nExec={exec}\n{extra}\n")
@@ -262,8 +276,8 @@ fn an_idle_list_wakes_nothing() {
 fn a_file_written_in_place_beside_the_entries_reads_nothing() {
   use std::io::Write;
   let dirs = Dirs::new();
-  write(&dirs.user(), "a.desktop", &app("A", "a", ""));
-  write(&dirs.user(), "mimeapps.list", "");
+  write_apart(&dirs.user(), "a.desktop", &app("A", "a", ""));
+  write_apart(&dirs.user(), "mimeapps.list", "");
   let (mut shell, entries) = shell(dirs.sources());
   run(&mut shell, 50);
   assert_eq!(ids(&entries), ["a"]);
@@ -611,7 +625,7 @@ fn a_link_on_the_way_to_a_root_swapped_for_another_reads_again() {
   // the middle one swapped for a new generation.
   let dirs = Dirs::new();
   let base = dirs.0.path();
-  write(
+  write_apart(
     &base.join("store/one"),
     "applications/x.desktop",
     &app("X", "x", ""),
