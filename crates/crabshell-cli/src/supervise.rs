@@ -610,10 +610,10 @@ impl Supervisor {
     if let Some(watcher) = &mut self.watcher {
       watcher.built();
     }
-    log_build(running.started, false);
     if self.stopping {
       return;
     }
+    log_build(running.started, false);
     // Only the first build and one for `crabshell use` go into `bins/` at
     // once; a live edit's stays out until `healthy` or the next `use`, so
     // editing one theme never evicts other switched themes.

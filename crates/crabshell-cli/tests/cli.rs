@@ -2552,15 +2552,22 @@ fn a_crash_and_a_stop_during_a_rebuild_dont_wait_for_it() {
   let home = Home::new("crash-while-rebuilding");
   // Longer than a busy machine takes to restart the shell.
   let (supervised, first) = during_a_slow_rebuild(&home, 30);
-  let killed = Command::new("kill")
-    .args(["-KILL", &first.to_string()])
-    .status();
-  assert!(killed.expect("kill runs").success());
+  let kill = |signal: &str, pid: u32| {
+    let sent = Command::new("kill")
+      .args([signal, &pid.to_string()])
+      .status();
+    assert!(sent.expect("kill runs").success());
+  };
+  kill("-KILL", first);
   let starts = home.wait_for_starts(2, Duration::from_secs(60));
   assert_eq!(starts.len(), 2, "{starts:?}");
   let built = "the build took";
   assert_eq!(supervised.log().matches(built).count(), 1, "still building");
+  // A paused shell acts on SIGTERM late, so cargo ends before it.
+  kill("-STOP", starts[1].1);
   supervised.signal("-TERM");
+  std::thread::sleep(Duration::from_millis(500));
+  kill("-CONT", starts[1].1);
   let (code, log) = supervised.wait(Duration::from_secs(2));
   assert_eq!(code, Some(0), "{log}");
   assert_eq!(log.matches(built).count(), 1, "stopped mid-build: {log}");
