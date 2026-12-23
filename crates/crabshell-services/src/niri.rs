@@ -7,7 +7,7 @@
 mod tests;
 
 use std::cell::{RefCell, RefMut};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::io::{ErrorKind, Read};
 use std::net::Shutdown;
 use std::os::fd::AsFd;
@@ -168,6 +168,19 @@ impl Niri {
     }
   }
 
+  /// Sends `actions` to niri one at a time, waiting for each reply before
+  /// sending the next, without blocking the main thread. Stops at the
+  /// first refusal or socket error and logs it.
+  ///
+  /// Nothing is sent if `actions` is empty, any action is over 8 KiB, or
+  /// 64 actions or batches are already waiting for a reply.
+  pub fn actions(&self, actions: impl IntoIterator<Item = Value>) {
+    match &self.service {
+      Some(service) => service.actions(actions),
+      None => tracing::warn!("no niri to send an action to"),
+    }
+  }
+
   /// Calls `handler` with every event niri sends, as its JSON, such as
   /// `{"OverviewOpenedOrClosed":{"is_open":true}}`, until the context
   /// `cx.niri()` was called on goes. The lists have taken the event in
@@ -281,6 +294,9 @@ struct Action {
   stream: UnixStream,
   reader: RegistrationToken,
   reply: Vec<u8>,
+  /// Remaining serialized requests to send strictly in order after this
+  /// one receives an `Ok` reply.
+  pending: VecDeque<String>,
 }
 
 /// A config's raw-event handler.
@@ -517,28 +533,35 @@ impl Service {
 
   /// Sends `{"Action": action}` on a connection of its own.
   fn action(self: &Rc<Self>, action: Value) {
+    self.actions(std::iter::once(action));
+  }
+
+  /// Sends a sequence of `{"Action": action}` requests strictly in order,
+  /// waiting for each socket reply before opening the connection for the
+  /// next. Stops immediately on the first refusal or socket error.
+  fn actions(self: &Rc<Self>, actions: impl IntoIterator<Item = Value>) {
     let (Some(path), Some(event_loop)) = (&self.shared.config.niri, self.shared.event_loop())
     else {
       return tracing::warn!("no niri to send an action to");
     };
-    let mut request = serde_json::json!({ "Action": action }).to_string();
-    request.push('\n');
-    if request.len() > MAX_REQUEST {
-      return tracing::warn!("a niri action over 8 KiB is too long to send");
+    let mut requests = VecDeque::new();
+    for action in actions {
+      let mut request = serde_json::json!({ "Action": action }).to_string();
+      request.push('\n');
+      if request.len() > MAX_REQUEST {
+        return tracing::warn!("a niri action over 8 KiB is too long to send");
+      }
+      requests.push_back(request);
     }
+    let Some(first) = requests.pop_front() else {
+      return;
+    };
     let mut state = self.state.borrow_mut();
     let state = state.as_mut().expect("invariant: started by cx.niri()");
     if state.actions.len() >= MAX_ACTIONS {
       return tracing::warn!("64 actions wait for niri, so this one isn't sent");
     }
-    let opened = open(path).and_then(|mut stream| {
-      send(&mut stream, request.as_bytes())?;
-      // niri answers, then reads the end and closes.
-      stream.shutdown(Shutdown::Write)?;
-      let fd = stream.as_fd().try_clone_to_owned()?;
-      Ok((stream, fd))
-    });
-    let (stream, fd) = match opened {
+    let (stream, fd) = match send_request(path, &first) {
       Ok(opened) => opened,
       Err(error) => return tracing::warn!(%error, "can't send niri an action"),
     };
@@ -552,12 +575,14 @@ impl Service {
         stream,
         reader,
         reply: Vec::new(),
+        pending: requests,
       });
     }
   }
 
-  /// Reads what came of an action's reply, and logs a refusal once niri
-  /// closed the connection.
+  /// Reads what came of an action's reply, logs a refusal once niri
+  /// closed the connection, or dispatches the next request in an ordered
+  /// batch after an `Ok` reply.
   fn on_reply(self: &Rc<Self>, id: u64) {
     if !self.alive() {
       return self.close();
@@ -578,12 +603,35 @@ impl Service {
       }
       Err(error) => Some(error.to_string()),
     };
-    let action = state.actions.remove(at);
+    let mut action = state.actions.remove(at);
     if let Some(event_loop) = self.shared.event_loop() {
       event_loop.remove(action.reader);
     }
     if let Some(why) = failed.or_else(|| refusal(&action.reply)) {
       tracing::warn!(why, "niri refused an action");
+      return;
+    }
+    let Some(next) = action.pending.pop_front() else {
+      return;
+    };
+    let (Some(path), Some(event_loop)) = (&self.shared.config.niri, self.shared.event_loop())
+    else {
+      return tracing::warn!("no niri to send an action to");
+    };
+    let (stream, fd) = match send_request(path, &next) {
+      Ok(opened) => opened,
+      Err(error) => return tracing::warn!(%error, "can't send niri an action"),
+    };
+    let service = Rc::clone(self);
+    let read = Box::new(move || service.on_reply(id));
+    if let Some(reader) = event_loop.insert_fd(fd, Interest::READ, read) {
+      state.actions.push(Action {
+        id,
+        stream,
+        reader,
+        reply: Vec::new(),
+        pending: action.pending,
+      });
     }
   }
 
@@ -901,6 +949,17 @@ fn whole_lines(inbox: &mut Vec<u8>) -> Option<Vec<u8>> {
     .split(|&byte| byte == b'\n')
     .any(|line| line.len() > MAX_LINE);
   (!long && inbox.len() <= MAX_LINE).then_some(whole)
+}
+
+/// Opens `path`, sends `request`, shuts down the write half, and clones
+/// the fd for the event loop.
+fn send_request(path: &Path, request: &str) -> std::io::Result<(UnixStream, std::os::fd::OwnedFd)> {
+  let mut stream = open(path)?;
+  send(&mut stream, request.as_bytes())?;
+  // niri answers, then reads the end and closes.
+  stream.shutdown(Shutdown::Write)?;
+  let fd = stream.as_fd().try_clone_to_owned()?;
+  Ok((stream, fd))
 }
 
 /// Why niri's `reply` to a request refuses it, or `None` for `Ok`.
