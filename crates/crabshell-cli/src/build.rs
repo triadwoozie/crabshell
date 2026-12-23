@@ -1,6 +1,7 @@
 //! Building the config with cargo, and finding the shell it made.
 
 use std::ffi::OsString;
+use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -110,10 +111,17 @@ pub(crate) struct Report {
 /// exists, and stores a new build in `bins/` when `store_cache` is true.
 /// Cargo's progress goes to stderr as it runs, the compiler's messages once
 /// it ends. An error is one line, short enough for a notification.
-pub(crate) fn build(config: &Path, target: &Path, store_cache: bool) -> Result<Built, String> {
+/// `compiling` is called at cargo's first message, once it has read and
+/// written `Cargo.lock`.
+pub(crate) fn build(
+  config: &Path,
+  target: &Path,
+  store_cache: bool,
+  compiling: impl FnOnce(),
+) -> Result<Built, String> {
   match cache::lookup(config, target) {
     Ok(hit) => Ok(hit.into()),
-    Err(key) => build_with_cargo(config, target, key, store_cache),
+    Err(key) => build_with_cargo(config, target, key, store_cache, compiling),
   }
 }
 
@@ -121,7 +129,7 @@ pub(crate) fn build(config: &Path, target: &Path, store_cache: bool) -> Result<B
 /// `bins/` (used when `preview`/`measure` build an external config in
 /// `preview-target`).
 fn build_uncached(config: &Path, target: &Path) -> Result<Built, String> {
-  build_with_cargo(config, target, None, false)
+  build_with_cargo(config, target, None, false, || {})
 }
 
 fn build_with_cargo(
@@ -129,21 +137,21 @@ fn build_with_cargo(
   target: &Path,
   built_from: Option<String>,
   store_cache: bool,
+  compiling: impl FnOnce(),
 ) -> Result<Built, String> {
-  let output = cargo_in(config, target, "build")
-    .arg("--message-format=json")
-    .stdin(Stdio::null())
-    .stderr(Stdio::inherit())
-    .output()
-    .map_err(|error| format!("can't run cargo ({error}); is Rust installed?"))?;
-  let (built, used) = finish(
-    config,
-    target,
-    output.status,
-    &output.stdout,
-    built_from,
-    store_cache,
-  );
+  let mut child = spawn(config, target)?;
+  let mut pipe = BufReader::new(child.stdout.take().expect("spawn piped cargo stdout"));
+  let mut stdout = Vec::new();
+  let read = pipe.read_until(b'\n', &mut stdout).and_then(|_| {
+    compiling();
+    pipe.read_to_end(&mut stdout)
+  });
+  drop(pipe);
+  let status = child.wait();
+  let status = read
+    .and(status)
+    .map_err(|error| format!("can't read how cargo ended: {error}"))?;
+  let (built, used) = finish(config, target, status, &stdout, built_from, store_cache);
   tidy::tidy(target, tidy::Kind::Build, &used);
   tidy::warn_if_large(target);
   built
@@ -207,7 +215,7 @@ pub(crate) fn build_apart(
 ) -> Result<Built, String> {
   let same = dir.canonicalize().ok() == config.canonicalize().ok();
   let result = if same {
-    build(dir, target, false)
+    build(dir, target, false, || {})
   } else {
     build_uncached(dir, apart)
   };

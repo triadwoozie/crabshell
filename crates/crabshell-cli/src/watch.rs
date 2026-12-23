@@ -42,7 +42,7 @@ pub(crate) struct Watcher {
   dirs: HashMap<WatchDescriptor, PathBuf>,
   /// The config directory's own watch.
   root: WatchDescriptor,
-  /// `Cargo.lock` as the last build left it: cargo writes it too.
+  /// `Cargo.lock` as the last build compiled it: cargo writes it too.
   lock: Option<String>,
 }
 
@@ -58,14 +58,15 @@ impl Watcher {
       root,
       lock: None,
     };
-    watcher.built();
+    watcher.watch_inputs();
+    watcher.lock_settled();
     Ok(watcher)
   }
 
-  /// A build ended: `Cargo.lock` is as it left it, which isn't an edit. An
-  /// input whose link had no target for a moment is watched again.
-  pub(crate) fn built(&mut self) {
-    self.watch_inputs();
+  /// Cargo is done with `Cargo.lock`: as it is now isn't an edit, and any
+  /// later change is. Cargo writes the lock before it compiles, so its first
+  /// JSON message says so.
+  pub(crate) fn lock_settled(&mut self) {
     self.lock = file_stamp(&self.config.join("Cargo.lock"));
   }
 
@@ -76,10 +77,9 @@ impl Watcher {
 
   /// Reads what happened since last time, and says whether the config
   /// changed. New directories under the inputs are watched too, and ones
-  /// moved out no longer are.
-  // shortcut: with `building`, a change to `Cargo.lock` counts as cargo's
-  // own, so a user's `cargo update` in those seconds needs another save.
-  pub(crate) fn changed(&mut self, building: bool) -> bool {
+  /// moved out no longer are. While cargo is `resolving`, before
+  /// [`lock_settled`](Self::lock_settled), a change to `Cargo.lock` is its own.
+  pub(crate) fn changed(&mut self, resolving: bool) -> bool {
     let mut buffer = [0_u8; 4096];
     let mut changed = false;
     let lock = self.config.join("Cargo.lock");
@@ -111,7 +111,7 @@ impl Watcher {
           if let Some(path) = self.dirs.remove(&event.wd)
             && path.symlink_metadata().is_ok()
           {
-            changed |= path != lock || (!building && file_stamp(&lock) != self.lock);
+            changed |= path != lock || (!resolving && file_stamp(&lock) != self.lock);
             new_dirs.push(path);
           }
           continue;
@@ -132,7 +132,7 @@ impl Watcher {
           continue;
         };
         changed |= if path == lock {
-          !building && file_stamp(&lock) != self.lock
+          !resolving && file_stamp(&lock) != self.lock
         } else {
           event.wd == self.root || relevant(name)
         };
@@ -168,8 +168,9 @@ impl Watcher {
   }
 
   /// Watches each input that is a directory or a symlink. The config
-  /// directory's watch covers the files.
-  fn watch_inputs(&mut self) {
+  /// directory's watch covers the files. Once a build ends too, for an input
+  /// whose link had no target for a moment.
+  pub(crate) fn watch_inputs(&mut self) {
     for input in INPUTS {
       let path = self.config.join(input);
       if path.is_dir() || path.is_symlink() {

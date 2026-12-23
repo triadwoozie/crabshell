@@ -237,8 +237,9 @@
             Once 300 ms pass with no further change, it runs
             <code>cargo build</code>. Hidden files, editor backups and swap
             files don't count. A save during a build starts another once that
-            one ends. If the shell crashes meanwhile, it restarts without
-            waiting for the build.
+            one ends, and so does a <code>cargo update</code> while it compiles.
+            If the shell crashes meanwhile, it restarts without waiting for the
+            build.
           </li>
           <li>
             If the build fails, the running shell stays up. The compiler's
@@ -343,6 +344,8 @@
             in the output, or a message that the build matches the running one.
             A build failure leaves the old shell running and returns exit status
             1. Read the build error, fix the replacement or restore the backup.
+            If several supervisors run, it reports on the one in the session you
+            run it from.
           </li>
           <li>
             <strong>With no supervisor running.</strong>

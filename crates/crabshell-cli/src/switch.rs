@@ -7,11 +7,14 @@
 use std::ffi::{OsStr, OsString};
 use std::fs::File;
 use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{Duration, SystemTime};
+
+use crate::ipc;
 
 /// What `crabshell use` is asked to do.
 #[derive(Debug, PartialEq)]
@@ -321,25 +324,38 @@ pub(crate) fn depends_on_crabshell(manifest: &str) -> bool {
   })
 }
 
-/// The running `crabshell run` of this session and a connection to it,
-/// found by its control socket's name, `control-<pid>.sock`. A socket left
-/// by one that died refuses the connection and is skipped.
+/// The running `crabshell run` and a connection to it, found by its control
+/// socket's name, `control-<pid>.sock`: the one on this session's display,
+/// else any, as from an SSH login. A socket left by one that died refuses
+/// the connection and is skipped.
 fn supervisor() -> Option<(u32, UnixStream)> {
   let runtime = PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR")?);
-  // shortcut: the first one found if several run; one per session is the norm.
-  std::fs::read_dir(runtime.join("crabshell"))
+  let dir = runtime.join("crabshell");
+  let mut pids: Vec<u32> = sorted_names(&dir)
     .ok()?
-    .flatten()
-    .find_map(|entry| {
-      let name = entry.file_name();
-      let pid = name
-        .to_str()?
-        .strip_prefix("control-")?
-        .strip_suffix(".sock")?
-        .parse::<u32>()
-        .ok()?;
-      Some((pid, UnixStream::connect(entry.path()).ok()?))
+    .iter()
+    .filter_map(|name| {
+      let pid = name.to_str()?.strip_prefix("control-")?;
+      pid.strip_suffix(".sock")?.parse().ok()
     })
+    .collect();
+  // Compared as `crabshell ipc` finds a shell, so a path and a name match.
+  let shell = |display: Option<&OsStr>| ipc::socket_path(Some(runtime.as_os_str()), display);
+  let ours = shell(std::env::var_os("WAYLAND_DISPLAY").as_deref());
+  pids.sort_by_cached_key(|&pid| shell(display_of(pid).as_deref()) != ours);
+  pids.into_iter().find_map(|pid| {
+    let socket = dir.join(format!("control-{pid}.sock"));
+    Some((pid, UnixStream::connect(socket).ok()?))
+  })
+}
+
+/// The `WAYLAND_DISPLAY` process `pid` was started with.
+fn display_of(pid: u32) -> Option<OsString> {
+  let environment = std::fs::read(format!("/proc/{pid}/environ")).ok()?;
+  environment
+    .split(|&byte| byte == 0)
+    .find_map(|variable| variable.strip_prefix(b"WAYLAND_DISPLAY="))
+    .map(|display| OsStr::from_bytes(display).to_owned())
 }
 
 /// Asks the supervisor on `stream` to report the next build, and waits for

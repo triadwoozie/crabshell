@@ -405,7 +405,7 @@ fn the_watcher_sees_every_file_a_build_reads() {
   std::fs::remove_file(home.0.join("dotfiles/Cargo.toml")).expect("removed");
   assert!(sees_change(&mut watcher), "a link's target removed");
   write("../dotfiles/Cargo.toml");
-  watcher.built();
+  watcher.watch_inputs();
   write("../dotfiles/Cargo.toml");
   assert!(sees_change(&mut watcher), "watched again");
   write("notes.txt");
@@ -422,10 +422,10 @@ fn the_watcher_tells_cargos_lockfile_writes_from_edits() {
   let mut watcher = Watcher::new(&config).expect("inotify");
   let lock = config.join("Cargo.lock");
   std::fs::write(&lock, "cargo's").expect("written");
-  assert!(!watcher.changed(true), "read while cargo runs");
+  assert!(!watcher.changed(true), "read while cargo resolves");
   std::fs::write(&lock, "cargo's again").expect("written");
-  watcher.built();
-  assert!(!watcher.changed(false), "read once it ended");
+  watcher.lock_settled();
+  assert!(!watcher.changed(false), "read once it compiles");
   std::fs::write(&lock, "cargo update's").expect("written");
   assert!(sees_change(&mut watcher), "an edit");
 }

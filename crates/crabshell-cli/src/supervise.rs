@@ -259,7 +259,11 @@ pub(crate) fn run(config: &Path, target: &Path) -> Result<(), String> {
     (None, None, None, Vec::new(), Binary::LastGood)
   } else {
     let started = Instant::now();
-    let built = build::build(config, target, true);
+    let built = build::build(config, target, true, || {
+      if let Ok(watcher) = &mut watcher {
+        watcher.lock_settled();
+      }
+    });
     log_build(started, built.as_ref().is_ok_and(|built| built.cached));
     match built {
       Ok(built) => (
@@ -273,7 +277,7 @@ pub(crate) fn run(config: &Path, target: &Path) -> Result<(), String> {
     }
   };
   if let Ok(watcher) = &mut watcher {
-    watcher.built();
+    watcher.watch_inputs();
   }
 
   let mut event_loop: EventLoop<'static, Supervisor> =
@@ -586,12 +590,23 @@ impl Supervisor {
       running.stdout_token = None;
       return PostAction::Remove;
     };
-    if drain_pipe(pipe, &mut running.stdout) {
+    let resolving = running.stdout.is_empty();
+    let ended = drain_pipe(pipe, &mut running.stdout);
+    if ended {
       running.pipe = None;
       running.stdout_token = None;
-      return PostAction::Remove;
     }
-    PostAction::Continue
+    if resolving
+      && !running.stdout.is_empty()
+      && let Some(watcher) = &mut self.watcher
+    {
+      watcher.lock_settled();
+    }
+    if ended {
+      PostAction::Remove
+    } else {
+      PostAction::Continue
+    }
   }
 
   /// The running build ended: what it made is used, then whatever was
@@ -603,12 +618,16 @@ impl Supervisor {
     if let Some(token) = running.stdout_token.take() {
       self.handle.remove(token);
     }
+    let resolving = running.stdout.is_empty();
     if let Some(mut pipe) = running.pipe.take() {
       drain_pipe(&mut pipe, &mut running.stdout);
     }
     let status = running.child.wait();
     if let Some(watcher) = &mut self.watcher {
-      watcher.built();
+      watcher.watch_inputs();
+      if resolving {
+        watcher.lock_settled();
+      }
     }
     if self.stopping {
       return;
@@ -1166,7 +1185,8 @@ impl Supervisor {
     let Some(watcher) = self.watcher.as_mut() else {
       return;
     };
-    if !watcher.changed(self.building.is_some()) {
+    let resolving = (self.building.as_ref()).is_some_and(|build| build.stdout.is_empty());
+    if !watcher.changed(resolving) {
       return;
     }
     if let Some(timer) = self.debounce_timer.take() {

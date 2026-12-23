@@ -2379,6 +2379,71 @@ fn use_reloads_the_running_shell_and_says_how_it_went() {
   assert_eq!(code, Some(0), "{log}");
 }
 
+/// With a supervisor in each of two sessions, `use` asks the one on its own
+/// display, and any other when none is.
+#[test]
+fn use_asks_the_supervisor_on_its_own_display() {
+  let home = Home::new("use-two-sessions");
+  let source = home.0.join("showcase");
+  fake_source(&source, "fn main() {}");
+  let sockets = home.0.join("run/crabshell");
+  std::fs::create_dir_all(&sockets).expect("a runtime directory");
+  // Each stands for a supervisor: its pid names the socket, and its
+  // environment says the display.
+  let mut sessions: Vec<_> = ["wayland-7", "wayland-8", "wayland-9"]
+    .into_iter()
+    .map(|display| {
+      let sleep = Command::new("sleep")
+        .arg("60")
+        .env("WAYLAND_DISPLAY", display)
+        .spawn()
+        .expect("sleep starts");
+      // The kernel shows no environment until its exec is over.
+      let environment = format!("/proc/{}/environ", sleep.id());
+      let deadline = Instant::now() + Duration::from_secs(5);
+      while !std::fs::read_to_string(&environment).is_ok_and(|all| all.contains(display)) {
+        assert!(Instant::now() < deadline, "sleep has no environment");
+        std::thread::sleep(Duration::from_millis(1));
+      }
+      let socket = sockets.join(format!("control-{}.sock", sleep.id()));
+      let listener = std::os::unix::net::UnixListener::bind(socket).expect("listening");
+      std::thread::spawn(move || {
+        for stream in listener.incoming() {
+          let mut stream = stream.expect("a client");
+          let _ = stream.read_exact(&mut [0; b"report-build\n".len()]);
+          let _ = stream.write_all(b"waiting\nunchanged\n");
+        }
+      });
+      (display, sleep)
+    })
+    .collect();
+  let asked = |display: &str| {
+    let config_home = home.0.join("config");
+    let mut switch = home.command(
+      &["use", source.to_str().expect("UTF-8")],
+      config_home.to_str().expect("UTF-8"),
+    );
+    let done = switch.env("WAYLAND_DISPLAY", display).output();
+    let done = done.expect("the crabshell binary runs");
+    assert!(done.status.success(), "{}", text(&done.stderr));
+    text(&done.stderr)
+  };
+  let said: Vec<String> = sessions.iter().map(|(display, _)| asked(display)).collect();
+  // By its path, as `WAYLAND_DISPLAY` may also give it.
+  let by_path = asked("/run/user/7/wayland-8");
+  let elsewhere = asked("wayland-1");
+  for (_, sleep) in &mut sessions {
+    sleep.kill().expect("killed");
+    sleep.wait().expect("reaped");
+  }
+  let process = |at: usize| format!("(process {})", sessions[at].1.id());
+  for (at, said) in said.iter().enumerate() {
+    assert!(said.contains(&process(at)), "{}: {said}", sessions[at].0);
+  }
+  assert!(by_path.contains(&process(1)), "{by_path}");
+  assert!(elsewhere.contains("(process "), "{elsewhere}");
+}
+
 /// `use` asks while the supervisor builds: the answer comes once that
 /// build is done, and only then are the files switched.
 #[test]
@@ -2617,8 +2682,48 @@ fn a_report_asked_right_after_an_edit_is_for_the_build_after_it() {
   assert_eq!(code, Some(0), "{log}");
 }
 
-/// A lockfile edited mid-build is taken for cargo's own write, so what was
-/// built before it must not be cached for it.
+/// A `cargo update` while cargo compiles is an edit, not cargo's own write
+/// of `Cargo.lock`: the config is built again, during the first build and
+/// a later one alike, and only once each.
+#[test]
+fn a_lockfile_edited_while_cargo_compiles_rebuilds() {
+  let home = Home::new("lock-while-compiling");
+  home.fake_config("stay");
+  std::fs::write(
+    home.config().join("build.rs"),
+    "fn main() {\n  println!(\"cargo::rerun-if-changed=src/main.rs\");\n  \
+     std::thread::sleep(std::time::Duration::from_secs(3));\n}\n",
+  )
+  .expect("a slow build");
+  // Cargo writes the lock itself in the first build.
+  let lock = home.config().join("Cargo.lock");
+  let update = || {
+    // The build script runs by now, long after cargo read the lock.
+    std::thread::sleep(Duration::from_millis(1500));
+    let edited = std::fs::read_to_string(&lock).expect("the lock") + "\n# edited\n";
+    std::fs::write(&lock, edited).expect("written");
+  };
+  let (rebuild, built) = ("the config changed; building it", "the build took");
+  let limit = Duration::from_secs(60);
+  let supervised = home.supervise();
+  wait_in_log(&supervised, "Compiling fake-shell", limit);
+  update();
+  wait_in_log_times(&supervised, rebuild, 1, limit);
+  wait_in_log_times(&supervised, built, 2, limit);
+
+  home.edit(|code| code + "// an edit\n");
+  wait_in_log_times(&supervised, rebuild, 2, limit);
+  update();
+  wait_in_log_times(&supervised, rebuild, 3, limit);
+  wait_in_log_times(&supervised, built, 4, limit);
+  std::thread::sleep(Duration::from_secs(1));
+  supervised.signal("-TERM");
+  let (code, log) = supervised.wait(Duration::from_secs(5));
+  assert_eq!(code, Some(0), "{log}");
+  assert_eq!(log.matches(rebuild).count(), 3, "{log}");
+}
+
+/// What was built before a lockfile was edited must not be cached for it.
 #[test]
 fn a_lockfile_edited_during_the_first_build_doesnt_get_its_binary() {
   let home = Home::new("lock-while-building");
