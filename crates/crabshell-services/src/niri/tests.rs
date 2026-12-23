@@ -889,6 +889,64 @@ fn ordered_actions_stop_on_first_error_and_log_refusal() {
   });
   assert!(logs.contains("niri refused an action"), "{logs}");
   assert!(logs.contains("no such window"), "{logs}");
+  assert!(logs.contains("unsent=1"), "{logs}");
+}
+
+#[test]
+fn a_batch_waits_for_the_whole_reply() {
+  let fake = FakeNiri::new();
+  let (mut shell, niri, _stream) = connect(&fake);
+  niri.actions([json!({ "One": {} }), json!({ "Two": {} })]);
+  let (_, mut stream) = fake.accept().expect("the first action");
+  stream.write_all(b"{\"Ok\":").expect("half a reply");
+  shell.settle();
+  assert!(fake.accept().is_none(), "sent on half a reply");
+  stream.write_all(b"\"Handled\"}\n").expect("the rest");
+  drop(stream);
+  shell.settle();
+  let (request, _stream) = fake.accept().expect("the second action");
+  assert_eq!(request, "{\"Action\":{\"Two\":{}}}\n");
+}
+
+#[test]
+fn a_batch_that_loses_the_socket_says_how_many_are_left() {
+  let fake = FakeNiri::new();
+  let (mut shell, niri, _stream) = connect(&fake);
+  niri.actions((0..4).map(|id| json!({ "FocusWindow": { "id": id } })));
+  let (_, mut stream) = fake.accept().expect("the first action");
+  std::fs::remove_file(fake.dir.join("niri.sock")).expect("the socket's file");
+  let logs = capture_logs(|| {
+    stream
+      .write_all(b"{\"Ok\":\"Handled\"}\n")
+      .expect("a reply");
+    drop(stream);
+    shell.settle();
+  });
+  assert!(logs.contains("can't send niri an action"), "{logs}");
+  assert!(logs.contains("unsent=2"), "{logs}");
+}
+
+#[test]
+fn every_action_of_a_batch_counts_toward_the_64_waiting() {
+  let fake = FakeNiri::new();
+  let (mut shell, niri, _stream) = connect(&fake);
+  let some = |count| std::iter::repeat_with(|| json!({ "One": {} })).take(count);
+
+  // An endless batch is refused rather than read forever.
+  let logs = capture_logs(|| niri.actions(std::iter::repeat_with(|| json!({ "One": {} }))));
+  assert!(logs.contains("64 actions wait for niri"), "{logs}");
+  assert!(fake.accept().is_none(), "part of a refused batch was sent");
+
+  niri.actions(some(MAX_ACTIONS - 1));
+  niri.actions(some(1));
+  let logs = capture_logs(|| niri.actions(some(1)));
+  assert!(logs.contains("64 actions wait for niri"), "{logs}");
+
+  // Room again once one was answered.
+  assert_eq!(fake.actions(r#"{"Ok":"Handled"}"#).len(), 2);
+  shell.settle();
+  let logs = capture_logs(|| niri.actions(some(2)));
+  assert!(logs.is_empty(), "{logs}");
 }
 
 #[test]
