@@ -10,10 +10,10 @@ use crabshell_reactive::{Memo, Signal, untrack};
 use crate::cx::Cx;
 use crate::geometry::{Point, Size};
 use crate::prop::{IntoProp, Prop};
-use crate::scroll::{self, Built, ScrollView, Spot, highlight, keep_in_view, prop_fn};
+use crate::scroll::{self, ScrollView, Spot, highlight, keep_in_view, prop_fn};
 use crate::style::Style;
 use crate::widgets::{
-  Column, Common, Element, ElementKind, Row, Stack, Widget, visibility_methods,
+  Built, Column, Common, Element, ElementKind, Row, Stack, Widget, composite, visibility_methods,
 };
 
 /// A scrolling grid of cells of one size, in as many columns as fit its
@@ -192,18 +192,7 @@ impl Widget for GridView {
       props,
       common,
     } = *self;
-    let mut once = Some((build, props));
-    // A keyed list of one is how a widget gets a context to make its
-    // signals with.
-    let mut element = Box::new(Stack::new().children_keyed(
-      || vec![()],
-      |_| (),
-      move |cx, _| Built(once.take().map(|(build, props)| build(cx, props))),
-    ))
-    .into_element();
-    element.name = "GridView";
-    element.common = common;
-    element
+    composite("GridView", common, move |cx| build(cx, props))
   }
 }
 
@@ -417,12 +406,12 @@ where
       let start = range.get().start as f32 * length();
       scroll::along(horizontal.get(), Style::new(), start).shrink(0.0)
     }))
-    .child(Built(Some(cells)));
+    .child(Built(cells));
   let mut content = Box::new(content).into_element();
   if let ElementKind::Flex(flex) = &mut content.kind {
     flex.column_binding = Some((move || !horizontal.get()).into_prop());
   }
-  let mut scroll = ScrollView::new(Built(Some(content)))
+  let mut scroll = ScrollView::new(Built(content))
     .offset(offset)
     .horizontal(move || horizontal.get());
   scroll.scroll.moving = Some(moving);

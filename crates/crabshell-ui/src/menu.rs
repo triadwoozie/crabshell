@@ -11,7 +11,7 @@ use crate::popup::PopupWindow;
 use crate::prop::{IntoProp, Prop};
 use crate::style::{Color, Style};
 use crate::widgets::{
-  Align, Button, Column, Common, Element, ElementKind, Row, Spacer, Stack, Text, Widget,
+  Align, Built, Button, Column, Common, Element, ElementKind, Row, Spacer, Stack, Text, Widget,
   visibility_methods,
 };
 
@@ -190,16 +190,6 @@ impl Widget for Menu {
       ..self.common
     };
     element
-  }
-}
-
-/// An element that is already built, so a function can return either
-/// kind of entry.
-struct Built(Element);
-
-impl Widget for Built {
-  fn into_element(self: Box<Self>) -> Element {
-    self.0
   }
 }
 

@@ -14,7 +14,8 @@ use crate::geometry::{Point, Rect, Size};
 use crate::prop::{IntoProp, Prop};
 use crate::style::Style;
 use crate::widgets::{
-  Column, Common, Element, ElementChild, ElementKind, Stack, Widget, visibility_methods,
+  Built, Column, Common, Element, ElementChild, ElementKind, Stack, Widget, composite,
+  visibility_methods,
 };
 
 /// Logical pixels a mouse wheel scrolls per notch.
@@ -417,29 +418,7 @@ impl Widget for ListView {
       props,
       common,
     } = *self;
-    let mut once = Some((build, props));
-    // A keyed list of one is how a widget gets a context to make its
-    // signals with.
-    let mut element = Box::new(Stack::new().children_keyed(
-      || vec![()],
-      |_| (),
-      move |cx, _| Built(once.take().map(|(build, props)| build(cx, props))),
-    ))
-    .into_element();
-    element.name = "ListView";
-    element.common = common;
-    element
-  }
-}
-
-/// An element already described, as a widget.
-pub(crate) struct Built(pub(crate) Option<Element>);
-
-impl Widget for Built {
-  fn into_element(self: Box<Self>) -> Element {
-    self
-      .0
-      .unwrap_or_else(|| Box::new(Stack::new()).into_element())
+    composite("ListView", common, move |cx| build(cx, props))
   }
 }
 
@@ -780,7 +759,7 @@ where
           .child(view(cx, item));
         let mut row = Box::new(row).into_element();
         row.common.measure = Some(Rc::new(measure));
-        Built(Some(row))
+        Built(row)
       },
     );
   let mut rows = Box::new(rows).into_element();
@@ -797,7 +776,7 @@ where
   if let ElementKind::Flex(flex) = &mut rows.kind {
     flex.column_binding = Some((move || !horizontal.get()).into_prop());
   }
-  let mut scroll = ScrollView::new(Built(Some(rows)))
+  let mut scroll = ScrollView::new(Built(rows))
     .offset(offset)
     .horizontal(move || horizontal.get());
   scroll.scroll.shifts = Some(shifts);

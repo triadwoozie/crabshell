@@ -51,6 +51,7 @@
 - An SVG whose nested `<svg>`, `<symbol>` or `<use>` is sized past `100%` is now refused in `crabshell-render`, since a small file could use that to take a huge amount of memory.
 - A captured window's logical size in `crabshell-wayland` is right on niri too, from its next release, the first that captures windows.
 - Typing in a long text is about 70 times as fast in `crabshell-ui`: a letter typed in 20 KB takes 0.09 ms of layout instead of 6 ms, since only the edited line is shaped again. Moving the caret there takes 0.03 ms instead of 0.57 ms, and repaints only the caret.
+- A `Slider`, `ListView`, `GridView`, `SwipeView`, `PathView`, `TableView`, `Tray` and `Video` each take about 4 to 8 KB less memory, and a `child_when(true, …)` in a config 2 KB less. The child is built once instead of through a list that follows its items.
 
 ## 1.3.0
 

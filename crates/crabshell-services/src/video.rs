@@ -305,108 +305,104 @@ impl Widget for Video {
     }
 
     // `cx.service::<Service>()` and an owner for the decoder lifecycle come
-    // from a single keyed child, the same pattern `Tray` uses.
-    outer = outer.children_keyed(
-      || vec![()],
-      |_| (),
-      move |cx, _| {
-        let capture = Capture::external(cx);
-        let box_rect = cx.signal(Rect::default());
-        let service = cx.service::<Service>();
-        if service.is_none() {
-          static LOGGED: Once = Once::new();
-          LOGGED.call_once(|| {
-            tracing::warn!("Video needs the services the shell provides; nothing plays");
-          });
-        }
-        let inner = Rc::new(Inner {
-          service,
-          capture,
-          at,
-          state: RefCell::new(State {
-            playback: None,
-            last_error: None,
-          }),
+    // from a child built with a context, as in `Tray`.
+    outer = outer.child_when(true, move |cx| {
+      let capture = Capture::external(cx);
+      let box_rect = cx.signal(Rect::default());
+      let service = cx.service::<Service>();
+      if service.is_none() {
+        static LOGGED: Once = Once::new();
+        LOGGED.call_once(|| {
+          tracing::warn!("Video needs the services the shell provides; nothing plays");
         });
-        let _keep = cx.signal(Keep(Rc::clone(&inner)));
+      }
+      let inner = Rc::new(Inner {
+        service,
+        capture,
+        at,
+        state: RefCell::new(State {
+          playback: None,
+          last_error: None,
+        }),
+      });
+      let _keep = cx.signal(Keep(Rc::clone(&inner)));
 
-        let on_screen = cx.on_screen();
-        let desired: Memo<Desired> = {
-          let source = Rc::clone(&source);
-          let fit = Rc::clone(&fit);
-          let playing = Rc::clone(&playing);
-          let looping = Rc::clone(&looping);
-          let fps = Rc::clone(&fps);
-          let decode_size = Rc::clone(&decode_size);
-          let visible = visible.clone();
-          cx.memo(move || {
-            let Some(path) = eval_prop(at, "source", || source()) else {
-              return Desired::Empty;
-            };
-            if path.as_os_str().is_empty() {
-              return Desired::Empty;
-            }
-            if !on_screen.get() {
-              return Desired::Paused;
-            }
-            if let Some(visible) = &visible
-              && !eval_prop(at, "visible", || visible()).unwrap_or(false)
-            {
-              return Desired::Paused;
-            }
-            if !eval_prop(at, "playing", || playing()).unwrap_or(false) {
-              return Desired::Paused;
-            }
-            let raw_size = match eval_prop(at, "decode_size", || decode_size()) {
-              Some(Some((w, h))) => (w, h),
-              Some(None) => {
-                let rect = box_rect.get();
-                if rect.width.is_finite()
-                  && rect.height.is_finite()
-                  && rect.width > 0.0
-                  && rect.height > 0.0
-                {
-                  (rect.width.round() as u32, rect.height.round() as u32)
-                } else {
-                  (0, 0)
-                }
-              }
-              None => return Desired::Paused,
-            };
-            let Some((width, height)) = clamp_frame_size(raw_size.0, raw_size.1) else {
-              return Desired::Paused;
-            };
-            let fit = eval_prop(at, "fit", || fit()).unwrap_or_default();
-            let looping = eval_prop(at, "looping", || looping()).unwrap_or(true);
-            let fps = eval_prop(at, "fps", || fps())
-              .unwrap_or(DEFAULT_FPS)
-              .clamp(1, MAX_FPS);
-            Desired::Play(Spec {
-              path,
-              width,
-              height,
-              fit,
-              looping,
-              fps,
-            })
-          })
-        };
-
-        let weak = Rc::downgrade(&inner);
-        cx.effect(move || {
-          let desired = desired.get();
-          if let Some(inner) = weak.upgrade() {
-            untrack(|| inner.apply(desired));
+      let on_screen = cx.on_screen();
+      let desired: Memo<Desired> = {
+        let source = Rc::clone(&source);
+        let fit = Rc::clone(&fit);
+        let playing = Rc::clone(&playing);
+        let looping = Rc::clone(&looping);
+        let fps = Rc::clone(&fps);
+        let decode_size = Rc::clone(&decode_size);
+        let visible = visible.clone();
+        cx.memo(move || {
+          let Some(path) = eval_prop(at, "source", || source()) else {
+            return Desired::Empty;
+          };
+          if path.as_os_str().is_empty() {
+            return Desired::Empty;
           }
-        });
+          if !on_screen.get() {
+            return Desired::Paused;
+          }
+          if let Some(visible) = &visible
+            && !eval_prop(at, "visible", || visible()).unwrap_or(false)
+          {
+            return Desired::Paused;
+          }
+          if !eval_prop(at, "playing", || playing()).unwrap_or(false) {
+            return Desired::Paused;
+          }
+          let raw_size = match eval_prop(at, "decode_size", || decode_size()) {
+            Some(Some((w, h))) => (w, h),
+            Some(None) => {
+              let rect = box_rect.get();
+              if rect.width.is_finite()
+                && rect.height.is_finite()
+                && rect.width > 0.0
+                && rect.height > 0.0
+              {
+                (rect.width.round() as u32, rect.height.round() as u32)
+              } else {
+                (0, 0)
+              }
+            }
+            None => return Desired::Paused,
+          };
+          let Some((width, height)) = clamp_frame_size(raw_size.0, raw_size.1) else {
+            return Desired::Paused;
+          };
+          let fit = eval_prop(at, "fit", || fit()).unwrap_or_default();
+          let looping = eval_prop(at, "looping", || looping()).unwrap_or(true);
+          let fps = eval_prop(at, "fps", || fps())
+            .unwrap_or(DEFAULT_FPS)
+            .clamp(1, MAX_FPS);
+          Desired::Play(Spec {
+            path,
+            width,
+            height,
+            fit,
+            looping,
+            fps,
+          })
+        })
+      };
 
-        let view_fit = Rc::clone(&fit);
-        ScreencopyView::of(capture)
-          .fit(move || eval_prop(at, "fit", || view_fit()).unwrap_or_default())
-          .style(Style::new().grow(1.0).align_self(Align::Stretch))
-          .geometry(box_rect)
-      },
-    );
+      let weak = Rc::downgrade(&inner);
+      cx.effect(move || {
+        let desired = desired.get();
+        if let Some(inner) = weak.upgrade() {
+          untrack(|| inner.apply(desired));
+        }
+      });
+
+      let view_fit = Rc::clone(&fit);
+      ScreencopyView::of(capture)
+        .fit(move || eval_prop(at, "fit", || view_fit()).unwrap_or_default())
+        .style(Style::new().grow(1.0).align_self(Align::Stretch))
+        .geometry(box_rect)
+    });
 
     Box::new(outer).into_element()
   }

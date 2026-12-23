@@ -122,26 +122,22 @@ impl Widget for Tray {
     let style: Shared<Style> = self
       .menu_style
       .map_or_else(|| Rc::new(|| MENU), Prop::shared);
-    // `cx.tray()` needs a context, which a keyed child's view gets, so the
+    // `cx.tray()` needs a context, which `child_when` gives its view, so the
     // tray is one such child: a row of the items.
-    let mut tray = Row::new().children_keyed(
-      || vec![()],
-      |_| (),
-      move |cx, _| {
-        let host = cx.tray();
-        let items = host.items();
-        let (size, filters, style) = (
-          Rc::clone(&size),
-          filters.as_ref().map(Rc::clone),
-          Rc::clone(&style),
-        );
-        Row::new().align(Align::Center).children_keyed(
-          move || items.get(),
-          |item| item.id.clone(),
-          move |cx, item| item_button(cx, &host, item, &size, filters.as_ref(), &style),
-        )
-      },
-    );
+    let mut tray = Row::new().child_when(true, move |cx| {
+      let host = cx.tray();
+      let items = host.items();
+      let (size, filters, style) = (
+        Rc::clone(&size),
+        filters.as_ref().map(Rc::clone),
+        Rc::clone(&style),
+      );
+      Row::new().align(Align::Center).children_keyed(
+        move || items.get(),
+        |item| item.id.clone(),
+        move |cx, item| item_button(cx, &host, item, &size, filters.as_ref(), &style),
+      )
+    });
     if let Some(visible) = self.visible {
       tray = tray.visible(visible);
     }

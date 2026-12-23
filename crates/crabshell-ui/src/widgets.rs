@@ -125,6 +125,35 @@ pub(crate) enum ElementChild {
   Keyed(KeyedMount),
 }
 
+/// The element of a widget made of others: a box named `name` holding what
+/// `build` makes, given a context to make its signals with.
+pub(crate) fn composite(
+  name: &'static str,
+  common: Common,
+  build: impl FnOnce(&Cx) -> Element + 'static,
+) -> Element {
+  // Boxed: the effect that builds it keeps its closure, and so its size.
+  let mut build = Some(Box::new(build));
+  // It runs once, so the empty box never shows.
+  let stack = Stack::new().child_when(true, move |cx| match build.take() {
+    Some(build) => Built(build(cx)),
+    None => Built(Box::new(Stack::new()).into_element()),
+  });
+  let mut element = Box::new(stack).into_element();
+  element.name = name;
+  element.common = common;
+  element
+}
+
+/// An element already described, as a widget.
+pub(crate) struct Built(pub(crate) Element);
+
+impl Widget for Built {
+  fn into_element(self: Box<Self>) -> Element {
+    self.0
+  }
+}
+
 /// Turns every child widget into its element, which does the same for its
 /// own children.
 pub(crate) fn describe(children: Vec<Child>) -> Vec<ElementChild> {
@@ -410,16 +439,14 @@ macro_rules! container_methods {
     /// panic in `view` is logged with the container's path and shows
     /// nothing.
     pub fn child_when<W: Widget>(
-      self,
+      mut self,
       active: impl IntoProp<bool>,
-      mut view: impl FnMut(&Cx) -> W + 'static,
+      view: impl FnMut(&Cx) -> W + 'static,
     ) -> Self {
-      let active = active.into_prop().shared();
-      self.children_keyed(
-        move || if active() { vec![()] } else { Vec::new() },
-        |_| (),
-        move |cx, _| view(cx),
-      )
+      self
+        .children
+        .push(Child::Keyed(keyed::when(active.into_prop(), view)));
+      self
     }
 
     /// Lets the children of the last [`children_keyed`](Self::children_keyed)

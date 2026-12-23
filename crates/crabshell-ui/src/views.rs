@@ -18,10 +18,11 @@ use crate::cx::Cx;
 use crate::geometry::{Point, Size};
 use crate::input::{CursorShape, DragPhase};
 use crate::prop::{IntoProp, Prop};
-use crate::scroll::{Built, ListView, prop_fn};
+use crate::scroll::{ListView, prop_fn};
 use crate::style::Style;
 use crate::widgets::{
-  Align, Button, Column, Common, Element, ElementKind, Row, Stack, Text, Widget, visibility_methods,
+  Align, Built, Button, Column, Common, Element, ElementKind, Row, Stack, Text, Widget, composite,
+  visibility_methods,
 };
 
 const DEFAULT_TRANSITION: Transition = Transition::new(260).easing(Easing::OutCubic);
@@ -115,22 +116,7 @@ impl Widget for SwipeView {
       props,
       common,
     } = *self;
-    let mut once = Some((pages, props));
-    let mut element = Box::new(Stack::new().children_keyed(
-      || vec![()],
-      |_| (),
-      move |cx, _| {
-        Built(
-          once
-            .take()
-            .map(|(pages, props)| build_swipe(cx, pages, props)),
-        )
-      },
-    ))
-    .into_element();
-    element.name = "SwipeView";
-    element.common = common;
-    element
+    composite("SwipeView", common, move |cx| build_swipe(cx, pages, props))
   }
 }
 
@@ -183,7 +169,7 @@ fn build_swipe(cx: &Cx, pages: Vec<Box<dyn Widget>>, props: SwipeProps) -> Eleme
           .height(size.height)
           .shrink(0.0)
       })
-      .child(Built(Some(page.into_element())));
+      .child(Built(page.into_element()));
     strip = strip.child(page_box);
   }
   let strip = strip.style(move || {
@@ -201,7 +187,7 @@ fn build_swipe(cx: &Cx, pages: Vec<Box<dyn Widget>>, props: SwipeProps) -> Eleme
     flex.column_binding = Some((move || !horizontal.get()).into_prop());
   }
 
-  let gesture = Button::new(Built(Some(strip)))
+  let gesture = Button::new(Built(strip))
     .cursor(CursorShape::Default)
     .enabled(move || interactive.get())
     .style(move || {
@@ -409,16 +395,7 @@ impl Widget for PathView {
       props,
       common,
     } = *self;
-    let mut once = Some((build, props));
-    let mut element = Box::new(Stack::new().children_keyed(
-      || vec![()],
-      |_| (),
-      move |cx, _| Built(once.take().map(|(build, props)| build(cx, props))),
-    ))
-    .into_element();
-    element.name = "PathView";
-    element.common = common;
-    element
+    composite("PathView", common, move |cx| build(cx, props))
   }
 }
 
@@ -773,16 +750,7 @@ impl Widget for TableView {
       props,
       common,
     } = *self;
-    let mut once = Some((build, props));
-    let mut element = Box::new(Stack::new().children_keyed(
-      || vec![()],
-      |_| (),
-      move |cx, _| Built(once.take().map(|(build, props)| build(cx, props))),
-    ))
-    .into_element();
-    element.name = "TableView";
-    element.common = common;
-    element
+    composite("TableView", common, move |cx| build(cx, props))
   }
 }
 

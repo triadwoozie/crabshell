@@ -1,6 +1,7 @@
 //! `child_when`: a child built in its own context only while a condition
 //! holds, as Qt's `Loader { active }`.
 
+use std::rc::Rc;
 use std::time::Duration;
 
 use super::{Counter, Harness, capture_logs, node_at};
@@ -80,6 +81,39 @@ fn a_plain_value_builds_once_and_an_exit_keeps_it_while_it_leaves() {
 }
 
 #[test]
+fn a_child_always_shown_is_built_once_and_costs_only_its_own_nodes() {
+  let mut h = Harness::new();
+  let before = h.runtime.node_count();
+  let nested = Row::new().child(Row::new().child(Text::new("in")));
+  let nested = h.window(h.panel().child(nested), 400.0, 30.0);
+  let plain = h.runtime.node_count() - before;
+
+  let (read, builds) = (h.cx.signal(0), Counter::default());
+  let (counted, held) = (builds.clone(), Rc::new(()));
+  let kept = Rc::downgrade(&held);
+  let before = h.runtime.node_count();
+  let row = Row::new().child_when(true, move |_| {
+    counted.hit();
+    read.get();
+    let _ = &held;
+    Row::new().child(Text::new("in"))
+  });
+  let window = h.window(h.panel().child(row), 400.0, 30.0);
+  assert_eq!(
+    h.runtime.node_count() - before,
+    plain + 1,
+    "only the effect that builds it is more"
+  );
+  read.set(1);
+  h.frame(&window);
+  assert_eq!(builds.get(), 1, "what the view reads isn't tracked");
+  assert!(kept.upgrade().is_some(), "what the view holds stays");
+  drop((window, nested));
+  assert!(kept.upgrade().is_none(), "until its container goes");
+  assert_eq!(h.runtime.node_count(), before - plain);
+}
+
+#[test]
 fn a_panicking_view_or_condition_is_logged_with_its_path_and_the_window_runs_on() {
   let mut h = Harness::new();
   let active = h.cx.signal(false);
@@ -87,6 +121,7 @@ fn a_panicking_view_or_condition_is_logged_with_its_path_and_the_window_runs_on(
   let mut window = None;
   let logs = capture_logs(|| {
     let row = Row::new()
+      .child_when(true, |_| -> Text { panic!("constant failure") })
       .child_when(move || active.get(), |_| -> Text { panic!("view failure") })
       .child_when(
         move || {
@@ -109,6 +144,10 @@ fn a_panicking_view_or_condition_is_logged_with_its_path_and_the_window_runs_on(
       .find(|line| line.contains(needle))
       .unwrap_or_default()
   };
+  assert!(
+    line("constant failure").contains("PanelWindow[DP-1]/Row.children: building an item"),
+    "{logs}"
+  );
   assert!(
     line("view failure").contains("PanelWindow[DP-1]/Row.children"),
     "{logs}"

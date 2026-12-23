@@ -12,9 +12,8 @@ use crate::cx::Cx;
 use crate::input::{Drag, DragPhase, PIXELS_PER_STEP, Wheel};
 use crate::keyboard::{Key, KeyEvent};
 use crate::prop::{IntoProp, Prop};
-use crate::scroll::Built;
 use crate::style::Style;
-use crate::widgets::{Align, Button, Column, Common, Element, Row, Stack, Widget};
+use crate::widgets::{Align, Button, Column, Common, Element, Row, Stack, Widget, composite};
 
 /// A shared style property, or the empty style when unset.
 type StyleFn = Rc<dyn Fn() -> Style>;
@@ -251,21 +250,9 @@ impl Widget for Slider {
     // in its row as any widget does, and the track stretches along it.
     let (place, shared) = (Rc::clone(&style), Rc::clone(&vertical));
     common.style = Some((move || placement(place(), shared())).into_prop());
-    let mut once = Some((props, style, vertical));
-    // A keyed list of one gives the slider a context for its memos.
-    let mut element = Box::new(Stack::new().children_keyed(
-      || vec![()],
-      |_| (),
-      move |cx, _| {
-        Built(once.take().map(|(props, style, vertical)| {
-          Box::new(build(cx, props, style, vertical)).into_element()
-        }))
-      },
-    ))
-    .into_element();
-    element.name = "Slider";
-    element.common = common;
-    element
+    composite("Slider", common, move |cx| {
+      Box::new(build(cx, props, style, vertical)).into_element()
+    })
   }
 }
 
@@ -715,11 +702,11 @@ fn boxed<W: Widget>(part: impl Fn(&Cx) -> W + 'static) -> Part {
 fn layer(part: Option<Part>) -> Option<Stack> {
   const OVER: Style = Style::new().left(0.0).top(0.0).right(0.0).bottom(0.0);
   let part = part?;
-  // A list of one, so a part that panics takes only itself down.
+  // Built on its own, so a part that panics takes only itself down.
   Some(
     Stack::new()
       .style(OVER)
-      .children_keyed(|| vec![()], |_| (), move |cx, _| part(cx)),
+      .child_when(true, move |cx| part(cx)),
   )
 }
 

@@ -15,7 +15,7 @@ use crabshell_reactive::{Memo, Owner, Signal, untrack};
 use crate::animation::{self, Transition};
 use crate::cx::Cx;
 use crate::input::panic_message;
-use crate::prop::Prop;
+use crate::prop::{Prop, PropKind};
 use crate::timer::Timer;
 use crate::tree::{NodeId, Tree, borrow};
 use crate::widgets::{Element, Stack, Widget};
@@ -324,6 +324,56 @@ where
       // that drops user values and closures.
       for entry in removed {
         entry.cx.owner().dispose();
+      }
+    })
+    .named(name);
+  };
+  KeyedList {
+    exit: None,
+    displaced: None,
+    start: Box::new(start),
+  }
+}
+
+/// A list of the one child `view` builds, while `active`.
+pub(crate) fn when<W: Widget>(
+  active: Prop<bool>,
+  mut view: impl FnMut(&Cx) -> W + 'static,
+) -> KeyedList {
+  if matches!(active.0, PropKind::Value(true)) {
+    return single(view);
+  }
+  let active = active.shared();
+  mount(
+    move || if active() { vec![()] } else { Vec::new() },
+    |_| (),
+    move |cx, _| view(cx),
+  )
+}
+
+/// A list of the one child `view` builds, which stays as long as its
+/// container. It costs a few KB less than a list that follows items, and is
+/// how a widget made of others gets a context to make its signals with.
+fn single<W: Widget>(mut view: impl FnMut(&Cx) -> W + 'static) -> KeyedList {
+  let start = move |slot: KeyedSlot, _: Option<Exit>, displaced: Option<Displaced>| {
+    let label = format!("{}.children", slot.path);
+    let name = label.clone();
+    let cx = slot.cx.clone();
+    // An effect, so `view` runs once the tree is released. It reads
+    // nothing tracked, so it runs once, and keeps what `view` holds.
+    cx.effect(move || {
+      let element = untrack(|| build(&label, || view(&slot.cx)));
+      let slide = displaced
+        .as_ref()
+        .and_then(|displaced| displaced_transition(&label, displaced.as_ref()));
+      let Some(tree) = slot.tree.upgrade() else {
+        return;
+      };
+      let mut tree = borrow(&tree);
+      let node = tree.mount(element, &slot.cx, slot.container);
+      tree.set_group(slot.container, slot.group, vec![node]);
+      if let Some(transition) = slide {
+        tree.slide_children(slot.container, transition);
       }
     })
     .named(name);
