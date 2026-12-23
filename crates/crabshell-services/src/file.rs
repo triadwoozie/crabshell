@@ -523,10 +523,12 @@ pub(crate) fn open_file(path: &Path) -> Result<std::fs::File, FileError> {
 /// Replaces the file at `path` with `bytes` through a new file beside it,
 /// renamed over it, making its directory if it is missing. A link is
 /// followed, so the file it names is replaced, and a file's permissions
-/// are kept.
+/// are kept. A thread waits for the disk, which can take 50 ms.
 pub(crate) fn write_whole(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
   use std::os::unix::fs::OpenOptionsExt;
+  use std::sync::atomic::{AtomicU32, Ordering};
 
+  static NEXT: AtomicU32 = AtomicU32::new(0);
   if let Some(dir) = path.parent()
     && !dir.as_os_str().is_empty()
     && !dir.exists()
@@ -543,7 +545,10 @@ pub(crate) fn write_whole(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     .ok_or_else(|| std::io::Error::other("the path names no file"))?;
   let mut partial_name = std::ffi::OsString::from(".");
   partial_name.push(name);
-  partial_name.push(".crabshell-partial");
+  // Its own name, or another shell saving the same file could rename this
+  // one half written.
+  let next = NEXT.fetch_add(1, Ordering::Relaxed);
+  partial_name.push(format!(".{}-{next}.crabshell-partial", std::process::id()));
   let partial = target.with_file_name(partial_name);
   match std::fs::remove_file(&partial) {
     Err(error) if error.kind() != ErrorKind::NotFound => return Err(error),
@@ -559,11 +564,29 @@ pub(crate) fn write_whole(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     .create_new(true)
     .mode(mode)
     .open(&partial)?;
-  let written = file.write_all(bytes).and_then(|()| file.sync_all());
+  // Read only, so its close tells no watcher of another write.
+  let written = file
+    .write_all(bytes)
+    .and_then(|()| std::fs::File::open(&partial))
+    .and_then(|kept| std::fs::rename(&partial, &target).map(|()| kept));
   drop(file);
-  if let Err(error) = written.and_then(|()| std::fs::rename(&partial, &target)) {
-    let _ = std::fs::remove_file(&partial);
-    return Err(error);
+  let kept = match written {
+    Ok(kept) => kept,
+    Err(error) => {
+      let _ = std::fs::remove_file(&partial);
+      return Err(error);
+    }
+  };
+  // Without the thread, the kernel still writes it within its own time.
+  let synced = std::thread::Builder::new()
+    .name("file-sync".into())
+    .spawn(move || {
+      if let Err(error) = kept.sync_all() {
+        tracing::warn!(%error, path = %target.display(), "a saved file may not reach the disk");
+      }
+    });
+  if let Err(error) = synced {
+    tracing::debug!(%error, "couldn't start a thread to sync a saved file");
   }
   Ok(())
 }

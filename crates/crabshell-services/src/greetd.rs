@@ -184,6 +184,22 @@ struct Inner {
   session: bool,
 }
 
+impl Inner {
+  /// Drops the requests waiting, zeroed, as one may hold a password.
+  fn drop_queue(&mut self) {
+    for (_, bytes) in &mut self.queue {
+      zero(bytes);
+    }
+    self.queue.clear();
+  }
+}
+
+impl Drop for Inner {
+  fn drop(&mut self) {
+    self.drop_queue();
+  }
+}
+
 struct Connection {
   stream: UnixStream,
   reader: RegistrationToken,
@@ -531,10 +547,7 @@ impl Service {
     let (state, _) = self.signals();
     set(state, GreetState::Failed { message, auth });
     let mut inner = self.inner.borrow_mut();
-    for (_, bytes) in &mut inner.queue {
-      zero(bytes);
-    }
-    inner.queue.clear();
+    inner.drop_queue();
     inner.asked = None;
     inner.session = false;
   }

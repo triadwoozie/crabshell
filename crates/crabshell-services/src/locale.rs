@@ -258,7 +258,9 @@ pub(crate) fn read(shared: &Shared, name: String, signal: Signal<Locale>) {
 
 /// What `locale -k LC_TIME` prints with `LC_ALL` set to `name`.
 fn run_locale(name: &str) -> Result<String, String> {
-  let mut child = Command::new("locale")
+  let mut command = Command::new("locale");
+  crate::spawn::untune(&mut command);
+  let mut child = command
     .args(["-k", "LC_TIME"])
     .env("LC_ALL", name)
     .stdin(Stdio::null())

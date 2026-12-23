@@ -51,6 +51,30 @@ fn a_file_view_reads_the_text_and_writes_it_whole() {
   assert_eq!(leftovers.len(), 1, "no partial file left");
 }
 
+/// Two shells may save the same file: neither touches what the other is
+/// still writing, or one could rename it over the file half written.
+#[test]
+fn writes_of_one_file_at_once_never_leave_part_of_one() {
+  let dir = Dir::new();
+  let path = dir.join("state");
+  let whole = ["a".repeat(200_000), "b".repeat(300_000)];
+  std::fs::write(&path, &whole[0]).unwrap();
+  std::thread::scope(|scope| {
+    let writers = [&whole[0], &whole[1]].map(|text| {
+      let path = &path;
+      scope.spawn(move || {
+        for _ in 0..200 {
+          super::write_whole(path, text.as_bytes()).expect("written");
+        }
+      })
+    });
+    while !writers.iter().all(|writer| writer.is_finished()) {
+      let read = std::fs::read_to_string(&path).unwrap();
+      assert!(whole.contains(&read), "{} bytes", read.len());
+    }
+  });
+}
+
 #[test]
 fn a_missing_or_bad_file_reads_as_none_logged_once() {
   let dir = Dir::new();
