@@ -387,18 +387,25 @@ impl Tree {
     });
   }
 
-  /// Changes a field; anything about it may move the caret, so it is laid
-  /// out again, and a focused one's caret is shown.
+  /// Changes a field; anything about it may move the caret, so it is
+  /// placed again, and a focused one's caret is shown. Only a change of
+  /// the text shown needs a layout.
   pub(crate) fn update_input(&mut self, id: NodeId, f: impl FnOnce(&mut InputNode)) {
     let before = self.field_before(id);
-    let change = self.update(id, |node| match &mut node.kind {
+    self.update(id, |node| match &mut node.kind {
       NodeKind::Input(input) => {
         f(input);
-        Change::Layout
+        if input.text.needs_shaping() {
+          Change::Layout
+        } else {
+          Change::None
+        }
       }
       _ => Change::None,
     });
-    if change == Change::Layout && self.keyboard.focused == Some(id) {
+    // Placing it finds what moved and repaints that.
+    self.needs_place = true;
+    if self.keyboard.focused == Some(id) {
       self.reveal = Some(id);
     }
     self.field_changed(id, before);

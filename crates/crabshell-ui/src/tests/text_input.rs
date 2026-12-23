@@ -294,6 +294,40 @@ fn an_input_method_composes_commits_and_deletes_around_the_caret() {
 }
 
 #[test]
+fn a_field_repaints_when_the_same_text_looks_different() {
+  use crate::Preedit;
+
+  let mut h = Harness::new();
+  let text = h.cx.signal(String::new());
+  let window = field(&mut h, text, |input| input.focus(true).placeholder("a"));
+  h.frame(&window);
+  let rect = node_at(window.view().root(), &[0, 0]).rect();
+  let dimmed = shown(&window).1;
+  window.take_damage();
+  window.key(&typed("a"));
+  h.frame(&window);
+  assert_eq!(shown(&window).0, "a");
+  assert!(shown(&window).1 > dimmed, "typed text isn't dimmed");
+  assert_eq!(window.take_damage(), [rect]);
+
+  // The caret stays at the end, and then an input method hides it.
+  let compose = |cursor| {
+    Some(Preedit {
+      text: String::from("ni"),
+      cursor,
+    })
+  };
+  window.set_preedit(compose(Some((2, 2))));
+  h.frame(&window);
+  assert!(shown(&window).2.is_some());
+  window.take_damage();
+  window.set_preedit(compose(None));
+  h.frame(&window);
+  assert!(shown(&window).2.is_none());
+  assert_eq!(window.take_damage(), [rect]);
+}
+
+#[test]
 fn input_methods_see_no_field_without_the_keyboard_or_in_a_password() {
   let mut h = Harness::new();
   let text = h.cx.signal(String::new());

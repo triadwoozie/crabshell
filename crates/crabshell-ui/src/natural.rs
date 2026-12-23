@@ -12,7 +12,7 @@ use crabshell_reactive::Signal;
 use taffy::{AvailableSpace, Display, Position, TaffyTree};
 
 use crate::geometry::{Point, Size};
-use crate::layout::{measure, rounded, shown_display};
+use crate::layout::{measure_leaf, rounded, shown_display};
 use crate::tree::{Node, NodeId, Tree};
 
 /// One widget's `measured` signal and the copy of its subtree.
@@ -74,12 +74,7 @@ impl Natural {
       .copy
       .compute_layout_with_measure(root, available, |inputs, _, id, style| {
         let node = id.and_then(|id| taffy.get_node_context_mut(*id));
-        taffy::compute_leaf_layout(
-          inputs,
-          style,
-          |_, _| 0.0,
-          |known, available| measure(node, fonts, known, available),
-        )
+        measure_leaf(inputs, style, node, fonts)
       });
     if let Err(error) = laid {
       tracing::error!(%error, "taffy failed to measure a widget's natural size");

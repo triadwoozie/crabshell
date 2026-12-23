@@ -322,6 +322,15 @@ impl Window {
   }
 }
 
+/// What placing a field moved in it.
+pub(crate) enum Moved {
+  Nothing,
+  /// Only the caret, from here.
+  Caret(Rect),
+  /// The text, what is selected or the preedit's line.
+  All,
+}
+
 /// A field in the tree.
 pub(crate) struct InputNode {
   /// What is shown: the text, its dots, or the placeholder.
@@ -352,6 +361,9 @@ pub(crate) struct InputNode {
   pub(crate) selected_text_color: Option<Color>,
   /// The line under the preedit, from the last layout.
   pub(crate) underline: Vec<Rect>,
+  /// Whether an input method hid the caret and whether the placeholder
+  /// showed at the last layout.
+  looks: (bool, bool),
   /// Where across Up and Down keep the caret, and the caret position it
   /// led to: a move that lands anywhere else forgets it.
   pub(crate) goal: Option<(usize, f32)>,
@@ -392,6 +404,7 @@ impl InputNode {
       selection_color: None,
       selected_text_color: None,
       underline: Vec::new(),
+      looks: (false, false),
       goal: None,
       upstream: None,
       on_accept,
@@ -544,6 +557,16 @@ impl InputNode {
     self.edit.text.is_empty() && self.preedit.is_none()
   }
 
+  /// Whether the caret shows. An input method may ask for none while it
+  /// composes.
+  pub(crate) fn shows_caret(&self) -> bool {
+    self.focused && !self.hides_caret()
+  }
+
+  fn hides_caret(&self) -> bool {
+    matches!(&self.preedit, Some(preedit) if preedit.cursor.is_none())
+  }
+
   /// The preedit's length in bytes, 0 without one.
   fn preedit_len(&self) -> usize {
     self
@@ -665,8 +688,9 @@ impl InputNode {
 
   /// Scrolls the text sideways to keep the caret inside `content`, then
   /// places the caret and the selection. Called after the text node's own
-  /// layout.
-  pub(crate) fn place(&mut self, content: Rect) {
+  /// layout. Returns what looks different, for text that is the same.
+  pub(crate) fn place(&mut self, content: Rect) -> Moved {
+    let (old_caret, old_scroll, old_looks) = (self.caret, self.scroll, self.looks);
     let at = self.shown_index(self.edit.cursor);
     let caret = match &self.preedit {
       Some(preedit) => {
@@ -696,11 +720,11 @@ impl InputNode {
     let (top, height) = self.glyph_box(top, height);
     self.caret = Rect::new(origin.x + x, origin.y + top, 1.0, height);
     self.area = content;
-    self.selection = match self.shown_selection() {
+    let selection = match self.shown_selection() {
       Some(range) => highlights(&self.text, range),
       None => Vec::new(),
     };
-    self.underline = match &self.preedit {
+    let underline = match &self.preedit {
       Some(preedit) => highlights(&self.text, at..at + preedit.text.len())
         .into_iter()
         .map(|span| {
@@ -710,6 +734,21 @@ impl InputNode {
         .collect(),
       None => Vec::new(),
     };
+    self.looks = (self.hides_caret(), self.showing_placeholder());
+    // The same bytes are drawn elsewhere, or in another color.
+    let redrawn = self.scroll != old_scroll
+      || self.looks != old_looks
+      || self.selection != selection
+      || self.underline != underline;
+    self.selection = selection;
+    self.underline = underline;
+    if redrawn {
+      Moved::All
+    } else if self.caret != old_caret {
+      Moved::Caret(old_caret)
+    } else {
+      Moved::Nothing
+    }
   }
 
   /// The text position nearest `point`, in window coordinates, and

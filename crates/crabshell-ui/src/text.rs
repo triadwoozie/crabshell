@@ -15,6 +15,7 @@ use std::borrow::Cow;
 use std::cell::{Cell, RefCell, RefMut};
 use std::collections::{HashMap, HashSet};
 use std::ffi::CString;
+use std::ops::Range;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -24,9 +25,9 @@ use cosmic_text::skrifa::raw::TableProvider;
 use cosmic_text::skrifa::raw::tables::gsub::SubstitutionSubtables;
 use cosmic_text::skrifa::{FontRef, GlyphId, GlyphNameSource, MetadataProvider};
 use cosmic_text::{
-  Align, Attrs, Buffer, CacheKey, CacheKeyFlags, Command, Ellipsize, EllipsizeHeightLimit, Family,
-  FeatureTag, FontFeatures, FontSystem, FontVariations, Hinting, LayoutGlyph, LayoutRun, Metrics,
-  Shaping, SwashCache, Weight, Wrap,
+  Align, Attrs, AttrsList, Buffer, BufferLine, CacheKey, CacheKeyFlags, Command, Ellipsize,
+  EllipsizeHeightLimit, Family, FeatureTag, FontFeatures, FontSystem, FontVariations, Hinting,
+  LayoutGlyph, LayoutRun, LineEnding, LineIter, Metrics, Shaping, SwashCache, Weight, Wrap,
 };
 use fontconfig::{CharSet, FC_FAMILY, FC_SLANT, FC_SLANT_ITALIC, FC_WEIGHT, Fontconfig, Pattern};
 use taffy::AvailableSpace;
@@ -1159,6 +1160,11 @@ impl TextNode {
     true
   }
 
+  /// Whether its content or a setting changed since it was shaped.
+  pub(crate) fn needs_shaping(&self) -> bool {
+    self.stale
+  }
+
   /// Whether the text's width depends on the space it gets: it wraps or
   /// is elided. Plain one-line text is always as wide as it is.
   fn fits_width(&self) -> bool {
@@ -1220,15 +1226,25 @@ impl TextNode {
       Elide::Middle => Ellipsize::Middle(lines),
       Elide::End => Ellipsize::End(lines),
     });
-    self.buffer.set_size(None, None);
-    self.shape(&fonts, &families, &style, text);
-    let missing = self.fallback_chars(&fonts, &families, text.font_system().db());
+    // A plain text's lines keep their width, so the ones that didn't change
+    // aren't laid out again. An ellipsis would hide characters from the
+    // search for fallback fonts, and a trim measures whole lines.
+    if self.elide != Elide::None || self.trim != Trim::None {
+      self.buffer.set_size(None, None);
+    }
+    let fresh = self.style.is_none() || self.fonts_added != fonts_added();
+    let shaped = self.shape(&fonts, &families, &style, fresh, text);
+    let missing = self.fallback_chars(&fonts, &families, &shaped, text.font_system().db());
     let mut gained = false;
     for (font, chars) in missing {
       gained |= text.load_fallbacks(&font, &chars);
     }
     if gained {
-      self.shape(&fonts, &families, &style, text);
+      for line in &mut self.buffer.lines[shaped] {
+        line.reset_shaping();
+      }
+      self.buffer.shape_until_scroll(text.font_system(), false);
+      self.extent.set(None);
     }
     // A ligature font draws a name it lacks as one glyph.
     if let Some((name, None)) = &named
@@ -1265,19 +1281,25 @@ impl TextNode {
   }
 
   /// Shapes the text with `fonts` and `families`: the text's own first,
-  /// then each span's.
+  /// then each span's. A plain text keeps the lines that are the same
+  /// unless `fresh`. Returns the lines it shaped.
   fn shape(
     &mut self,
     fonts: &[Font],
     families: &[Option<Rc<str>>],
     style: &TextStyle,
+    fresh: bool,
     text: &mut Fonts,
-  ) {
+  ) -> Range<usize> {
     let own = attrs(&fonts[0], families[0].as_deref(), text);
+    let mut shaped = None;
     if self.spans.is_empty() {
-      self
-        .buffer
-        .set_text(&self.content, &own, Shaping::Advanced, None);
+      shaped = (!fresh).then(|| self.replace_lines(&own)).flatten();
+      if shaped.is_none() {
+        self
+          .buffer
+          .set_text(&self.content, &own, Shaping::Advanced, None);
+      }
     } else {
       let spans = self.spans.iter().enumerate().map(|(index, span)| {
         let font = &fonts[index + 1];
@@ -1300,12 +1322,57 @@ impl TextNode {
     for line in &mut self.buffer.lines {
       line.set_align(align);
     }
+    // The buffer doesn't look for lines put in from outside.
+    for line in shaped.clone().into_iter().flatten() {
+      self.buffer.line_layout(text.font_system(), line);
+    }
     self.buffer.shape_until_scroll(text.font_system(), false);
     self.extent.set(None);
+    shaped.unwrap_or(0..self.buffer.lines.len())
   }
 
-  /// Characters that need a fallback font, by the font they were asked
-  /// in: those that came out as the missing-glyph box, and those drawn
+  /// Puts the content's lines into the buffer, keeping those at the start
+  /// and the end that are the same in the same `attrs`. Returns where the
+  /// new ones are, or `None`, having changed nothing, if none is the same.
+  fn replace_lines(&mut self, attrs: &Attrs<'_>) -> Option<Range<usize>> {
+    let attrs = AttrsList::new(attrs);
+    let mut lines: Vec<_> = LineIter::new(&self.content)
+      .map(|(range, ending)| (&self.content[range], ending))
+      .collect();
+    // A text that ends in a line break has an empty line after it.
+    if lines
+      .last()
+      .is_none_or(|(_, ending)| *ending != LineEnding::None)
+    {
+      lines.push(("", LineEnding::None));
+    }
+    let old = &mut self.buffer.lines;
+    let same = |(old, (text, ending)): &(&BufferLine, &(&str, LineEnding))| {
+      old.text() == *text && old.ending() == *ending && *old.attrs_list() == attrs
+    };
+    let start = old.iter().zip(&lines).take_while(same).count();
+    let end = old[start..]
+      .iter()
+      .rev()
+      .zip(lines[start..].iter().rev())
+      .take_while(same)
+      .count();
+    if start + end == 0 {
+      return None;
+    }
+    let new = start..lines.len() - end;
+    let gone = start..old.len() - end;
+    old.splice(
+      gone,
+      lines[new.clone()]
+        .iter()
+        .map(|(text, ending)| BufferLine::new(*text, *ending, attrs.clone(), Shaping::Advanced)),
+    );
+    Some(new)
+  }
+
+  /// Characters in `lines` that need a fallback font, by the font they
+  /// were asked in: those that came out as the missing-glyph box, and those drawn
   /// from a face outside that font's family. The second kind may have
   /// come from a fallback loaded for another weight or family, so
   /// fontconfig is asked again for this one. Spans differ only in weight
@@ -1314,6 +1381,7 @@ impl TextNode {
     &self,
     fonts: &[Font],
     families: &[Option<Rc<str>>],
+    lines: &Range<usize>,
     db: &Database,
   ) -> Vec<(Font, Vec<char>)> {
     let in_family = |glyph: &LayoutGlyph| {
@@ -1327,7 +1395,8 @@ impl TextNode {
     };
     let mut missing: Vec<(Font, Vec<char>)> = Vec::new();
     let mut seen = HashSet::new();
-    for run in self.buffer.layout_runs() {
+    let runs = self.buffer.layout_runs();
+    for run in runs.filter(|run| lines.contains(&run.line_i)) {
       let fallback = |glyph: &&LayoutGlyph| glyph.glyph_id == 0 || !in_family(glyph);
       for glyph in run.glyphs.iter().filter(fallback) {
         let font = fonts[glyph.metadata.min(fonts.len() - 1)];

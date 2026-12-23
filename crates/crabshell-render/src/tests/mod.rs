@@ -19,6 +19,7 @@ mod damage;
 mod dashes;
 mod decode;
 mod disk;
+mod edits;
 mod effects;
 mod filters;
 mod font_axes;

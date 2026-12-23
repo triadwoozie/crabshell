@@ -26,7 +26,7 @@ use crate::geometry::{Affine, Point, Projective, Rect};
 use crate::scroll::{BAR_MIN_LENGTH, BAR_WIDTH};
 use crate::style::{Font, Quarter, Shadow, Style};
 use crate::text::{Fonts, TextStyle, fonts_added};
-use crate::text_input::DEFAULT_WIDTH;
+use crate::text_input::{DEFAULT_WIDTH, Moved};
 use crate::tree::{Axis, Node, NodeId, NodeKind, Tree, add_damage, centered, icon_rect};
 use crate::widgets::{Align, Justify};
 
@@ -71,6 +71,7 @@ impl Tree {
         &mut Vec::new(),
         text.font_system(),
       );
+      self.reveal_caret(text.font_system());
       self.reveal_rects(text.font_system());
       self.needs_place = false;
       // Scrolled content moved under the pointer, as a layout would.
@@ -139,12 +140,7 @@ impl Tree {
       self
         .taffy
         .compute_layout_with_measure(root, available, |inputs, _id, node, style| {
-          taffy::compute_leaf_layout(
-            inputs,
-            style,
-            |_, _| 0.0,
-            |known, available| measure(node, fonts, known, available),
-          )
+          measure_leaf(inputs, style, node, fonts)
         });
     if let Err(error) = measured {
       tracing::error!(%error, "taffy failed to lay out a window");
@@ -215,6 +211,7 @@ impl Tree {
         moved = true;
       }
       if moved {
+        self.scrolled = true;
         let root = self.root;
         self.place(
           root,
@@ -347,12 +344,7 @@ impl Tree {
       self
         .taffy
         .compute_layout_with_measure(root, available, |inputs, _id, node, style| {
-          taffy::compute_leaf_layout(
-            inputs,
-            style,
-            |_, _| 0.0,
-            |known, available| measure(node, fonts, known, available),
-          )
+          measure_leaf(inputs, style, node, fonts)
         });
     match (measured, self.taffy.layout(root)) {
       // At least 1 px a side: xdg_positioner and layer-shell refuse empty.
@@ -704,6 +696,8 @@ impl Tree {
     // that overflows it. Only a clipping style cuts its children's
     // overflow; otherwise it shows, as in CSS.
     let mut painted = rect;
+    let mut redrawn = node.changed;
+    let mut caret = None;
     // A fading shadow is drawn anywhere between its start and its end.
     let fading = node.fade.as_ref().map(|fade| Cow::Borrowed(&fade.from));
     for style in [Some(node.effective_style()), fading].into_iter().flatten() {
@@ -727,7 +721,11 @@ impl Tree {
       // own rectangle.
       NodeKind::Input(input) => {
         input.finish(content, fonts);
-        input.place(content);
+        match input.place(content) {
+          Moved::Nothing => {}
+          Moved::Caret(from) => caret = Some([from, input.caret]),
+          Moved::All => redrawn = true,
+        }
       }
       NodeKind::Icon(icon) => painted = painted.union(icon_rect(content, icon.size)),
       NodeKind::Image(image) if !image.preload => {
@@ -746,11 +744,15 @@ impl Tree {
     };
     match node.rect {
       None => add_damage(&mut self.damage, drawn),
-      Some(_) if node.window_painted != window_painted || node.changed => {
+      Some(_) if node.window_painted != window_painted || redrawn => {
         add_damage(&mut self.damage, node.drawn);
         add_damage(&mut self.damage, drawn);
       }
-      Some(_) => {}
+      Some(_) => {
+        for at in caret.into_iter().flatten() {
+          add_damage(&mut self.damage, through(chain, at.intersect(rect)));
+        }
+      }
     }
     node.drawn = drawn;
     let clips = node.clips();
@@ -796,7 +798,7 @@ impl Tree {
       self.measured.push((Rc::clone(measure), size));
     }
     // Moved within its own coordinates, not by a transform around it.
-    let moved = node.rect != Some(rect) || node.painted != painted || node.changed;
+    let moved = node.rect != Some(rect) || node.painted != painted || redrawn || caret.is_some();
     node.clips = clips;
     node.casts = casts;
     node.plain = chain.is_empty();
@@ -994,9 +996,32 @@ fn bar_width(bar: Style) -> f32 {
     .unwrap_or(BAR_WIDTH)
 }
 
+/// taffy's size for a leaf: the one it was given, or measured. Placing it
+/// lays its text out in that size, so taffy's last pass, which gives both
+/// sides, measures nothing.
+pub(crate) fn measure_leaf(
+  inputs: taffy::LayoutInput,
+  style: &taffy::Style,
+  node: Option<&mut Node>,
+  fonts: &mut FontSystem,
+) -> taffy::LayoutOutput {
+  let given = inputs.run_mode == taffy::RunMode::PerformLayout
+    && inputs.known_dimensions.width.is_some()
+    && inputs.known_dimensions.height.is_some();
+  taffy::compute_leaf_layout(
+    inputs,
+    style,
+    |_, _| 0.0,
+    |known, available| match given {
+      true => taffy::Size::ZERO,
+      false => measure(node, fonts, known, available),
+    },
+  )
+}
+
 /// Measures a leaf as [`measure_own`] does, on its side when it is
 /// turned a quarter.
-pub(crate) fn measure(
+fn measure(
   node: Option<&mut Node>,
   fonts: &mut FontSystem,
   known: taffy::Size<Option<f32>>,

@@ -247,10 +247,7 @@ impl<'a> NodeView<'a> {
             color.b,
             color.a / 3,
           )),
-          // An input method may ask for no caret while it composes.
-          caret: (input.focused
-            && !matches!(&input.preedit, Some(preedit) if preedit.cursor.is_none()))
-          .then_some(input.caret),
+          caret: input.shows_caret().then_some(input.caret),
           selection: if input.focused { &input.selection } else { &[] },
           area: input.area,
           underline: &input.underline,

@@ -472,3 +472,70 @@ fn a_triple_click_selects_a_line_and_a_drag_after_it_whole_lines() {
   h.frame(&window);
   assert_eq!(copy(&window), "one two\nthree four");
 }
+
+#[test]
+fn moving_the_caret_repaints_only_the_caret_without_a_layout() {
+  let mut h = Harness::new();
+  let text = h.cx.signal(String::from("one\ntwo"));
+  let window = area(&mut h, text, |area| area);
+  let (rect, from) = shown(&window);
+  window.take_damage();
+  let synced = window.tree.borrow().synced;
+  window.key(&key(Key::Up));
+  assert!(window.needs_layout(), "so the platform draws a frame");
+  h.frame(&window);
+  let (_, to) = shown(&window);
+  assert_eq!(to.y, from.y - LINE);
+  assert_eq!(window.take_damage(), [from, to]);
+  assert_eq!(window.tree.borrow().synced, synced, "nothing was laid out");
+
+  // A move that lands where it was repaints nothing.
+  window.key(&key(Key::Up));
+  h.frame(&window);
+  window.key(&key(Key::Home));
+  h.frame(&window);
+  window.take_damage();
+  window.key(&key(Key::Home));
+  h.frame(&window);
+  assert_eq!(window.take_damage(), []);
+
+  // A selection may recolor glyphs that reach past it.
+  let shift = Modifiers {
+    shift: true,
+    ..Modifiers::default()
+  };
+  window.key(&with(Key::Right, shift));
+  h.frame(&window);
+  assert!(window.take_damage().contains(&rect));
+  assert_eq!(window.tree.borrow().synced, synced);
+}
+
+/// Prints what moving the caret and typing cost in 20 KB of text:
+///
+/// `cargo test --release -p crabshell-ui --lib time_a_long_text -- --ignored --nocapture`.
+#[test]
+#[ignore = "a measurement, not a check"]
+fn time_a_long_text() {
+  let mut h = Harness::new();
+  let line = "The quick brown fox jumps over the lazy dog, then sleeps.\n";
+  let text = h.cx.signal(line.repeat(20_480 / line.len()));
+  let window = area(&mut h, text, |area| area.style(Style::new().width(280.0)));
+  let mut time = |name, events: [KeyEvent; 2]| {
+    let mut times: Vec<_> = (0..200)
+      .map(|n| {
+        let start = std::time::Instant::now();
+        window.key(&events[n % 2]);
+        h.frame(&window);
+        start.elapsed()
+      })
+      .collect();
+    times.sort();
+    println!(
+      "{name}: {:?} in the middle, {:?} at most",
+      times[100], times[199]
+    );
+  };
+  time("move the caret", [key(Key::Left), key(Key::Right)]);
+  time("type a letter", [typed("a"), key(Key::Backspace)]);
+  time("break a line", [key(Key::Enter), key(Key::Backspace)]);
+}

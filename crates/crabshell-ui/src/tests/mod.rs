@@ -75,6 +75,7 @@ mod style_calls;
 mod text;
 mod text_area;
 mod text_input;
+mod text_lines;
 mod text_styles;
 mod timer;
 mod transform;
