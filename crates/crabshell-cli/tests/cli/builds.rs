@@ -136,6 +136,17 @@ fn a_crash_and_a_stop_during_a_rebuild_dont_wait_for_it() {
   assert_eq!(supervised.log().matches(built).count(), 1, "still building");
   // A paused shell acts on SIGTERM late, so cargo ends before it.
   kill("-STOP", starts[1].1);
+  // `kill` returns before the shell stops, and a SIGTERM that lands first
+  // ends it.
+  let status = format!("/proc/{}/status", starts[1].1);
+  let deadline = Instant::now() + Duration::from_secs(10);
+  while !std::fs::read_to_string(&status)
+    .expect("the shell runs")
+    .contains("State:\tT")
+  {
+    assert!(Instant::now() < deadline, "the shell never stopped");
+    std::thread::sleep(Duration::from_millis(5));
+  }
   supervised.signal("-TERM");
   std::thread::sleep(Duration::from_millis(500));
   kill("-CONT", starts[1].1);
