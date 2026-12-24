@@ -124,6 +124,13 @@ impl<G, K: Clone + PartialEq> Grabs<G, K> {
     cleared
   }
 
+  /// Ends the grabs whose signal turned false or went.
+  pub(crate) fn end_closed(&mut self) {
+    self
+      .list
+      .retain(|held| untrack(|| held.signal.try_get()) == Some(true));
+  }
+
   /// The compositor cleared the grab whose events carry `id`: it ends,
   /// and its signal turns false.
   pub(crate) fn cleared(&mut self, id: u64) {

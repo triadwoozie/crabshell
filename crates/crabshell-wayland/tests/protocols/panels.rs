@@ -473,3 +473,45 @@ fn after_frame_probes_each_output_with_a_staying_surface() {
   );
   cx.owner().dispose();
 }
+
+/// Hyprland never gives a layer surface the keyboard again when it gave it
+/// up while a focus grab still held it and no other window could take it,
+/// as on an empty workspace. So a grab ends before the commit that gives
+/// the keyboard up, and starts after the one that asks for it.
+#[test]
+fn a_focus_grab_ends_before_its_window_gives_up_the_keyboard() {
+  let (fake, mut event_loop) = connect(Globals {
+    toplevels: true,
+    focus_grab: true,
+    ..Globals::default()
+  });
+  let cx = Cx::new(Runtime::current().new_owner());
+  let open = cx.signal(false);
+  let panel = PanelWindow::new(&Output::new("FAKE-1"))
+    .anchors(Edge::Top)
+    .width(200)
+    .height(100)
+    .keyboard_focus(move || match open.get() {
+      true => KeyboardFocus::Exclusive,
+      false => KeyboardFocus::None,
+    })
+    .focus_grab(open);
+  let panel = event_loop.platform().add_window(Window::new(&cx, panel));
+  frames(&mut event_loop, panel, 1);
+  let order = |fake: &Fake| -> Vec<String> {
+    let wanted = |line: &String| line.starts_with("grab") || line.starts_with("keyboard");
+    fake.log().into_iter().filter(wanted).collect()
+  };
+  for _ in 0..2 {
+    fake.clear();
+    open.set(true);
+    wait(&mut event_loop, "the grab", |_| order(&fake).len() == 2);
+    assert_eq!(order(&fake), ["keyboard Value(Exclusive)", "grab"]);
+    fake.clear();
+    open.set(false);
+    wait(&mut event_loop, "the grab's end", |_| {
+      order(&fake).len() == 2
+    });
+    assert_eq!(order(&fake), ["grab destroyed", "keyboard Value(None)"]);
+  }
+}

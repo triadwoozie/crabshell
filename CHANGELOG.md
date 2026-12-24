@@ -48,6 +48,7 @@
 - Changed `crabshell-cli`'s dev profile to compile the config crate at `opt-level = 0` while keeping dependencies at `opt-level = "s"` and the hot rasterization, image-decoding, and glyph crates at `opt-level = 3`, cutting cold full-config rebuilds by about 3x without slowing incremental edits.
 - Added `cx.scale()`, the scale the window around a widget draws at, as a signal that follows its monitor. The `Tray` uses it to pick icons sent as pixels: it takes the smallest one that covers the icon's size on that monitor, where it used to pick for scale 2 on every monitor.
 - `SystemInfo::face` in `crabshell-services` now finds a picture picked from the system's own, by asking AccountsService while it runs. It used to show an older one or none.
+- Fixed a window with `focus_grab` and `keyboard_focus` in `crabshell-wayland` taking no keys from its second opening on, on an empty Hyprland workspace. The grab now ends before the window gives the keyboard up.
 - The audio service in `crabshell-services` shows no default sink or source when the audio server refuses to name one. It used to print a panic and keep the last one. It also asks for the default sink in one request instead of two.
 - An SVG whose nested `<svg>`, `<symbol>` or `<use>` is sized past `100%` is now refused in `crabshell-render`, since a small file could use that to take a huge amount of memory.
 - A captured window's logical size in `crabshell-wayland` is right on niri too, from its next release, the first that captures windows.

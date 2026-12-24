@@ -1232,9 +1232,13 @@ impl Platform {
     }
   }
 
-  /// One pass of the loop: takes popups, closes windows that asked, makes
-  /// new surfaces, updates toplevels, and lays out and draws.
+  /// One pass of the loop: ends closed focus grabs, takes popups, closes
+  /// windows that asked, makes new surfaces, updates toplevels, and lays
+  /// out and draws.
   fn run_pass(&mut self, drawn: &mut Vec<WindowId>) {
+    // Hyprland never focuses a layer surface again that gave the keyboard
+    // up under a grab, on a workspace without windows.
+    self.focus_grabs.grabs.end_closed();
     self.take_popups();
     self
       .windows

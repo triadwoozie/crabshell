@@ -135,6 +135,8 @@ pub struct Globals {
   /// `hyprland_global_shortcuts_manager_v1`, logging `shortcut <name>` for
   /// each one registered; see `shortcuts.rs`.
   pub global_shortcuts: bool,
+  /// `hyprland_focus_grab_manager_v1`; see `focus_grab.rs`.
+  pub focus_grab: bool,
 }
 
 /// Something the test runs on the fake's thread, with its state.
@@ -258,6 +260,9 @@ fn serve(stream: UnixStream, mut state: State, commands: Receiver<Command>) {
   }
   if state.globals.global_shortcuts {
     shortcuts::globals(&handle);
+  }
+  if state.globals.focus_grab {
+    focus_grab::globals(&handle);
   }
   if state.globals.shortcuts_inhibit {
     inhibit::globals(&handle);
@@ -773,6 +778,7 @@ impl Dispatch<ExtSessionLockSurfaceV1, ()> for State {
 }
 
 mod capture;
+mod focus_grab;
 mod foreign;
 pub mod gamma;
 mod inhibit;
