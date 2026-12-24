@@ -167,6 +167,8 @@ struct Work {
   canvas_verbs_prepared: u64,
   /// Path verbs canvases filled, in every tile.
   canvas_verbs_filled: u64,
+  /// Lines of text walked and glyphs drawn, in every tile.
+  text_steps: u64,
 }
 
 impl Renderer {
@@ -422,6 +424,13 @@ impl Renderer {
       self.work.canvas_verbs_prepared,
       self.work.canvas_verbs_filled,
     )
+  }
+
+  /// The lines of text walked and glyphs drawn in every tile so far, for
+  /// tests.
+  #[cfg(test)]
+  pub(crate) fn text_steps(&self) -> u64 {
+    self.work.text_steps
   }
 
   /// A renderer that looks icon names up in `bases` instead of the

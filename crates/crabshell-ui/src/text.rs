@@ -1669,15 +1669,14 @@ impl TextNode {
   /// lines goes through here, so drawing, hit testing, selection and
   /// links agree.
   pub(crate) fn runs(&self) -> impl Iterator<Item = TextRun<'_>> {
+    // Without blanks dropped, the left edge stays where it is.
+    let moved = 1.0 - self.empty_line_place(false);
+    let elides = self.elide != Elide::None;
     self
       .buffer
       .layout_runs()
       .take(self.max_lines as usize)
-      .map(|run| {
-        // Without blanks dropped, the left edge stays where it is.
-        let moved = 1.0 - self.empty_line_place(false);
-        TextRun::shown(run, moved)
-      })
+      .map(move |run| TextRun::shown(run, elides, moved))
   }
 
   pub(crate) fn width(&self) -> f32 {
@@ -1756,10 +1755,10 @@ impl<'a> TextRun<'a> {
   /// shortcut: works around cosmic-text 0.19's word wrap, which starts
   /// the elided line at the blank before the word that wrapped; drop it
   /// once an upgrade fixes that.
-  fn shown(run: LayoutRun<'a>, moved: f32) -> TextRun<'a> {
+  fn shown(run: LayoutRun<'a>, elides: bool, moved: f32) -> TextRun<'a> {
     // The ellipsis holds no bytes; a line that starts inside its buffer
     // line was wrapped.
-    let elided = run.glyphs.iter().any(|glyph| glyph.start == glyph.end);
+    let elided = elides && run.glyphs.iter().any(|glyph| glyph.start == glyph.end);
     let blank = |glyph: &&LayoutGlyph| {
       glyph.start > 0
         && glyph.start < glyph.end

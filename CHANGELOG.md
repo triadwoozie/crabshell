@@ -54,6 +54,7 @@
 - Typing in a long text is about 70 times as fast in `crabshell-ui`: a letter typed in 20 KB takes 0.09 ms of layout instead of 6 ms, since only the edited line is shaped again. Moving the caret there takes 0.03 ms instead of 0.57 ms, and repaints only the caret.
 - A `Slider`, `ListView`, `GridView`, `SwipeView`, `PathView`, `TableView`, `Tray` and `Video` each take about 4 to 8 KB less memory, and a `child_when(true, …)` in a config 2 KB less. The child is built once instead of through a list that follows its items.
 - Fixed Home and End in a `TextInput` with text selected, and Ctrl+Home and Ctrl+End in a `TextArea`, in `crabshell-ui`. They dropped the selection where it was; now they also move the caret to the start or the end.
+- Drawing a page of text on the CPU is about three times as fast in `crabshell-render`, and no longer gets slower with the lines above and below it: a full HD page of a 2,000 line text takes 2 ms instead of 62 ms. A letter that crosses a tile's edge no longer shifts by a quarter pixel there.
 
 ## 1.3.0
 

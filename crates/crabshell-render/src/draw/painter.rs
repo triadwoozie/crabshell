@@ -1333,14 +1333,21 @@ impl Painter<'_> {
       scale, left, top, ..
     } = self.grid;
     let origin = text.origin();
-    let x = origin.x * scale - left;
+    // A glyph's quarter pixel is chosen from the text's first whole pixel,
+    // not the tile's, so the parts of it in two tiles agree.
+    let start = (origin.x * scale).floor();
+    let x = origin.x * scale - start;
+    let left = start - left;
     for run in text.runs() {
+      self.work.text_steps += 1;
       // Rounded in buffer coordinates, so every area drawn agrees.
       let baseline = ((origin.y + run.line_y) * scale).round() - top;
-      if baseline + run.line_height * scale < 0.0
-        || baseline - run.line_height * scale > pixmap.height() as f32
-      {
+      if baseline + run.line_height * scale < 0.0 {
         continue;
+      }
+      // Lines go down, so the rest are below too.
+      if baseline - run.line_height * scale > pixmap.height() as f32 {
+        break;
       }
       // A lit link takes the hover color, if the text has one.
       let span_color = |span: &Span, glyph: &LayoutGlyph| match text.glyph_lit(run.line_i, glyph) {
@@ -1355,7 +1362,14 @@ impl Painter<'_> {
           self.grid.linear.kx,
           self.grid.linear.sy,
         ) == (1.0, 0.0, 0.0, 1.0);
+      // How far a glyph may reach past its own width.
+      let reach = 2.0 * run.line_height * scale;
       for glyph in run.glyphs.iter() {
+        let from = left + x + glyph.x * scale;
+        if from + glyph.w * scale + reach < 0.0 || from - reach > pixmap.width() as f32 {
+          continue;
+        }
+        self.work.text_steps += 1;
         let span = text.span(run.line_i, glyph);
         let color = text.selected_color(run.line_i, glyph);
         let color = color.or_else(|| span.and_then(|span| span_color(span, glyph)));
@@ -1377,7 +1391,7 @@ impl Painter<'_> {
         }) else {
           continue;
         };
-        let left = physical.x + image.placement.left;
+        let left = left as i32 + physical.x + image.placement.left;
         let top = physical.y - image.placement.top;
         let (width, height) = (image.placement.width, image.placement.height);
         match image.content {
