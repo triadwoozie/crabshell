@@ -638,6 +638,23 @@ fn a_frozen_watcher_leaves_the_shell_answering() {
 }
 
 #[test]
+fn a_watcher_that_leaves_while_it_is_asked_is_taken_over_quietly() {
+  let bus = PrivateBus::start();
+  let mut shell = Harness::new(online(&bus));
+  // As the old shell on a reload: it leaves with the call unanswered.
+  let leaving = shell.block_on(bus.connect(&[WATCHER]));
+  let logs = capture_logs(|| {
+    shell.cx.tray();
+    shell.run_until(Instant::now() + Duration::from_millis(100));
+    shell.block_on(leaving.close()).expect("the watcher leaves");
+    shell.run_until(Instant::now() + Duration::from_millis(100));
+  });
+  assert!(logs.contains("another program runs"), "{logs}");
+  assert!(logs.contains("running the tray watcher"), "{logs}");
+  assert!(!logs.contains("didn't answer"), "{logs}");
+}
+
+#[test]
 fn an_idle_tray_wakes_nothing() {
   let bus = PrivateBus::start();
   let mut shell = Harness::new(online(&bus));

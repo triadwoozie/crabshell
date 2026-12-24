@@ -30,7 +30,7 @@ use zbus::message::Type as Kind;
 use zbus::names::BusName;
 use zbus::{Connection, DeserializeDict, DynamicType, Message, ObjectPath, Type};
 
-use crate::dbus::{BUS, BUS_PATH, CALL_TIMEOUT, Messages, PROPERTIES, bus_call, owner_rule};
+use crate::dbus::{BUS, BUS_PATH, CALL_TIMEOUT, Messages, PROPERTIES, bus_call, owner, owner_rule};
 use crate::{Shared, cut};
 use menu::{DBUSMENU, OpenMenu};
 pub use menu::{MenuEntry, MenuToggle, TrayMenu};
@@ -442,7 +442,13 @@ impl Service {
       // Apart from the message loop, so a frozen watcher can't stall it.
       let (service, connection) = (Rc::clone(self), connection.clone());
       self.shared.spawn(async move {
-        if let Err(error) = service.use_watcher(&connection, &host).await {
+        let Err(error) = service.use_watcher(&connection, &host).await else {
+          return;
+        };
+        // On a reload the old shell leaves while it is asked, and its name
+        // comes here.
+        let ours = connection.unique_name().map(|name| name.to_string());
+        if owner(&connection, WATCHER).await != ours {
           tracing::warn!(%error, "the running tray watcher didn't answer");
         }
       });
