@@ -1,6 +1,6 @@
-//! The elided last line of wrapped text, which cosmic-text 0.19 starts
-//! with the space it broke at: crabshell drops it everywhere it reads
-//! the lines.
+//! The last line of wrapped text that elides, which cosmic-text 0.19
+//! starts with the space it broke at: crabshell drops it everywhere it
+//! reads the lines.
 
 use crate::select::text_hit;
 use crate::style::{Font, TextAlign};
@@ -99,16 +99,28 @@ fn an_end_aligned_elided_line_keeps_its_right_edge() {
 }
 
 #[test]
-fn right_to_left_text_is_left_as_cosmic_text_lays_it_out() {
+fn a_right_to_left_line_drops_the_space_at_its_right() {
   let mut text = Fonts::new();
-  let node = elided(&mut text, "שלום עולם זה טקסט ארוך מאוד שלא נכנס", None);
-  for (run, raw) in node.runs().zip(node.buffer.layout_runs()) {
+  let content = "שלום עולם זה טקסט ארוך מאוד שלא נכנס";
+  for align in [None, Some(TextAlign::Center), Some(TextAlign::End)] {
+    let node = elided(&mut text, content, align);
+    let run = node.runs().nth(1).expect("a second line");
     assert!(run.rtl);
-    let xs = |glyphs: &[cosmic_text::LayoutGlyph]| -> Vec<(usize, f32)> {
-      glyphs.iter().map(|g| (g.start, g.x)).collect()
+    assert_ne!(glyph_texts(&node, 1)[0], " ");
+    let first = run.glyphs.first().expect("glyphs");
+    let last = run.glyphs.last().expect("glyphs");
+    let (left, right) = (last.x, 80.0 - (first.x + first.w));
+    let off = match align {
+      None => right,
+      Some(TextAlign::Center) => left - right,
+      _ => left,
     };
-    assert_eq!(xs(&run.glyphs), xs(raw.glyphs));
-    assert_eq!(run.line_w, raw.line_w);
+    assert!(off.abs() < 0.5, "{align:?}: {left} and {right}");
+    // A click on the right of the second letter goes before it.
+    let second = &run.glyphs[1];
+    let y = run.line_top + run.line_height / 2.0;
+    let at = Point::new(second.x + second.w * 0.75, y);
+    assert_eq!(text_hit(&node, at), second.start, "{align:?}");
   }
 }
 
@@ -125,4 +137,32 @@ fn a_click_on_an_elided_line_hits_the_glyph_drawn_there() {
   assert_eq!(text_hit(&node, at), h.start);
   // Left of the line, the caret goes before its first glyph shown.
   assert_eq!(text_hit(&node, Point::new(-2.0, y)), t.start);
+}
+
+#[test]
+fn a_wrapped_line_that_fits_starts_with_a_letter() {
+  let mut text = Fonts::new();
+  let content = "A bold toast with a longer body that wraps on two lines";
+  for elide in [Elide::End, Elide::None] {
+    for lines in 2..=9 {
+      for width in 60..=320 {
+        let mut node = TextNode::new();
+        node.set_content(String::from(content));
+        node.set_max_lines(lines);
+        node.set_elide(elide);
+        node.prepare(TextStyle::from(Font::new("sans-serif", 13.0)), &mut text);
+        let width = width as f32;
+        let place = Rect::new(0.0, 0.0, width, 200.0);
+        node.finish_at(place, Some(width), text.font_system());
+        for run in node.runs() {
+          let first = run.glyphs.first().expect("a line with letters");
+          assert_ne!(
+            &run.text[first.start..first.end],
+            " ",
+            "a line starts with a blank: {lines} lines, {width} wide, {elide:?}"
+          );
+        }
+      }
+    }
+  }
 }

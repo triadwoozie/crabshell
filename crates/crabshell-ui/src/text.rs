@@ -1689,14 +1689,15 @@ impl TextNode {
   /// lines goes through here, so drawing, hit testing, selection and
   /// links agree.
   pub(crate) fn runs(&self) -> impl Iterator<Item = TextRun<'_>> {
-    // Without blanks dropped, the left edge stays where it is.
-    let moved = 1.0 - self.empty_line_place(false);
     let elides = self.elide != Elide::None;
     self
       .buffer
       .layout_runs()
       .take(self.max_lines as usize)
-      .map(move |run| TextRun::shown(run, elides, moved))
+      .map(move |run| {
+        let place = self.empty_line_place(run.rtl);
+        TextRun::shown(run, elides, place)
+      })
   }
 
   pub(crate) fn width(&self) -> f32 {
@@ -1761,24 +1762,23 @@ pub struct TextRun<'a> {
   pub line_height: f32,
   /// The line's width.
   pub line_w: f32,
-  /// How far left the glyphs were moved, and the first byte shown.
+  /// How far left the glyphs were moved, less than 0 for right, and the
+  /// first byte shown.
   pub(crate) shift: f32,
   pub(crate) first: usize,
 }
 
 impl<'a> TextRun<'a> {
-  /// `run` with the blanks dropped that open an elided left-to-right line
-  /// cut out of a longer one, the glyphs after them moved left by
-  /// `moved` times what they took: 1 for a line placed from the left, a
-  /// half for a centered one and 0 for one placed from the right.
+  /// `run` with the blanks dropped that open a wrapped line of text that
+  /// `elides`. The glyphs after them take their share of that room, by the
+  /// line's `place` in its box: 0 at the left, a half in the center and 1
+  /// at the right.
   ///
   /// shortcut: works around cosmic-text 0.19's word wrap, which starts
-  /// the elided line at the blank before the word that wrapped; drop it
-  /// once an upgrade fixes that.
-  fn shown(run: LayoutRun<'a>, elides: bool, moved: f32) -> TextRun<'a> {
-    // The ellipsis holds no bytes; a line that starts inside its buffer
-    // line was wrapped.
-    let elided = elides && run.glyphs.iter().any(|glyph| glyph.start == glyph.end);
+  /// the last line it allows at the blank before the word that wrapped;
+  /// drop it once an upgrade fixes that.
+  fn shown(run: LayoutRun<'a>, elides: bool, place: f32) -> TextRun<'a> {
+    // A line that starts inside its buffer line was wrapped.
     let blank = |glyph: &&LayoutGlyph| {
       glyph.start > 0
         && glyph.start < glyph.end
@@ -1787,15 +1787,17 @@ impl<'a> TextRun<'a> {
           .get(glyph.start..glyph.end)
           .is_some_and(|text| text.chars().all(char::is_whitespace))
     };
-    let dropped = match elided && !run.rtl {
-      true => run.glyphs.iter().take_while(blank).count(),
-      false => 0,
+    let dropped = if elides {
+      run.glyphs.iter().take_while(blank).count()
+    } else {
+      0
     };
     let (glyphs, width, shift, first) = if dropped == 0 {
       (Cow::Borrowed(run.glyphs), 0.0, 0.0, 0)
     } else {
       let width: f32 = run.glyphs[..dropped].iter().map(|glyph| glyph.w).sum();
-      let shift = width * moved;
+      // Right-to-left blanks are on the line's right, others on its left.
+      let shift = width * if run.rtl { -place } else { 1.0 - place };
       let glyphs = run.glyphs[dropped..].iter().map(|glyph| LayoutGlyph {
         x: glyph.x - shift,
         ..glyph.clone()
