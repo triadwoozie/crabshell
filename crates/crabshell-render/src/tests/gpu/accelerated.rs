@@ -1225,6 +1225,48 @@ fn an_idle_gpu_renderer_frees_its_targets_and_draws_the_same_after() {
   assert_eq!(gpu.full(&window, 1.0).pixels, first.pixels);
 }
 
+#[test]
+fn the_gpu_keeps_its_targets_between_an_animations_frames() {
+  use crabshell_ui::ShaderEffect;
+
+  let mut gpu = gpu_scene();
+  let progress = gpu.cx.signal(0.0_f32);
+  let mut windows = Vec::new();
+  for _ in 0..2 {
+    let panel = PanelWindow::new(&Output::new("DP-1")).child(
+      ShaderEffect::new(
+        "fn shade(uv: vec2<f32>) -> vec4<f32> { return vec4<f32>(uv, u.progress, 1.0); }",
+      )
+      .progress(move || progress.get())
+      .style(Style::new().width(32.0).height(32.0)),
+    );
+    let window = gpu.window(panel, 32.0, 32.0);
+    let buffer = Buffer::new(&window, 1.0);
+    windows.push((window, DamageHistory::new(), buffer));
+  }
+
+  // Two windows drawn once each, as at a clock's tick, are no animation.
+  for (window, history, buffer) in &mut windows {
+    gpu.draw(window, history, buffer);
+  }
+  gpu.renderer.trim_idle_images();
+  assert!(!gpu.renderer.gpu_holds_targets());
+
+  let (window, history, buffer) = &mut windows[0];
+  // The first makes the targets again, which can take a while.
+  for step in [0.4, 0.5, 0.6] {
+    progress.set(step);
+    gpu.frame(window);
+    gpu.draw(window, history, buffer);
+  }
+  gpu.renderer.trim_idle_images();
+  assert!(gpu.renderer.gpu_holds_targets(), "another frame is due");
+
+  let later = std::time::Instant::now() + std::time::Duration::from_secs(1);
+  gpu.renderer.trim_idle_at(later);
+  assert!(!gpu.renderer.gpu_holds_targets(), "it ended");
+}
+
 /// Vello can't blur a box whose corners differ, so the CPU does, once.
 #[test]
 fn gpu_shadows_of_uneven_corners_are_drawn_once_and_only_while_shown() {

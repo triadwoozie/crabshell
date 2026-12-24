@@ -144,6 +144,9 @@ pub struct DamageHistory {
   recent: VecDeque<(u64, Vec<PixelRect>)>,
   /// The layers the renderer keeps for the window's next draw.
   pub(crate) kept: crate::draw::Kept,
+  /// When the GPU last drew the window.
+  #[cfg(feature = "gpu")]
+  pub(crate) drawn: Option<std::time::Instant>,
 }
 
 /// What one frame repaints and reports.
@@ -177,6 +180,8 @@ impl DamageHistory {
       shape: None,
       recent: VecDeque::new(),
       kept: crate::draw::Kept::default(),
+      #[cfg(feature = "gpu")]
+      drawn: None,
     }
   }
 

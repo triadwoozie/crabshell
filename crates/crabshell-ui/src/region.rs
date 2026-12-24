@@ -298,7 +298,7 @@ fn quad_spans(corners: [[f32; 2]; 4], y: f32) -> Spans {
     .filter_map(|index| {
       let ([x0, y0], [x1, y1]) = (corners[index], corners[(index + 1) % 4]);
       // Half-open in y, so a corner on the row counts once.
-      ((y0 <= y && y < y1) || (y1 <= y && y < y0)).then(|| x0 + (y - y0) * (x1 - x0) / (y1 - y0))
+      ((y0 <= y && y < y1) || (y1 <= y && y < y0)).then_some(x0 + (y - y0) * (x1 - x0) / (y1 - y0))
     })
     .collect();
   crossings.sort_unstable_by(f32::total_cmp);

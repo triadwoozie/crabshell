@@ -155,7 +155,7 @@ pub(crate) fn fractional_scale(
     .unwrap_or(estimate);
   (1..=960)
     .contains(&scale_120)
-    .then(|| scale_120 as f64 / 120.0)
+    .then_some(scale_120 as f64 / 120.0)
 }
 
 /// Puts `info` in `known`'s place, and gives it back if it differs: Sway

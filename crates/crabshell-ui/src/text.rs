@@ -208,7 +208,7 @@ fn turns(values: &[f32]) -> [Option<f32>; 2] {
     _ => return [None, None],
   };
   if q.abs() < 1e-6 {
-    return [(r.abs() >= 1e-6).then(|| -s / r).and_then(inside), None];
+    return [(r.abs() >= 1e-6).then_some(-s / r).and_then(inside), None];
   }
   let discriminant = r * r - 4.0 * q * s;
   if discriminant < 0.0 {

@@ -556,10 +556,16 @@ impl Renderer {
   /// small icons, preloaded images, playing GIFs and failure markers, and
   /// what the GPU renders through.
   pub fn trim_idle_images(&mut self) {
+    self.trim_idle_at(std::time::Instant::now());
+  }
+
+  /// [`trim_idle_images`](Self::trim_idle_images) at `now`.
+  #[cfg_attr(not(feature = "gpu"), allow(unused_variables))]
+  pub(crate) fn trim_idle_at(&mut self, now: std::time::Instant) {
     let evicted = self.icons.trim_idle_images();
     #[cfg(feature = "gpu")]
     if let Some(gpu) = &mut self.gpu {
-      gpu.trim_idle();
+      gpu.trim_idle(now);
     }
     if evicted {
       crate::trim::heap();

@@ -12,6 +12,7 @@ use std::future::Future;
 use std::pin::pin;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::task::{Context, Poll, Wake, Waker};
+use std::time::{Duration, Instant};
 
 use cosmic_text::fontdb;
 use cosmic_text::{FontSystem, SwashCache};
@@ -31,6 +32,10 @@ pub(crate) use opening::{Opening, join_threads};
 
 /// How many GPU draws an unused shader target or input texture stays cached.
 pub(super) const IMAGE_RECENT: u64 = 64;
+
+/// Draws of a window closer together than this are one animation, such as a
+/// shader with `max_fps` or one that follows the music, not a shell at rest.
+const NEXT_FRAME: Duration = Duration::from_millis(250);
 
 /// Workaround for Vello 0.12's `resolve_solid_paths_only` early return:
 /// a scene with no patches (no text, gradients, or images) returns an empty
@@ -156,6 +161,8 @@ pub(crate) struct GpuRenderer {
   pack_pipeline: wgpu::ComputePipeline,
   pack_layout: wgpu::BindGroupLayout,
   target: Option<Target>,
+  /// The last draw that came right after another of the same window.
+  animated: Option<Instant>,
   scene: Scene,
   font_data: FontCache,
   shaders: shader::ShaderEngine,
@@ -215,6 +222,7 @@ impl GpuRenderer {
       pack_pipeline,
       pack_layout,
       target: None,
+      animated: None,
       scene: Scene::new(),
       font_data: FontCache::default(),
       shaders: shader::ShaderEngine::default(),
@@ -233,8 +241,12 @@ impl GpuRenderer {
   }
 
   /// Frees the textures and buffers draws render through, which the next
-  /// draw makes again, for an idle shell.
-  pub(crate) fn trim_idle(&mut self) {
+  /// draw makes again, for a shell idle at `now`. Between the frames of an
+  /// animation it keeps them, since making them costs more than the frame.
+  pub(crate) fn trim_idle(&mut self, now: Instant) {
+    if (self.animated).is_some_and(|at| now.duration_since(at) < NEXT_FRAME) {
+      return;
+    }
     self.target = None;
     self.shaders.trim_idle(&mut self.vello);
   }
@@ -285,6 +297,10 @@ impl GpuRenderer {
       return Ok(plan.report);
     };
 
+    let now = Instant::now();
+    if (history.drawn.replace(now)).is_some_and(|last| now.duration_since(last) < NEXT_FRAME) {
+      self.animated = Some(now);
+    }
     icons.start_tile((0, 0));
     self.scene.reset();
     let mut fonts = text.font_system();
