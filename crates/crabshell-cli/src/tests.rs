@@ -1331,6 +1331,22 @@ fn sha256_matches_nist_vectors() {
 }
 
 #[test]
+fn the_cache_asks_the_rustc_beside_cargo() {
+  use super::cache::rustc_beside;
+  let dir = std::env::temp_dir().join(format!("crabshell-rustc-beside-{}", std::process::id()));
+  let _ = std::fs::remove_dir_all(&dir);
+  std::fs::create_dir_all(&dir).expect("bin");
+  let cargo = dir.join("cargo");
+  // No rustc there, so the one on `PATH`.
+  assert_eq!(rustc_beside(&cargo), "rustc");
+  std::fs::write(dir.join("rustc"), "").expect("rustc");
+  assert_eq!(rustc_beside(&cargo), dir.join("rustc"));
+  // A bare `cargo` comes from `PATH`, and so does its rustc.
+  assert_eq!(rustc_beside(Path::new("cargo")), "rustc");
+  let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn cache_key_tracks_build_inputs_and_ignores_unrelated_files() {
   use super::cache;
   let dir = std::env::temp_dir().join(format!("crabshell-cache-key-{}", std::process::id()));

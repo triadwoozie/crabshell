@@ -136,10 +136,11 @@ fn a_wallpaper_is_named_by_its_first_bytes_before_its_extension() {
   // Named `.jpg` but a PNG.
   let misnamed = dirs.picture("photo.jpg", b"\x89PNG\r\n\x1a\n another");
   let _misnamed = sharing(&runtime, dirs.cache(), misnamed);
+  // The link beside the copy is replaced after it.
   until("the new copy", || {
     std::fs::read(dirs.cache().join("wallpaper.png")).is_ok_and(|bytes| bytes.ends_with(b"another"))
+      && names(&dirs.cache()) == ["wallpaper", "wallpaper.png"]
   });
-  assert_eq!(names(&dirs.cache()), ["wallpaper", "wallpaper.png"]);
 }
 
 #[test]

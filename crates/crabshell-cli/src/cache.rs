@@ -248,7 +248,7 @@ fn compute_key(config: &Path) -> Option<Key> {
   let manifest = std::fs::read_to_string(&manifest_path).ok()?;
   let lock = std::fs::read_to_string(&lock_path).ok()?;
   let internal_tops = scan_manifest_and_lock(&canon, &manifest, &lock)?;
-  let rustc_version = rustc_version()?;
+  let rustc_version = rustc_version(&canon)?;
 
   let mut hasher = Sha256::new();
   hasher.field(FORMAT_VERSION);
@@ -448,9 +448,24 @@ fn parse_dep_info(path: &Path) -> Option<Vec<PathBuf>> {
   Some(deps)
 }
 
-fn rustc_version() -> Option<Vec<u8>> {
-  let rustc = std::env::var_os("RUSTC").unwrap_or_else(|| OsString::from("rustc"));
+/// The rustc `cargo` builds with: the one beside it, as rustup and distros
+/// install them, else the one on `PATH`. A service that names only `CARGO`
+/// may have another rustc on its `PATH`, or none.
+pub(crate) fn rustc_beside(cargo: &Path) -> OsString {
+  let beside = cargo.with_file_name("rustc");
+  if cargo.is_absolute() && beside.is_file() {
+    return beside.into_os_string();
+  }
+  OsString::from("rustc")
+}
+
+/// Asked from `config`, as cargo runs there, so a rustup override for that
+/// directory counts.
+fn rustc_version(config: &Path) -> Option<Vec<u8>> {
+  let rustc =
+    std::env::var_os("RUSTC").unwrap_or_else(|| rustc_beside(Path::new(&crate::build::cargo())));
   let out = Command::new(rustc)
+    .current_dir(config)
     .arg("-Vv")
     .stdin(Stdio::null())
     .stderr(Stdio::null())
