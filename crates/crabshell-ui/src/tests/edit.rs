@@ -106,6 +106,22 @@ fn arrows_move_by_grapheme_or_word_and_shift_selects() {
 }
 
 #[test]
+fn home_and_end_leave_a_selection_for_the_ends_of_the_text() {
+  let selected = || {
+    let mut edit = at("one two three", 8);
+    edit.key(&with(key(Key::Left), true, true), true);
+    assert_eq!(edit.selection(), Some(4..8));
+    edit
+  };
+  let mut edit = selected();
+  edit.key(&key(Key::Home), true);
+  assert_eq!((edit.cursor, edit.selection()), (0, None));
+  let mut edit = selected();
+  edit.key(&key(Key::End), true);
+  assert_eq!((edit.cursor, edit.selection()), (13, None));
+}
+
+#[test]
 fn ctrl_a_selects_everything_and_other_keys_are_left_alone() {
   let mut edit = at("all of it", 2);
   edit.key(&with(typed("a"), true, false), true);

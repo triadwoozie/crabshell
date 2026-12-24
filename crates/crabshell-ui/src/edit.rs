@@ -171,8 +171,8 @@ impl Edit {
       Key::Delete => self.erase(|edit| edit.forward(edit.cursor, word)),
       Key::Left => self.motion(modifiers.shift, |edit, at| edit.back(at, word), true),
       Key::Right => self.motion(modifiers.shift, |edit, at| edit.forward(at, word), false),
-      Key::Home => self.motion(modifiers.shift, |_, _| 0, true),
-      Key::End => self.motion(modifiers.shift, |edit, _| edit.text.len(), false),
+      Key::Home => self.move_to(modifiers.shift, 0),
+      Key::End => self.move_to(modifiers.shift, self.text.len()),
       _ => match &event.text {
         Some(text) if !modifiers.ctrl && !modifiers.alt && !modifiers.logo => self.insert(text),
         _ => return Keyed::Unused,
