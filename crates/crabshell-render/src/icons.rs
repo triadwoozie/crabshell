@@ -934,7 +934,7 @@ impl Icons {
   }
 
   /// Caches what rasterizing `key` gave. A failure is cached as nothing
-  /// and logged once, with `what` it was.
+  /// and logged once, with `what` it was, unless `key` names nothing.
   fn store(&mut self, key: Key, rasterized: Result<Frames, String>, what: impl FnOnce() -> String) {
     self.rasterized += 1;
     let frames = match rasterized {
@@ -943,7 +943,7 @@ impl Icons {
         if self.failed.len() > CAPACITY {
           self.failed.clear();
         }
-        if self.failed.insert(key.clone()) {
+        if !names_nothing(&key) && self.failed.insert(key.clone()) {
           tracing::warn!(source = %what(), %error, "couldn't draw an icon or image");
         }
         None
@@ -1154,6 +1154,18 @@ fn bytes(key: &Key, entry: &Entry) -> usize {
 /// Frame `index` of the picture cached under `key`.
 fn frame<'a>(cache: &'a HashMap<Key, Entry>, key: &Key, index: usize) -> Option<&'a Ready> {
   Some(&cache.get(key)?.frames.as_ref()?.frames.get(index)?.pixmap)
+}
+
+/// Whether `key` is for an empty name or path, as a config gives while it
+/// has no picture to show.
+fn names_nothing(key: &Key) -> bool {
+  match key {
+    Key::Name { name, .. } => name.is_empty(),
+    Key::File { path, .. } | Key::Image { path, .. } => {
+      matches!(path, Encoded::File(path) if path.as_os_str().is_empty())
+    }
+    _ => false,
+  }
 }
 
 /// A short description of `source` for log lines; raw pixels aren't

@@ -166,6 +166,14 @@ fn a_failure_is_logged_with_the_path_and_empties_the_list() {
     "{logs}"
   );
   assert!(logs.contains("couldn't find an image's colors"), "{logs}");
+
+  path.set(file.to_path_buf());
+  turns.until("the colors", || !found.get_untracked().is_empty());
+  let logs = capture_logs(|| {
+    path.set(PathBuf::new());
+    turns.until("the list to empty", || found.get_untracked().is_empty());
+  });
+  assert!(logs.is_empty(), "no image isn't a failure: {logs}");
   cx.owner().dispose();
 }
 

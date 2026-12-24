@@ -157,6 +157,9 @@ fn start<D: 'static>(
 }
 
 fn failed(path: &Path, error: &str, colors: Signal<Vec<Color>>) {
-  tracing::warn!(path = %path.display(), error, "couldn't find an image's colors");
+  // An empty path is a config with no image yet.
+  if !path.as_os_str().is_empty() {
+    tracing::warn!(path = %path.display(), error, "couldn't find an image's colors");
+  }
   colors.try_set(Vec::new());
 }

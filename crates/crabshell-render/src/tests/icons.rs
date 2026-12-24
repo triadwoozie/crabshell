@@ -1,8 +1,9 @@
 //! The icon cache, and icons that can't be drawn.
 
+use std::path::PathBuf;
 use std::rc::Rc;
 
-use crabshell_ui::{Icon, IconPixels, IconSource, Row};
+use crabshell_ui::{Icon, IconPixels, IconSource, Image, Row};
 
 use super::{Removed, Scene, capture_logs, fixture};
 use crate::Renderer;
@@ -667,4 +668,22 @@ fn an_svg_with_a_huge_shape_is_refused() {
   };
   assert!(embedded("<circle r='2'/>"));
   assert!(!embedded("<circle r='1e15'/>"));
+}
+
+#[test]
+fn an_empty_name_or_path_draws_nothing_and_logs_nothing() {
+  let mut scene = Scene::new();
+  let logs = capture_logs(|| {
+    for source in [
+      IconSource::Name(String::new()),
+      IconSource::File(PathBuf::new()),
+    ] {
+      let row = Row::new()
+        .child(Icon::new(source))
+        .child(Image::new(PathBuf::new()).width(8).height(8));
+      let window = scene.window(scene.panel().child(row), 30.0, 24.0);
+      scene.full(&window, 1.0);
+    }
+  });
+  assert!(logs.is_empty(), "{logs}");
 }
