@@ -7,7 +7,9 @@ use cosmic_text::fontdb::Source;
 
 use super::{Harness, capture_logs, node_at, rect_at};
 use crate::text::{Fonts, TextNode};
-use crate::{Align, Content, Font, Rect, Row, Style, Text, TextSystem, Window};
+use crate::{
+  Align, Column, Content, Elide, Font, Rect, Row, Style, Text, TextHinting, TextSystem, Window,
+};
 
 /// DejaVu Sans's bytes, leaked as `include_bytes!` would keep them, or
 /// `None` with a message on a machine that keeps the file elsewhere.
@@ -542,4 +544,38 @@ fn the_ink_cache_keeps_at_most_its_cap() {
     assert!(fonts.ink.len() <= crate::text::INK_GLYPHS);
   }
   assert_eq!(fonts.ink.len(), 1, "it started again at the cap");
+}
+
+#[test]
+fn hinted_monospaced_text_is_measured_at_the_width_it_draws() {
+  // Each glyph is 6.62 px wide, and 7 px hinted.
+  let font = Font::new("DejaVu Sans Mono", 11.0).hinting(TextHinting::Normal);
+  let long = "Cloud Stinger Core Wireless Mono";
+  let mut h = Harness::new();
+  assert_eq!(h.cx.measure_text(long, font).width, 32.0 * 7.0);
+  let spaced = Font {
+    letter_spacing: 1.2,
+    ..font
+  };
+  assert_eq!(h.cx.measure_text(long, spaced).width, 32.0 * 8.0);
+  let style = Style::new().font(font).width(150.0);
+  let elided = Text::new(long).elide(Elide::End).style(style);
+  let wrapped = Text::new(long).max_lines(9).style(style);
+  let column = Column::new().align(Align::Start);
+  let window = h.window(
+    h.panel().child(column.child(elided).child(wrapped)),
+    400.0,
+    200.0,
+  );
+  let view = window.view();
+  let column = view.root().children().next().expect("the column");
+  for child in column.children() {
+    let Content::Text(text) = child.content() else {
+      panic!("a text");
+    };
+    for run in text.runs() {
+      let last = run.glyphs.last().expect("glyphs");
+      assert!(last.x + last.w <= 150.0, "{} px", last.x + last.w);
+    }
+  }
 }

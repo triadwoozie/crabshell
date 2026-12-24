@@ -55,6 +55,7 @@
 - A `Slider`, `ListView`, `GridView`, `SwipeView`, `PathView`, `TableView`, `Tray` and `Video` each take about 4 to 8 KB less memory, and a `child_when(true, …)` in a config 2 KB less. The child is built once instead of through a list that follows its items.
 - Fixed Home and End in a `TextInput` with text selected, and Ctrl+Home and Ctrl+End in a `TextArea`, in `crabshell-ui`. They dropped the selection where it was; now they also move the caret to the start or the end.
 - Drawing a page of text on the CPU is about three times as fast in `crabshell-render`, and no longer gets slower with the lines above and below it: a full HD page of a 2,000 line text takes 2 ms instead of 62 ms. A letter that crosses a tile's edge no longer shifts by a quarter pixel there.
+- Fixed text in a monospaced font with `TextHinting::Normal` in `crabshell-ui`. Hinting draws each letter a whole number of pixels wide, but lines were measured, wrapped and cut at the unhinted widths, so a long one ran past its box instead of ending in an ellipsis.
 
 ## 1.3.0
 

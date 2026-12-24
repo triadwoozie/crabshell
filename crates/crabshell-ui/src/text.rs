@@ -516,6 +516,17 @@ impl Fonts {
     })
   }
 
+  /// How wide every glyph of a monospaced family is in `font`'s size.
+  fn fixed_advance(&mut self, name: &str, font: &Font) -> Option<f32> {
+    let id = self.face(name, font)?;
+    let face = self.fonts.db().face(id)?;
+    let weight = face.monospaced.then_some(face.weight)?;
+    let face = self.fonts.get_font(id, weight)?;
+    let face = face.as_swash();
+    let metrics = face.glyph_metrics(&[]).scale(font_size(font));
+    Some(metrics.advance_width(face.charmap().map(' ')))
+  }
+
   /// Interns only a bounded number of variants, since shaped glyphs keep their IDs.
   fn variations(&mut self, font: &Font) -> FontVariations {
     let mut settings = FontVariations::new();
@@ -952,10 +963,19 @@ fn attrs<'a>(font: &Font, family: Option<&'a str>, text: &mut Fonts) -> Attrs<'a
     true => bold_width(font_size(font)),
     false => 0.0,
   };
-  let spacing = match font.letter_spacing.is_finite() {
+  let mut spacing = match font.letter_spacing.is_finite() {
     true => font.letter_spacing + bold,
     false => bold,
   };
+  // cosmic-text breaks and cuts lines before hinting rounds each advance.
+  // Where every glyph is as wide, that adds up, so the spacing rounds them.
+  // shortcut: in other fonts a line can still be a few pixels off; drop this
+  // once cosmic-text rounds them first.
+  if font.hinting.unwrap_or(text.hinting) == TextHinting::Normal
+    && let Some(advance) = family.and_then(|name| text.fixed_advance(name, font))
+  {
+    spacing = (advance + spacing).round() - advance;
+  }
   // cosmic-text counts letter spacing in ems. Taking back at most half
   // an em keeps glyphs within the em the ink box allows left of the text.
   if spacing != 0.0 {
