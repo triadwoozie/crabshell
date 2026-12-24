@@ -226,7 +226,7 @@
             has started.
           </li>
           <li>
-            It sleeps, using about 4 MiB. It wakes once, a minute after
+            It sleeps, using about 5.5 MiB. It wakes once, a minute after
             <code>ready</code>, to keep that build as the last one that worked.
             A shell that never says <code>ready</code> is never kept.
           </li>
@@ -268,11 +268,7 @@
           screen. A config can ask for a reload itself with
           <code>cx.reload()</code>.
         </p>
-        <p>
-          Other files in the config directory don't start a build. If you run
-          <code>cargo update</code> while a build is running, save a source file
-          once it ends to pick up the new lockfile.
-        </p>
+        <p>Other files in the config directory don't start a build.</p>
         <h3 id="crash">On a crash</h3>
         <p>
           If the shell exits with any status but 0 or 2, or dies from a signal,
@@ -759,9 +755,9 @@ Crabshell's own bar draws its first frame within 100 ms, stays under 30 MiB and 
         </p>
         <h2 id="cargo-toml">The template's Cargo.toml</h2>
         <p>
-          Crabshell 1.0 generates this manifest. The dependency
-          <code>"1.0"</code> lets Cargo choose compatible
-          <code>1.x</code> releases when you
+          <code>crabshell init</code> writes this manifest with its own version.
+          The dependency <code>"1.4"</code> lets Cargo choose any compatible
+          <code>1.x</code> release from 1.4 on when you
           <a href="install.html#update-config">update the config</a>.
         </p>
         <pre data-file="Cargo.toml"><code class="toml">[package]
@@ -770,7 +766,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-crabshell = "1.0"</code></pre>
+crabshell = "1.4"</code></pre>
         <p>
           It holds no profile. <code>run</code>, <code>check</code>,
           <code>preview</code> and <code>measure</code> build with cargo's dev

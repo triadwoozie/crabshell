@@ -278,8 +278,8 @@
         </p>
         <p>
           A frame of the effects example, with a sliding indicator and a fading
-          hover on a 1920-pixel bar, takes 0.31 ms to draw on the CPU at scale 1
-          and 0.54 ms at scale 2, under 4% of a frame at 60 Hz.
+          hover on a 1920-pixel bar, takes 0.10 ms to draw on a Core i9-12900KF
+          at scale 1 and 0.17 ms at scale 2, about 1% of a frame at 60 Hz.
         </p>
         <p>
           With the optional <code>gpu</code> feature enabled, a window given
@@ -287,11 +287,13 @@
           offscreen through <a href="https://docs.rs/vello">vello</a> on
           <a href="https://docs.rs/wgpu">wgpu</a>, crops to the dirty region's
           bounds and packs the pixels back into the same shared-memory buffer.
-          That keeps Wayland in pure Rust without <code>libwayland-client</code>
-          or GPU surface FFI. On an integrated Radeon GPU, a 1080p 15-card
-          slanted wallpaper picker takes 4.9 ms to draw, against 28 ms on the
-          CPU (about 53 MiB RSS once Vulkan initializes; 0 bytes added to
-          default CPU builds).
+          That keeps Wayland in pure Rust without
+          <code>libwayland-client</code> or GPU surface FFI. A 1080p slanted
+          wallpaper picker with 15 cards takes 26 ms a frame on a Core
+          i9-12900KF, 4.9 ms on an integrated Radeon GPU and 1 ms on an RTX 3080
+          Ti.
+          <a href="performance.html#gpu">What the GPU renderer costs</a> lists
+          the memory it holds while open.
         </p>
         <h2 id="outside-data">Outside data is not trusted</h2>
         <p>
@@ -377,8 +379,9 @@
         </table>
         <h2 id="numbers">Measured</h2>
         <p>
-          From the test suite's measured runs on headless Sway, release builds,
-          one 1920×1080 monitor at scale 1, on 2026-12-06 (0.16, CPU default).
+          From the test suite's measured runs of Crabshell 1.4 on GitHub's CI
+          runner on 2026-12-24: headless Sway, release builds, the CPU renderer
+          and one 1920×1080 monitor at scale 1.
         </p>
         <table>
           <thead>
@@ -390,19 +393,19 @@
           <tbody>
             <tr>
               <td>Counter bar, memory</td>
-              <td>20.6 MiB</td>
+              <td>18.8 MiB</td>
             </tr>
             <tr>
               <td>Counter bar, launch to first frame</td>
-              <td>12.9 ms</td>
+              <td>15.8 ms</td>
             </tr>
             <tr>
               <td>Bar with workspaces, tray, volume and clock, memory</td>
-              <td>23.4 MiB</td>
+              <td>21.3 MiB</td>
             </tr>
             <tr>
               <td>Dashboard example over a 1080p wallpaper, memory</td>
-              <td>38.6 MiB</td>
+              <td>37.0 MiB</td>
             </tr>
             <tr>
               <td>Idle wakeups, counter bar</td>
@@ -414,7 +417,7 @@
             </tr>
             <tr>
               <td>Workspace switch to the frame that shows it</td>
-              <td>0.7 ms median</td>
+              <td>0.4 ms median</td>
             </tr>
             <tr>
               <td>Rebuild after a one-line edit</td>

@@ -295,6 +295,8 @@ cx.effect(move || if is_open.get() { build() });</code></pre>
           <strong>State resets on every save.</strong> Only
           <a href="system.html#session-state"><code>cx.session_state</code></a
           >,
+          <a href="system.html#runtime-state"><code>cx.runtime_state</code></a
+          >,
           <a href="system.html#saved-state"><code>cx.saved_state</code></a> and
           <a href="system.html#json-file"><code>cx.json_file</code></a> values
           survive a reload.
@@ -343,7 +345,7 @@ cx.effect(move || if is_open.get() { build() });</code></pre>
         </ul>
         <p>
           For memory, <code>ps -o rss= -p $(pgrep -n my-shell)</code> prints the
-          resident size in KiB. The bar example uses about 23 MiB.
+          resident size in KiB. The bar example uses about 21 MiB.
         </p>
         <h2 id="stuck">Still stuck</h2>
         <p>

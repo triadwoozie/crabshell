@@ -166,7 +166,12 @@ cx.ipc("lock", "on", move |_| {
           <code>misc:allow_session_lock_restore</code>, which is off by default.
           Without it, the screen stays covered with nothing to type the password
           into. Turn it on before you rely on this, in
-          <code>hyprland.conf</code>:
+          <code>~/.config/hypr/hyprland.lua</code>:
+        </p>
+        <pre><code>hl.config({ misc = { allow_session_lock_restore = true } })</code></pre>
+        <p>
+          or, before Hyprland 0.57, in
+          <code>~/.config/hypr/hyprland.conf</code>:
         </p>
         <pre><code>misc {
   allow_session_lock_restore = true

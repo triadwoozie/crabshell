@@ -27,4 +27,4 @@ Include a minimal reproduction, affected Crabshell version (`crabshell --version
 ## Known security limits
 
 - `nonstick` 0.1.2 frees its internal copy of a PAM password answer without zeroing it, and does not run `pam_setcred`. Both are tracked upstream; see [Known limits](https://w0x7y.dev/crabshell/docs/limits.html#logins).
-- Every workspace crate uses `#![forbid(unsafe_code)]` (except generated Wayland protocol scanner output in `crabshell-wayland`).
+- Every workspace crate but `crabshell-render` uses `#![forbid(unsafe_code)]`. The Hyprland protocol bindings that `wayland-scanner` generates in `crabshell-wayland` hold `unsafe` the lint doesn't see. `crabshell-render` uses `#![deny(unsafe_code)]` with one exception, a call to glibc's `malloc_trim(0)` in `src/trim.rs`.

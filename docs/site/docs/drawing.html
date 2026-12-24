@@ -805,9 +805,9 @@ Wallpaper::new(move || wall.get())
           <p class="callout-title">Video wallpapers are expensive</p>
           <p>
             Every frame is decoded by ffmpeg. A 1080p wallpaper loop at 24 fps
-            took about 90% of a CPU core across the shell and ffmpeg, and ffmpeg
-            held 540 MiB. Use video for short clips in panels, not as a
-            wallpaper.
+            took about 43% of a Core i9-12900KF core across the shell and
+            ffmpeg, and ffmpeg held 566 MiB. Use video for short clips in
+            panels, not as a wallpaper.
           </p>
         </div>
         <pre><code class="rs">Video::new("/path/to/clip.mp4")
@@ -921,9 +921,9 @@ Image::new(move || picture.get())
           Clicks still land on the whole widget, holes included. Use the
           window's <a href="windows.html#masks"><code>mask</code></a> to let
           them through. On the CPU, a full-screen picture with a few holes takes
-          about 6 to 8 ms a frame at scale 1 and 22 to 25 ms at scale 2, so mask
-          the smallest widget the effect needs, or turn on the
-          <a href="#gpu">GPU renderer</a>.
+          about 2 ms a frame at scale 1 and 7 ms at scale 2 on a Core
+          i9-12900KF, so mask the smallest widget the effect needs, or turn on
+          the <a href="#gpu">GPU renderer</a>.
         </p>
         <h2 id="gpu">GPU rendering</h2>
         <p>
@@ -981,16 +981,16 @@ cx.lazy_window(
             The GPU device costs memory and wakeups while it is open, even when
             nothing moves. A shell used about 53 MiB on an AMD integrated GPU,
             against about 20 MiB on the CPU. With NVIDIA's driver, a config with
-            every window on the GPU held 183.5 MiB and woke about 4 times a
-            second; with only its wallpaper picker on the GPU it held 46.2 MiB
-            RSS (29.6 MiB PSS) with a 1080p wallpaper and woke once a minute
+            every window on the GPU held 208.5 MiB and woke about 4 times a
+            second; with only its wallpaper picker on the GPU it held 51.3 MiB
+            RSS (39.1 MiB PSS) with a 1080p wallpaper and woke once a minute
             while the picker was closed. Crabshell filters out software Vulkan
             ICDs (Lavapipe) and Mesa EGL when a hardware driver is installed so
             <code>libLLVM.so</code> never loads. After the picker closes, the
             driver libraries unload and Crabshell trims freed glibc heap pages
-            (via <code>malloc_trim(0)</code> on Linux), holding ~59 MiB RSS (~40
-            MiB PSS) across repeated opens with picker thumbnails kept warm
-            instead of climbing past 90 to 105 MiB.
+            (via <code>malloc_trim(0)</code> on Linux), which left 61.5 MiB RSS
+            (45.2 MiB PSS) after six opens, with the picker's thumbnails kept
+            for the next one.
           </p>
         </div>
         <h2 id="shaders">Custom WGSL shaders</h2>
@@ -1012,7 +1012,7 @@ cx.lazy_window(
           <p class="callout-title">Animated shaders redraw every frame</p>
           <p>
             An animated shader redraws its widget every frame. A full-screen
-            1080p wallpaper shader at 20 to 30 fps took 7 to 18% of a CPU core
+            1080p wallpaper shader at 20 to 30 fps took about 16% of a CPU core
             on an RTX 3080 Ti and kept the GPU busy, on top of the GPU
             renderer's memory. Animate small areas, pause while the widget is
             covered (<a href="motion.html#desktop-visible"

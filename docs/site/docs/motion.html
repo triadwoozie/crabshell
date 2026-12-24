@@ -508,20 +508,20 @@ Row::new().style(move || {
         <p>
           While an animation runs, the shell draws a frame each time the
           compositor asks, and repaints only what moves. A sliding indicator
-          with a fading hover on a 1920-pixel bar takes 0.31 ms a frame at scale
-          1. Move things with <code>translate</code>, <code>scale</code> and
-          <code>rotate</code> where you can, since animating a
-          <code>width</code> lays the window out on every frame. While only a
-          widget's opacity or transform changes and nothing inside it changes,
-          its layer is kept between frames from its first moving frame instead
-          of redrawing its children.
+          with a fading hover on a 1920-pixel bar takes 0.10 ms a frame at scale
+          1 on a Core i9-12900KF. Move things with <code>translate</code>,
+          <code>scale</code> and <code>rotate</code> where you can, since
+          animating a <code>width</code> lays the window out on every frame.
+          While only a widget's opacity or transform changes and nothing inside
+          it changes, its layer is kept between frames from its first moving
+          frame instead of redrawing its children.
         </p>
         <p>
           The shell draws once a frame of the fastest monitor, so the same
           animation costs 144 draws a second on a 144 Hz monitor and 60 on a 60
           Hz one. A full-screen animation repaints the whole screen each frame,
           which on the CPU can take longer than the frame: a 1080p wallpaper
-          picker slide takes about 28 ms. Animate small areas, stop animations
+          picker slide takes about 26 ms. Animate small areas, stop animations
           nobody sees, and give a slow one
           <code>Transition::max_fps</code>, which wakes the shell only that many
           times a second.

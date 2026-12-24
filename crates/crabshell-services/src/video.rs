@@ -101,8 +101,8 @@ pub(crate) fn stop_all(cx: &Cx) {
 /// logged once and the shell keeps running.
 ///
 /// Every frame is decoded by `ffmpeg` and copied into the shell. A 24 fps
-/// 1080p loop took about 90% of a CPU core across the shell and `ffmpeg`,
-/// which held 540 MiB, so play short clips in small boxes and use a still
+/// 1080p loop took about 43% of a Core i9-12900KF core across the shell and
+/// `ffmpeg`, which held 566 MiB, so play short clips in small boxes and use a still
 /// picture for a wallpaper.
 ///
 /// ```

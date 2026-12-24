@@ -1424,8 +1424,8 @@ WallPicker::new(output, move || walls.get())
           from focus decode at <code>focused_width</code>; resting side cards
           decode at <code>card_width</code>. Every visible card moves while the
           row slides or blooms, so each of those frames repaints the whole
-          screen: about 28 ms at 1080p on the CPU, or about 5 ms with the
-          optional <a href="drawing.html#gpu">GPU renderer</a>, which
+          screen: about 26 ms at 1080p on a Core i9-12900KF, or 1 to 5 ms with
+          the optional <a href="drawing.html#gpu">GPU renderer</a>, which
           <code>.window(cx).renderer(RenderBackend::Gpu)</code> gives the picker
           alone. The cards are cut with
           <a href="drawing.html#mask-regions">mask regions</a> made with

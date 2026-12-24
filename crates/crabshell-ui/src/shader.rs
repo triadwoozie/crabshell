@@ -202,8 +202,8 @@ impl Default for ShaderNode {
 /// style background and children.
 ///
 /// An animated shader redraws its box every frame. A full-screen 1080p
-/// shader animated at 20 to 30 fps took 7 to 18% of a CPU core on an RTX
-/// 3080 Ti, on top of the GPU backend's memory. Animate small areas, and
+/// shader animated at 20 to 30 fps took about 16% of a CPU core on an
+/// RTX 3080 Ti, on top of the GPU backend's memory. Animate small areas, and
 /// use a still picture for a wallpaper.
 pub struct ShaderEffect {
   props: ShaderProps,
