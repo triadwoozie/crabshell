@@ -145,11 +145,11 @@ crabshell = { version = "1.4", default-features = false, features = ["dbus", "sv
         <h2 id="gpu">The GPU renderer</h2>
         <p>
           The <a href="drawing.html#gpu"><code>gpu</code> feature</a> keeps a
-          GPU device open while a window drawn on the GPU is shown. A shell
-          using an AMD integrated GPU held about 53 MiB, compared with about 20
-          MiB on the CPU. On an RTX 3080 Ti with NVIDIA's driver, Rime with
-          every window on the GPU held 208.5 MiB and woke about 270 times a
-          minute.
+          GPU device open while a window drawn on the GPU is shown. A static bar
+          using an AMD integrated GPU held 65.8 MiB RSS (38.1 MiB PSS), compared
+          with 20.4 MiB RSS (12.4 MiB PSS) on the CPU on the same laptop. On an
+          RTX 3080 Ti with NVIDIA's driver, Rime with every window on the GPU
+          held 208.5 MiB and woke about 270 times a minute.
         </p>
         <p>
           With only the
@@ -208,7 +208,7 @@ crabshell = { version = "1.4", default-features = false, features = ["dbus", "sv
           <code>crabshell ipc</code> answered each request to open the picker in
           about 5 ms. A picker slide with 15 cards took a median of 26 ms a
           frame at 1080p on its Core i9-12900KF and 1 ms on the RTX 3080 Ti, or
-          57 and 3 ms at scale 2. An AMD integrated GPU took 4.9 and 17.9 ms.
+          57 and 3 ms at scale 2. An AMD integrated GPU took 4.8 and 11.5 ms.
           Apply <code>.renderer(RenderBackend::Gpu)</code> to the window that
           needs it.
         </p>

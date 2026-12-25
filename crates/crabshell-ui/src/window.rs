@@ -538,7 +538,7 @@ pub enum RenderBackend {
   Cpu,
   /// Draws on the GPU with `vello` on `wgpu`, given the `gpu` feature and
   /// a usable adapter, or on the CPU otherwise. It holds far more memory
-  /// while any window drawn this way is shown: about 53 MiB on an AMD
+  /// while any window drawn this way is shown: about 66 MiB on an AMD
   /// integrated GPU, and about 230 MiB for one config's picker with
   /// NVIDIA's driver, whose thread then wakes the shell 4 times a second.
   Gpu,

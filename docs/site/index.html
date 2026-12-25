@@ -90,35 +90,31 @@
           <figure class="mem">
             <dl>
               <div>
-                <dt>Quickshell 0.3.2</dt>
+                <dt>Quickshell 0.3.2 (software)</dt>
                 <dd>
-                  <span class="mem-bar other" style="--n: 125.2"></span>
-                  <b>125.2 <small>MiB</small></b>
+                  <span class="mem-bar other" style="--n: 61.9"></span>
+                  <b>61.9 <small>MiB</small></b>
                 </dd>
               </div>
               <div>
-                <dt>Crabshell prototype</dt>
+                <dt>Crabshell 1.4</dt>
                 <dd>
-                  <span class="mem-bar" style="--n: 13.2"></span>
-                  <b>13.2 <small>MiB</small></b>
+                  <span class="mem-bar" style="--n: 18.7"></span>
+                  <b>18.7 <small>MiB</small></b>
                 </dd>
               </div>
             </dl>
             <figcaption>
-              The
-              <a
-                href="https://github.com/w0x7y/crabshell/blob/v0.16.3/spike/RESULTS.md#quickshell-baseline"
-                >Phase 0 comparison</a
-              >
-              used the same static text bar on one 1080p monitor. The Crabshell
-              prototype drew its first frame in 21.67 ms and Quickshell in
-              219.35 ms.
+              Measured on the same 1080p headless Sway runner (2026-12-25)
+              drawing the same static text bar on the CPU. Crabshell 1.4 drew
+              its first frame in 15.9 ms against 54.0 ms for Quickshell on Qt's
+              software backend (184.9 MiB and 130.0 ms on OpenGL over llvmpipe).
             </figcaption>
           </figure>
           <p class="intro">
-            In separate
+            In the
             <a href="docs/architecture.html#numbers"
-              >Crabshell 1.4 tests on headless Sway</a
+              >Crabshell 1.4 suite on the same runner</a
             >, the counter used 18.8 MiB and drew its first frame in 15.8 ms.
             The bar with workspaces, tray, volume and clock used 21.3 MiB.
           </p>

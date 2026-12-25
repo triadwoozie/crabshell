@@ -4,7 +4,7 @@
 
 a rust replacement for quickshell for sway, hyprland, niri and other wlroots compositors. your whole desktop shell is a rust crate. see the [docs overview](https://w0x7y.dev/crabshell/docs/).
 
-in the [phase 0 benchmark](https://github.com/w0x7y/crabshell/blob/v0.16.3/spike/RESULTS.md#quickshell-baseline), the crabshell spike used 13.2 MiB of ram and quickshell 0.3.2 used 125.2 MiB for the same static text bar. in [crabshell 1.4 measurements](docs/design.md#performance-targets), the sway bar with workspaces, tray, volume and clock used 21.3 MiB and woke only for its minute clock. the counter example drew its first frame in 15.8 ms.
+in [crabshell 1.4 measurements](docs/design.md#performance-targets) on headless sway (one 1080p output, cpu renderer), the same static text bar used 18.7 MiB of ram and 15.9 ms to first frame in crabshell, compared with 61.9 MiB and 54.0 ms in quickshell 0.3.2 on qt's software backend (184.9 MiB on opengl over llvmpipe). the sway bar with workspaces, tray, volume and clock used 21.3 MiB, drew its first frame in 20.0 ms and woke only for its minute clock.
 
 ### ai disclosure
 

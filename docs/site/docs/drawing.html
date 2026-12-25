@@ -979,13 +979,14 @@ cx.lazy_window(
           <p class="callout-title">GPU renderer memory and wakeups</p>
           <p>
             The GPU device costs memory and wakeups while it is open, even when
-            nothing moves. A shell used about 53 MiB on an AMD integrated GPU,
-            against about 20 MiB on the CPU. With NVIDIA's driver, a config with
-            every window on the GPU held 208.5 MiB and woke about 4 times a
-            second; with only its wallpaper picker on the GPU it held 51.3 MiB
-            RSS (39.1 MiB PSS) with a 1080p wallpaper and woke once a minute
-            while the picker was closed. Crabshell filters out software Vulkan
-            ICDs (Lavapipe) and Mesa EGL when a hardware driver is installed so
+            nothing moves. A static bar used 65.8 MiB on an AMD integrated GPU,
+            against 20.4 MiB on the CPU on the same laptop. With NVIDIA's
+            driver, a config with every window on the GPU held 208.5 MiB and
+            woke about 4 times a second; with only its wallpaper picker on the
+            GPU it held 51.3 MiB RSS (39.1 MiB PSS) with a 1080p wallpaper and
+            woke once a minute while the picker was closed. Crabshell filters
+            out software Vulkan ICDs (Lavapipe) and Mesa EGL when a hardware
+            driver is installed so
             <code>libLLVM.so</code> never loads. After the picker closes, the
             driver libraries unload and Crabshell trims freed glibc heap pages
             (via <code>malloc_trim(0)</code> on Linux), which left 61.5 MiB RSS

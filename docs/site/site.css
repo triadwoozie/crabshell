@@ -1177,7 +1177,7 @@ article :is(.note, .warn, .danger) > :last-child {
   margin: 0;
 }
 .mem-bar {
-  flex: 0 0 calc(var(--n) / 125.2 * (100% - var(--tip)));
+  flex: 0 0 calc(var(--n) / 61.9 * (100% - var(--tip)));
   height: 52px;
   background: var(--rust);
 }
