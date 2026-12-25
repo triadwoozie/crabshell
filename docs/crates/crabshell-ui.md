@@ -12,7 +12,7 @@ Rules settled while building `crabshell-ui`, split out from [docs/design.md](../
 
 ## Rule history
 
-Unreleased
+Changes for 1.4
 
 - `animating()` sweeps stale sleepers and disposed exit watches, and keeps the animation clock active for a live watch only once its item's `running` count reaches 0. A leaving item whose animation is sleeping through a delay, hold, or `max_fps` rest sleeps off the clock instead of ticking every frame.
 - `Cx::follow` (`cx.animate`, `cx.animation`, `cx.spring`, `cx.path_animation`) and `Player` (`cx.sequence`, `cx.sequence_now`, `cx.sequence_loop`) tag running steps and cancel them immediately through `cancel_play` on jump, instant target, panic, or stop, while preserving `LAST_TICK` when a replacement step starts in the same turn.
