@@ -28,7 +28,6 @@ const CLEAR: Color = Color::rgba(0, 0, 0, 0);
 /// inside it, its bottom held still while the box changes height.
 pub fn drawer(cx: &Cx, s: State, m: Motion, size: Signal<Size>) -> Button {
   let alive = cx.memo(move || s.cc.get() || m.cc.get() > 0.001);
-  let host = cx.clone();
   Button::new(
     Column::new()
       .style(move || {
@@ -41,11 +40,7 @@ pub fn drawer(cx: &Cx, s: State, m: Motion, size: Signal<Size>) -> Button {
           .translate(-(1.0 - p) * BODY, dy)
           .opacity((p * 1.4 - 0.2).clamp(0.0, 1.0))
       })
-      .children_keyed(
-        move || if alive.get() { vec![()] } else { vec![] },
-        |_: &()| (),
-        move |cx, _| page(cx, host.clone(), s, size, alive),
-      ),
+      .child_when(move || alive.get(), move |cx| page(cx, s, size, alive)),
   )
   .cursor(CursorShape::Default)
   .style(move || {
@@ -66,7 +61,7 @@ pub fn height(size: Size) -> f32 {
   size.height.min(MAX_H)
 }
 
-fn page(cx: &Cx, host: Cx, s: State, size: Signal<Size>, alive: Memo<bool>) -> ScrollView {
+fn page(cx: &Cx, s: State, size: Signal<Size>, alive: Memo<bool>) -> ScrollView {
   ScrollView::new(
     Column::new()
       .gap(12)
@@ -83,7 +78,7 @@ fn page(cx: &Cx, host: Cx, s: State, size: Signal<Size>, alive: Memo<bool>) -> S
       .child(brightness(cx))
       .child(profiles(cx))
       .child(divider())
-      .child(screenshot(host, s, alive)),
+      .child(screenshot(s, alive)),
   )
   .style(move || Style::new().width(BODY).height(height(size.get())))
 }
@@ -267,9 +262,7 @@ fn network(cx: &Cx) -> Column {
           if matches!(d.state, NetworkState::Connected | NetworkState::Connecting) {
             cx.network().disconnect(&d.path);
           } else {
-            // shortcut: `Network` can connect only Wi-Fi, so a wired device goes
-            // through nmcli; replace with a `Network::connect_device` when Crabshell has one.
-            cx.exec_detached(["nmcli", "device", "connect", d.interface.as_str()]);
+            cx.network().connect_device(&d.path);
           }
         })
       },
@@ -808,8 +801,8 @@ fn profiles(cx: &Cx) -> Column {
 const SHOT: &str = r#"dir="$(xdg-user-dir PICTURES 2>/dev/null || echo "$HOME/Pictures")/Screenshots"
 mkdir -p "$dir" && f="$dir/Screenshot_$(date +%Y-%m-%d_%H-%M-%S).png""#;
 
-fn shoot(host: Cx, s: State, alive: Memo<bool>, region: bool) -> impl Fn(&Cx) + 'static {
-  move |_| {
+fn shoot(s: State, alive: Memo<bool>, region: bool) -> impl Fn(&Cx) + 'static {
+  move |cx| {
     s.close_all();
     let grab = if region {
       r#"g="$(slurp)" || exit 0; grim -g "$g" "$f""#
@@ -817,7 +810,7 @@ fn shoot(host: Cx, s: State, alive: Memo<bool>, region: bool) -> impl Fn(&Cx) + 
       r#"grim "$f""#
     };
     let script = format!("{SHOT}\n{grab} && wl-copy --type image/png < \"$f\"");
-    host.after_hidden(alive, move |cx| {
+    cx.after_hidden(alive, move |cx| {
       cx.exec_detached(["sh", "-c", script.as_str()]);
     });
   }
@@ -825,7 +818,7 @@ fn shoot(host: Cx, s: State, alive: Memo<bool>, region: bool) -> impl Fn(&Cx) + 
 
 /// Full screen or a region picked with slurp, saved under
 /// ~/Pictures/Screenshots and copied.
-fn screenshot(host: Cx, s: State, alive: Memo<bool>) -> Column {
+fn screenshot(s: State, alive: Memo<bool>) -> Column {
   let pill = |glyph: &'static str, name: &'static str, region: bool| {
     Button::new(
       Row::new()
@@ -843,7 +836,7 @@ fn screenshot(host: Cx, s: State, alive: Memo<bool>) -> Column {
         .transition(FADE),
     )
     .hover_style(Style::new().background(HOVER))
-    .on_click(shoot(host.clone(), s, alive, region))
+    .on_click(shoot(s, alive, region))
   };
   Column::new()
     .gap(6)

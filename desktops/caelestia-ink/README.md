@@ -15,7 +15,7 @@ Follow the [preview, lock checks and switching steps](https://w0x7y.dev/crabshel
 ## What's included
 
 - **Bundled assets:** Six ink-wash wallpapers and both fonts (`Rubik`, `Cascadia Code`) are compiled into the binary from `src/assets/`.
-- **Hot edges:** Top (dashboard), top-left (media tab), top-right (notifications), bottom (launcher), and right (session menu) open on pointer touch and close 120 ms after leaving.
+- **Hot edges:** Top (dashboard), top-left (media tab), top-right (notifications), bottom (launcher), and right (session menu) open on pointer touch and close 220 ms after leaving.
 - **Weather:** Starts as `UNSET` (zero network requests until configured). Edit the location inline in the Dashboard tab or via `crabshell ipc weather set <city>`.
 - **Screenshots:** Control center Screen and Region actions wait for the drawer to hide (`cx.after_hidden`), then capture with `grim` (and `slurp` for regions) into `~/Pictures/Screenshots` and copy with `wl-copy`.
 - **Lock screen & greeter:** Uses PAM service `crabshell` (`sudo crabshell setup lock`) and shares the active wallpaper via `cx.share_wallpaper_source` (`sudo crabshell setup greeter`).

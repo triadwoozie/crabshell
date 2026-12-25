@@ -226,22 +226,21 @@ fn condition_name(c: Condition) -> &'static str {
   }
 }
 
-/// Live weather view mounted inside a child context keyed on `place`, so
-/// changing or clearing the place disposes the old `cx.weather` cleanly.
+/// The weather at `place`. Nothing is fetched while it is `None`.
 fn weather_live(
   cx: &Cx,
-  place: String,
+  place: Memo<Option<String>>,
   start_edit: impl Fn() + Copy + 'static,
   clear: impl Fn() + Copy + 'static,
 ) -> Column {
-  let weather = cx.weather(Location::Place(place.clone()), Units::Metric);
+  let weather = cx.weather(move || place.get().map(Location::Place), Units::Metric);
   let now = move || weather.with(|w| w.current.clone());
   Column::new()
     .align(Align::Center)
     .justify(Justify::Center)
     .gap(6)
     .padding(8, 12)
-    .style(Style::new().width(226.0).height(104.0))
+    .style(Style::new().left(0.0).top(0.0).width(226.0).height(104.0))
     .child(
       Row::new()
         .align(Align::Center)
@@ -289,7 +288,7 @@ fn weather_live(
               .gap(4)
               .child(icon("mark-location-symbolic", 12, MUTED))
               .child(
-                Text::new(place)
+                Text::new(move || place.get().unwrap_or_default())
                   .elide(Elide::End)
                   .style(Style::new().font(sans(12.0)).color(MUTED).max_width(150.0)),
               ),
@@ -309,8 +308,8 @@ fn weather_live(
     )
 }
 
-/// Weather card: never calls `cx.weather` while the saved location is unset.
-/// When set, `cx.weather` lives in a child context keyed on the place string.
+/// The weather card: the forecast, a button to set the location while there
+/// is none, or the field that edits it.
 fn weather_card(cx: &Cx, s: State) -> Stack {
   let draft = cx.signal(String::new());
   let place = cx.memo(move || weather_place(&s.weather_location.get()));
@@ -327,14 +326,8 @@ fn weather_card(cx: &Cx, s: State) -> Stack {
     s.weather_location.set(WEATHER_UNSET.to_owned());
     s.weather_editing.set(false);
   };
-  let live = Column::new()
-    .style(Style::new().left(0.0).top(0.0).width(226.0).height(104.0))
-    .visible(move || !s.weather_editing.get() && place.with(Option::is_some))
-    .children_keyed(
-      move || place.get().into_iter().collect::<Vec<_>>(),
-      |p: &String| p.clone(),
-      move |cx, p| weather_live(cx, p.get_untracked(), start_edit, clear),
-    );
+  let live = weather_live(cx, place, start_edit, clear)
+    .visible(move || !s.weather_editing.get() && place.with(Option::is_some));
   let unset = Column::new()
     .align(Align::Center)
     .justify(Justify::Center)

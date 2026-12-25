@@ -9,7 +9,6 @@ use crate::shape::RADIUS;
 use crate::theme::*;
 use crate::{State, wallpaper};
 use crabshell::prelude::*;
-use std::path::PathBuf;
 use std::rc::Rc;
 
 /// The PAM service, `/etc/pam.d/crabshell` from `sudo crabshell setup lock`.
@@ -17,47 +16,27 @@ const SERVICE: &str = "crabshell";
 const FIELD_W: f32 = 320.0;
 const FIELD_H: f32 = 44.0;
 
-/// Whether the session is locked. Kept in the runtime directory, so a shell
-/// that restarts or crashes while locked locks again, and a reboot starts
-/// unlocked.
+/// Whether the session is locked. A shell that restarts or crashes while
+/// locked locks again, and a reboot starts unlocked.
 pub fn locked(cx: &Cx) -> Signal<bool> {
-  match std::env::var_os("XDG_RUNTIME_DIR") {
-    Some(dir) => cx.json_file(PathBuf::from(dir).join("caelestia-ink/lock.json"), false),
-    None => cx.signal(false),
-  }
+  cx.runtime_state("locked", false)
 }
 
 pub fn lock_screen(cx: &Cx, s: State) {
   let pam = cx.pam(SERVICE);
   let state = pam.state();
   let entry = cx.signal(String::new());
-  // Enter was pressed before PAM asked for the password.
-  let waiting = cx.signal(false);
   let notice = cx.signal(String::new());
-  {
-    let pam = pam.clone();
-    cx.effect(move || match state.get() {
-      PamState::Asking { .. } if waiting.get_untracked() => {
-        waiting.set(false);
-        pam.respond(entry.get_untracked());
-        entry.set(String::new());
-      }
-      PamState::Done(result) => {
-        waiting.set(false);
-        entry.set(String::new());
-        match result {
-          PamResult::Success => {
-            notice.set(String::new());
-            s.locked.set(false);
-          }
-          PamResult::Failure => notice.set("Wrong password, try again".into()),
-          PamResult::Error { message, .. } => notice.set(message),
-          _ => notice.set("Authentication failed".into()),
-        }
-      }
-      _ => {}
-    });
-  }
+  cx.effect(move || {
+    let state = state.get();
+    if let Some(text) = notice_for(&state) {
+      entry.set(String::new());
+      notice.set(text);
+    }
+    if state == PamState::Done(PamResult::Success) {
+      s.locked.set(false);
+    }
+  });
   let accept = Rc::new(move |text: &str| match state.get_untracked() {
     PamState::Asking { .. } => {
       pam.respond(text);
@@ -66,8 +45,8 @@ pub fn lock_screen(cx: &Cx, s: State) {
     PamState::Busy => {}
     _ if text.is_empty() => {}
     _ => {
-      waiting.set(true);
-      pam.start(None);
+      pam.check(text);
+      entry.set(String::new());
     }
   });
   // Typing again clears what went wrong.
@@ -100,6 +79,20 @@ pub fn lock_screen(cx: &Cx, s: State) {
       s.locked.set(false);
     }
   });
+}
+
+/// What the card says once `state` needs an answer or has a result, and
+/// `None` while PAM works.
+fn notice_for(state: &PamState) -> Option<String> {
+  match state {
+    // Another question than the password's, such as a one-time code.
+    PamState::Asking { message, .. } => Some(message.clone()),
+    PamState::Done(PamResult::Success) => Some(String::new()),
+    PamState::Done(PamResult::Failure) => Some("Wrong password, try again".into()),
+    PamState::Done(PamResult::Error { message, .. }) => Some(message.clone()),
+    PamState::Done(_) => Some("Authentication failed".into()),
+    _ => None,
+  }
 }
 
 fn view(
@@ -189,4 +182,26 @@ fn view(
         .style(full)
         .child(card),
     )
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn a_later_question_and_each_result_show_and_working_shows_nothing() {
+    let question = PamState::Asking {
+      message: "One-time code:".into(),
+      visible: true,
+    };
+    assert_eq!(notice_for(&question).as_deref(), Some("One-time code:"));
+    let done = |result| notice_for(&PamState::Done(result));
+    assert_eq!(
+      done(PamResult::Failure).as_deref(),
+      Some("Wrong password, try again")
+    );
+    assert_eq!(done(PamResult::Success).as_deref(), Some(""));
+    assert_eq!(notice_for(&PamState::Busy), None);
+    assert_eq!(notice_for(&PamState::Idle), None);
+  }
 }
