@@ -119,16 +119,6 @@ fn main() {
     let stats = cx.signal(Stats::default());
     let weather = cx.signal(Weather::default());
     let weather_location = cx.saved_state("weather_location", String::from(data::WEATHER_UNSET));
-    let mut last_place: Option<Option<String>> = None;
-    cx.effect(move || {
-      let place = weather_location.with(|s| data::weather_place(s));
-      if last_place.as_ref() != Some(&place) {
-        if last_place.is_some() {
-          weather.set(Weather::default());
-        }
-        last_place = Some(place);
-      }
-    });
     let spectrum = cx.signal(Vec::new());
     let player = data::player(cx);
     let position = cx.signal(Duration::ZERO);

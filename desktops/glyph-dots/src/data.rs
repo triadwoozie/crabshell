@@ -44,29 +44,12 @@ pub fn normalize_weather_location(raw: &str) -> String {
   weather_place(raw).unwrap_or_else(|| WEATHER_UNSET.to_owned())
 }
 
-/// Copies Open-Meteo's forecast into `out` in a child context keyed on the
-/// saved place. Never calls `cx.weather` while unset, so idle wakeups stay zero.
+/// Copies Open-Meteo's forecast for the saved place into `out`. While unset,
+/// nothing is fetched and `out` is empty.
 pub fn weather(cx: &Cx, location: Signal<String>, out: Signal<Weather>) {
-  let slot: Rc<RefCell<Option<(String, Cx)>>> = Rc::default();
-  let parent = cx.clone();
-  cx.effect(move || {
-    let want = location.with(|s| weather_place(s));
-    let mut held = slot.borrow_mut();
-    if held.as_ref().map(|(p, _)| p) == want.as_ref() {
-      return;
-    }
-    if let Some((_, old)) = held.take() {
-      old.owner().dispose();
-    }
-    if let Some(place) = want {
-      let child = parent.child();
-      untrack(|| {
-        let w = child.weather(Location::Place(place.clone()), Units::MetricMs);
-        child.effect(move || out.set(w.get()));
-      });
-      *held = Some((place, child));
-    }
-  });
+  let place = move || location.with(|s| weather_place(s)).map(Location::Place);
+  let weather = cx.weather(place, Units::MetricMs);
+  cx.effect(move || out.set(weather.get()));
 }
 
 /// The freedesktop symbolic icon for a forecast's sky.

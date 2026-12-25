@@ -7,53 +7,44 @@ use crate::dots::{self, COLS, RIPPLE_MS};
 use crate::theme::*;
 use crate::wallpaper::{WALLS, find, saved};
 use crabshell::prelude::*;
-use std::path::PathBuf;
 use std::rc::Rc;
 
 const PITCH: f32 = 22.0;
 const DOT: f32 = 19.0;
 pub const FIELD_W: f32 = 340.0;
 
-/// Whether the session is locked. It lives in the runtime directory, so a
-/// shell that crashed or reloaded while locked locks again, and a reboot
-/// starts unlocked.
+/// Whether the session is locked. A shell that crashed or reloaded while
+/// locked locks again, and a reboot starts unlocked.
 pub fn locked(cx: &Cx) -> Signal<bool> {
-  match std::env::var_os("XDG_RUNTIME_DIR") {
-    Some(dir) => cx.json_file(PathBuf::from(dir).join("glyph-dots/lock.json"), false),
-    None => cx.signal(false),
-  }
+  cx.runtime_state("locked", false)
 }
 
 pub fn lock(cx: &Cx, locked: Signal<bool>) {
   let pam = cx.pam("crabshell");
   let state = pam.state();
   let entry = cx.signal(String::new());
-  // Enter was pressed before PAM asked for the password.
-  let waiting = cx.signal(false);
   let notice = cx.signal(String::new());
-  {
-    let pam = pam.clone();
-    cx.effect(move || match state.get() {
-      PamState::Asking { .. } if waiting.get_untracked() => {
-        waiting.set(false);
-        pam.respond(entry.get_untracked());
-        entry.set(String::new());
-      }
-      PamState::Done(result) => {
-        waiting.set(false);
-        entry.set(String::new());
-        match result {
-          PamResult::Success => {
-            notice.set(String::new());
-            locked.set(false);
-          }
-          PamResult::Failure => notice.set("WRONG PASSWORD".into()),
-          _ => notice.set("COULDN'T CHECK THE PASSWORD".into()),
+  let asking = cx.memo(move || matches!(state.get(), PamState::Asking { .. }));
+  cx.effect(move || match state.get() {
+    // Not the password, which `check` answers: a one-time code, say.
+    PamState::Asking { message, .. } => {
+      entry.set(String::new());
+      notice.set(message.trim().to_uppercase());
+    }
+    PamState::Busy => notice.set(String::new()),
+    PamState::Done(result) => {
+      entry.set(String::new());
+      match result {
+        PamResult::Success => {
+          notice.set(String::new());
+          locked.set(false);
         }
+        PamResult::Failure => notice.set("WRONG PASSWORD".into()),
+        _ => notice.set("COULDN'T CHECK THE PASSWORD".into()),
       }
-      _ => {}
-    });
-  }
+    }
+    _ => {}
+  });
   // Each lock starts clean.
   {
     let pam = pam.clone();
@@ -65,14 +56,13 @@ pub fn lock(cx: &Cx, locked: Signal<bool>) {
           }
           entry.set(String::new());
           notice.set(String::new());
-          waiting.set(false);
         });
       }
     });
   }
-  // Typing again clears what went wrong.
+  // Typing again clears what went wrong, but not a question.
   cx.effect(move || {
-    if !entry.with(String::is_empty) {
+    if !entry.with(String::is_empty) && !asking.get_untracked() {
       untrack(|| notice.set(String::new()));
     }
   });
@@ -84,8 +74,8 @@ pub fn lock(cx: &Cx, locked: Signal<bool>) {
     }
     PamState::Busy => {}
     _ => {
-      waiting.set(true);
-      pam.start(None);
+      pam.check(text);
+      entry.set(String::new());
     }
   });
 
@@ -104,7 +94,7 @@ pub fn lock(cx: &Cx, locked: Signal<bool>) {
       .style(Style::new().background(BLACK))
       .surface(move |cx, o| {
         let accept = Rc::clone(&accept);
-        view(cx, o, entry, notice, move |text| accept(text))
+        view(cx, o, entry, notice, asking, move |text| accept(text))
       }),
   );
   // Sleep waits until the lock shows, or the compositor refused it.
@@ -125,6 +115,7 @@ fn view(
   o: &Output,
   entry: Signal<String>,
   notice: Signal<String>,
+  asking: Memo<bool>,
   accept: impl Fn(&str) + 'static,
 ) -> Stack {
   let screen = crate::screen(cx, o);
@@ -141,7 +132,12 @@ fn view(
     PITCH,
     DOT,
   );
-  let field = secret(cx, entry, move || notice.with(|n| !n.is_empty()), accept);
+  let field = secret(
+    cx,
+    entry,
+    move || !asking.get() && notice.with(|n| !n.is_empty()),
+    accept,
+  );
   let content = Column::new()
     .align(Align::Center)
     .gap(0)
@@ -159,15 +155,13 @@ fn view(
     .child(Spacer::new())
     .child(icon("system-lock-screen-symbolic", 18, MUTED).style(Style::new().padding_bottom(16)))
     .child(field)
-    .child(
-      Text::new(move || notice.get()).style(
-        Style::new()
-          .font(caps(11.0, 2.2))
-          .color(RED)
-          .height(18.0)
-          .padding_top(14),
-      ),
-    )
+    .child(Text::new(move || notice.get()).style(move || {
+      Style::new()
+        .font(caps(11.0, 2.2))
+        .color(if asking.get() { INK } else { RED })
+        .height(18.0)
+        .padding_top(14)
+    }))
     .child(Row::new().style(Style::new().height(140.0)));
   let (w, h) = (move || screen.get().0, move || screen.get().1);
   Stack::new()

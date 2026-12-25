@@ -52,17 +52,20 @@ fn tile(cx: &Cx, sw: WindowSwitcher, id: u64) -> Button {
         .background(BLACK),
     )
     .child(
-      glyph_picture(move || glyph.get(), GLYPH as f32, GLYPH).style(
-        Style::new()
-          .left((THUMB_W - GLYPH as f32) / 2.0)
-          .top((THUMB_H - GLYPH as f32) / 2.0),
-      ),
-    )
-    .child(
       ScreencopyView::new(CaptureSource::Toplevel(id))
         .live(true)
         .fit(Fit::Contain)
-        .style(Style::new().width(THUMB_W).height(THUMB_H)),
+        .style(Style::new().width(THUMB_W).height(THUMB_H))
+        // Gone once the picture shows, so it never shines through a
+        // translucent window.
+        .fallback(
+          cx,
+          glyph_picture(move || glyph.get(), GLYPH as f32, GLYPH).style(
+            Style::new()
+              .left((THUMB_W - GLYPH as f32) / 2.0)
+              .top((THUMB_H - GLYPH as f32) / 2.0),
+          ),
+        ),
     );
   let entries = cx.desktop_entries();
   let label = Text::new(move || {

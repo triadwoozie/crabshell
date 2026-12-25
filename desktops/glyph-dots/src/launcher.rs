@@ -137,7 +137,6 @@ pub fn lists(cx: &Cx, s: State) -> Lists {
   let shown = cx.memo(move || {
     let mut v: Vec<DesktopEntry> =
       apps.with(|a| a.iter().filter(|e| !e.no_display).cloned().collect());
-    v.sort_by_key(|e| e.name.to_lowercase());
     v.dedup_by(|a, b| a.name == b.name);
     v.into_iter()
       .map(|e| Item {

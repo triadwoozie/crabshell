@@ -27,22 +27,14 @@ pub fn window(cx: &Cx, o: &Output, s: State) -> PanelWindow {
         .map(|b| (b.brightness as u64 * 100 / b.max_brightness.max(1) as u64) as u32)
     })
   };
-  // The first value of each is where it stood at startup, not a change.
-  let mut last = (None, None);
-  cx.effect(move || {
-    let now = (volume(), light());
-    let quick = untrack(|| s.is(Panel::Quick));
-    for (was, is, what) in [
-      (last.0.is_some(), now.0 != last.0, Shows::Volume),
-      (last.1.is_some(), now.1 != last.1, Shows::Brightness),
-    ] {
-      if was && is && !quick {
-        shows.set(what);
-        hide.restart();
-      }
+  let show = move |what| {
+    if !s.is(Panel::Quick) {
+      shows.set(what);
+      hide.restart();
     }
-    last = now;
-  });
+  };
+  cx.on_change(volume, move |_, _| show(Shows::Volume));
+  cx.on_change(light, move |_, _| show(Shows::Brightness));
   let shown = move || hide.running() && !s.is(Panel::Quick);
   let v = cx.animation(
     move || if shown() { 1.0 } else { 0.0 },

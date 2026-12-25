@@ -170,7 +170,6 @@ pub fn wifi(cx: &Cx, width: f32, open: impl Fn() -> bool + 'static) -> Column {
         .then(b.strength.cmp(&a.strength))
     });
     all.dedup_by(|a, b| a.ssid == b.ssid);
-    all.retain(|w| !w.ssid.is_empty());
     all
   });
   let count = cx.memo(move || list.with(Vec::len));
@@ -297,15 +296,7 @@ pub fn bluetooth(cx: &Cx, width: f32, open: impl Fn() -> bool + 'static) -> Colu
         .size(16)
         .tint(move || Some(if on() { BLACK } else { INK }))
         .style(Style::new().shrink(0.0)),
-        move || {
-          d.with(|d| {
-            if d.name.is_empty() {
-              d.address.clone()
-            } else {
-              d.name.clone()
-            }
-          })
-        },
+        move || d.with(|d| d.name.clone()),
         move || {
           d.with(|d| {
             let what = match d.state {

@@ -104,13 +104,8 @@ fn big_clock(cx: &Cx, s: State, shown: Memo<bool>) -> Stack {
   let colon = dots::matrix(move || grids.get(), t, COLON_COLS, PITCH, DOT);
 
   let dim = cx.signal(false);
-  data::while_on(
-    cx,
-    move || shown.get(),
-    move |cx| {
-      cx.interval(Duration::from_secs(1), move || dim.update(|d| *d = !*d));
-    },
-  );
+  cx.interval(Duration::from_secs(1), move || dim.update(|d| *d = !*d))
+    .when(move || shown.get());
   cx.effect(move || {
     if !shown.get() {
       dim.set(false);

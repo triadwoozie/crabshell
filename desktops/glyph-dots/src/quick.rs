@@ -562,8 +562,7 @@ fn profiles(cx: &Cx) -> Row {
             .color(if on() { BLACK } else { MUTED })
         })),
     )
-    // shortcut: without power-profiles-daemon the row still shows, inert, so the panel keeps its shape.
-    .visible(move || available.with(|a| a.is_empty() || a.contains(&p)))
+    .visible(move || available.with(|a| a.contains(&p)))
     .style(move || {
       Style::new()
         .grow(1.0)
@@ -575,7 +574,9 @@ fn profiles(cx: &Cx) -> Row {
     .hover_style(Style::new().background(LINE))
     .on_click(move |cx| cx.power_profiles().set(p))
   };
+  // Nothing sets a profile without power-profiles-daemon.
   Row::new()
+    .visible(move || available.with(|a| !a.is_empty()))
     .gap(4)
     .style(
       Style::new()
