@@ -7,7 +7,7 @@ use std::time::{Duration, SystemTime};
 
 use crabshell::prelude::*;
 
-use crate::components::{PanelShell, Panels, boxed, glyph, label, screen_size, text_style};
+use crate::components::{PanelShell, Panels, app_icon, boxed, glyph, label, screen_size, text_style};
 use crate::panels::dash::{IconButton, icon_button, paint};
 use crate::services::{Services, notifs::focus_app};
 use crate::theme::{self, Palette, Theme};
@@ -321,16 +321,7 @@ fn row(
   let picture = cx.memo(move || n.with(|n| n.image.clone()));
   let icon = cx.memo({
     let cx = cx.clone();
-    move || {
-      let i = n.with(|n| n.app_icon.strip_prefix("file://").unwrap_or(&n.app_icon).to_owned());
-      if i.is_empty() {
-        None
-      } else if i.starts_with('/') {
-        Some(IconSource::File(i.into()))
-      } else {
-        cx.icon_path(&i, 22).map(|_| IconSource::Name(i))
-      }
-    }
+    move || n.with(|n| cx.app_icon(&n.app_icon, 22))
   });
   let picture_status = cx.signal(ImageStatus::Empty);
   let show_image = move || picture.with(Option::is_some) && picture_status.get() != ImageStatus::Failed;
@@ -358,7 +349,7 @@ fn row(
         .align(Align::Center)
         .justify(Justify::Center)
         .visible(show_icon)
-        .child(Icon::new(move || icon.get().unwrap_or(IconSource::Name(String::new()))).size(22)),
+        .child(app_icon(icon, 22, tint)),
     )
     .child(
       Image::from_source(move || picture.get())

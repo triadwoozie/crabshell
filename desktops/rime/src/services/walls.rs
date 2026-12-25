@@ -169,13 +169,7 @@ impl Walls {
     let walls = Walls { current, list, dark };
 
     // React to dark/light theme flips natively via match_variant.
-    let mut first = true;
-    cx.effect(move || {
-      let is_dark = dark.get();
-      if !std::mem::take(&mut first) {
-        walls.match_variant(is_dark);
-      }
-    });
+    cx.on_change(move || Some(dark.get()), move |_, dark| walls.match_variant(*dark));
 
     cx.share_wallpaper(move || current.get().unwrap_or_default());
 

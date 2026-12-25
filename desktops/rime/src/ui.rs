@@ -50,7 +50,8 @@ impl Ui {
     let ui = Ui {
       open: cx.signal(Panel::None),
       launcher_mode: cx.signal(LauncherMode::Apps),
-      locked: cx.signal(false),
+      // kept until a reboot, so a shell that crashes while locked locks again
+      locked: cx.runtime_state("locked", false),
       modal_active: cx.signal(false),
     };
     cx.provide(ui);

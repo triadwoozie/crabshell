@@ -12,7 +12,7 @@
 use crabshell::prelude::*;
 use crabshell::serde_json::Value;
 
-use crate::components::glyph;
+use crate::components::{app_icon, glyph};
 use crate::services::{Compositor, Services};
 use crate::theme::{self, Theme};
 use crate::ui::{Panel, Ui};
@@ -225,6 +225,18 @@ fn card(cx: &Cx, t: Theme, ws: WindowSwitcher, id: u64) -> Stack {
   let selected = move || ws.picked().get() == Some(id);
   let (hovered, held) = (cx.signal(false), cx.signal(false));
   let scale = cx.animate(move || if held.get() { 0.96 } else { 1.0 }, move || t.bouncy());
+  // a window that can't be captured, or not yet, is told by its app's icon
+  let (windows, apps) = (ws.windows(), cx.clone());
+  let icon = cx.memo(move || {
+    windows
+      .with(|all| apps.app_icon(&all.iter().find(|w| w.id == id)?.app_id, 48))
+      .or_else(|| apps.app_icon("application-x-executable", 48))
+  });
+  let placeholder = Row::new()
+    .align(Align::Center)
+    .justify(Justify::Center)
+    .style(Style::new().width(THUMB_W).height(THUMB_H))
+    .child(app_icon(icon, 48, move || p().slate));
   let thumb = Stack::new()
     .style(move || {
       Style::new()
@@ -238,7 +250,8 @@ fn card(cx: &Cx, t: Theme, ws: WindowSwitcher, id: u64) -> Stack {
       ScreencopyView::new(CaptureSource::Toplevel(id))
         .live(true)
         .fit(Fit::Contain)
-        .style(Style::new().width(THUMB_W).height(THUMB_H)),
+        .style(Style::new().width(THUMB_W).height(THUMB_H))
+        .fallback(cx, placeholder),
     );
 
   let body = Button::new(

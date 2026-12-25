@@ -52,8 +52,6 @@ impl Audio {
   }
 
   pub fn toggle_mute(self, cx: &Cx) {
-    if let Some(name) = self.sink_name() {
-      cx.audio().set_sink_mute(&name, !self.muted.get_untracked());
-    }
+    cx.audio().toggle_mute();
   }
 }

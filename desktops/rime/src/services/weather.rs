@@ -1,7 +1,4 @@
-//! Weather through `cx.weather` (Open-Meteo, no key). It is fetched only while
-//! a location is set (not `"UNSET"` or blank) and a context that asked for it
-//! lives, so the radio stays quiet otherwise; the last reply is cached on disk
-//! across restarts.
+//! The weather setting, and how `cx.weather`'s conditions read and look.
 
 use crabshell::prelude::*;
 
@@ -20,11 +17,6 @@ pub fn active_place(raw: &str) -> Option<String> {
 /// Normalizes user input before saving it into `weather_location`.
 pub fn normalize_setting(raw: &str) -> String {
   active_place(raw).unwrap_or_else(|| String::from(UNSET))
-}
-
-/// The forecast for `place`, for as long as `cx` lives.
-pub fn forecast(cx: &Cx, place: &str) -> ReadSignal<Weather> {
-  cx.weather(Location::Place(place.to_owned()), Units::Metric)
 }
 
 pub fn describe(c: Condition) -> &'static str {

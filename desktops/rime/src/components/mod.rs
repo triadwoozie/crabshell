@@ -14,6 +14,16 @@ use crabshell::prelude::*;
 
 use crate::theme::{self, Theme};
 
+/// An icon from `cx.app_icon`; a symbolic one, drawn in one color, takes `color`.
+pub fn app_icon(source: Memo<Option<IconSource>>, size: u32, color: impl Fn() -> Color + 'static) -> Icon {
+  Icon::new(move || source.get().unwrap_or(IconSource::Name(String::new())))
+    .size(size)
+    .tint(move || {
+      let symbolic = source.with(|s| matches!(s, Some(IconSource::Name(n)) if n.ends_with("-symbolic")));
+      symbolic.then(&color)
+    })
+}
+
 /// A Nerd Font glyph by codepoint, e.g. `glyph(cx, 0xF057E, ...)`.
 /// Material Design icons in Maple Mono NF advance one cell (11 px at 18 px)
 /// but draw up to 18 px wide, so the box is the ink, not the advance.

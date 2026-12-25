@@ -24,7 +24,7 @@ impl Notifs {
     // a popup stays for the app's timeout if it set one, else 6 s; critical stays
     server.set_default_timeout(Duration::from_secs(6));
     server.set_body_markup(false);
-    let dnd = cx.signal(false);
+    let dnd = cx.session_state("do not disturb", false);
     let seen = cx.signal(HashSet::<u32>::new());
     let history = server.list();
     let ui = Ui::get(cx);

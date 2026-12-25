@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use crabshell::prelude::*;
 
-use crate::components::{PanelShell, Panels, glyph, label, rise, text_style};
+use crate::components::{PanelShell, Panels, app_icon, glyph, label, rise, text_style};
 use crate::theme::{self, Theme};
 use crate::ui::{LauncherMode, Panel, Ui};
 use calc::{CalcResult, ColorInfo};
@@ -98,14 +98,11 @@ pub fn launcher(cx: &Cx, output: &Output, panels: Panels) {
       reset();
     }
   });
-  let mut was = mode.get_untracked();
-  cx.effect(move || {
-    let now = mode.get();
-    if now != was && untrack(|| shown.get()) {
+  cx.on_change(move || Some(mode.get()), move |_, _| {
+    if shown.get_untracked() {
       stagger_in();
       reset();
     }
-    was = now;
   });
   cx.effect(move || {
     query.get();
@@ -368,8 +365,7 @@ fn row(
   let icon = cx.memo({
     let cx = cx.clone();
     move || match item.get() {
-      Item::App(e) if e.icon.starts_with('/') => Some(IconSource::File(e.icon.into())),
-      Item::App(e) if !e.icon.is_empty() => cx.icon_path(&e.icon, 34).map(|_| IconSource::Name(e.icon)),
+      Item::App(e) => cx.app_icon(&e.id, 34),
       _ => None,
     }
   });
@@ -403,9 +399,7 @@ fn row(
     }))
     // App icon
     .child(
-      Icon::new(move || icon.get().unwrap_or(IconSource::Name(String::new())))
-        .size(34)
-        .visible(show_icon),
+      app_icon(icon, 34, tint).visible(show_icon),
     )
     // Fallback glyph tile (calc, generic app, text/link/path clip, or image while decoding)
     .child(
@@ -457,9 +451,8 @@ fn row(
     .style(Style::new().grow(1.0).shrink(1.0).min_width(0.0))
     .child(
       Text::rich(move || match item.get() {
-        Item::Calc(_) | Item::Color(_) => fuzzy::mark(&title.get(), None, p().blue),
-        Item::App(_) => DesktopEntries::highlighted(&query.get(), &title.get(), matched()),
-        Item::Clip(_) => fuzzy::highlight(&title.get(), &query.get(), p().blue),
+        Item::Calc(_) | Item::Color(_) => vec![Span::new(title.get())],
+        Item::App(_) | Item::Clip(_) => DesktopEntries::highlighted(&query.get(), &title.get(), matched()),
       })
       .elide(Elide::End)
       .style(move || {
@@ -471,7 +464,7 @@ fn row(
         if is_app() && !query.get().is_empty() && !title_hit() {
           DesktopEntries::highlighted(&query.get(), &desc.get(), matched())
         } else {
-          fuzzy::mark(&desc.get(), None, p().blue)
+          vec![Span::new(desc.get())]
         }
       })
       .elide(Elide::End)

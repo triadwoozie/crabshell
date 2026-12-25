@@ -22,14 +22,10 @@ pub fn card(cx: &Cx, shell: Shell, order: u32, width: f32) -> Column {
       }
     })
   });
-  // coretemp (Intel) or k10temp (AMD), fallback to first sensor
   let temp = cx.memo(move || {
     stats.with(|s| {
-      let cpu_sensor = s
-        .temperatures
-        .iter()
-        .find(|t| t.name.contains("coretemp") || t.name.contains("k10temp"));
-      cpu_sensor.or(s.temperatures.first()).map_or(0.0, |t| t.celsius)
+      let first = s.temperatures.first().map(|t| t.celsius);
+      s.cpu_temp.or(first).unwrap_or(0.0)
     })
   });
   let cell = move || {

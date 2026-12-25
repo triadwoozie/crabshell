@@ -9,7 +9,7 @@ use std::rc::Rc;
 
 use crabshell::prelude::*;
 
-use crate::components::{ShadowLook, boxed, glyph, label, panel_shadow, screen_size, surface, text_style};
+use crate::components::{ShadowLook, app_icon, boxed, glyph, label, panel_shadow, screen_size, surface, text_style};
 use crate::theme::{self, Theme};
 use crate::ui::Ui;
 
@@ -225,16 +225,7 @@ fn card_surface(
 
   let icon = cx.memo({
     let cx = cx.clone();
-    move || {
-      let name = request.with(|r| r.as_ref().map(|r| r.icon_name.clone()).unwrap_or_default());
-      if name.is_empty() {
-        None
-      } else if name.starts_with('/') {
-        Some(IconSource::File(name.into()))
-      } else {
-        cx.icon_path(&name, 26).map(|_| IconSource::Name(name))
-      }
-    }
+    move || request.with(|r| cx.app_icon(&r.as_ref()?.icon_name, 24))
   });
 
   let badge = Stack::new()
@@ -252,7 +243,7 @@ fn card_surface(
         .align(Align::Center)
         .justify(Justify::Center)
         .visible(move || icon.with(Option::is_some))
-        .child(Icon::new(move || icon.get().unwrap_or(IconSource::Name(String::new()))).size(24)),
+        .child(app_icon(icon, 24, move || p().blue)),
     )
     .child(
       Row::new()

@@ -81,16 +81,10 @@ pub fn card(cx: &Cx, shell: Shell, order: u32, width: f32) -> Column {
         ),
     );
 
-  // Mount `cx.weather` only when a place is set; `"UNSET"` mounts nothing and
-  // makes zero network requests or wakeups.
-  let weather_view = Column::new().visible(move || !editing.get()).children_keyed(
-    move || vec![place.get()],
-    |key: &Option<String>| key.clone().unwrap_or_default(),
-    move |cx, key| match key.get_untracked() {
-      Some(city) => forecast_view(cx, shell, t, city, start_edit),
-      None => unset_view(cx, t, start_edit),
-    },
-  );
+  let weather_view = Column::new()
+    .visible(move || !editing.get())
+    .child(forecast_view(cx, shell, t, place, start_edit).visible(move || place.with(Option::is_some)))
+    .child(unset_view(cx, t, start_edit).visible(move || place.with(Option::is_none)));
 
   let content = Column::new()
     .child(boxed(
@@ -148,15 +142,21 @@ fn unset_view(cx: &Cx, t: Theme, start_edit: impl Fn(&Cx) + Clone + 'static) -> 
     )
 }
 
-fn forecast_view(cx: &Cx, shell: Shell, t: Theme, city: String, start_edit: impl Fn(&Cx) + Clone + 'static) -> Column {
+fn forecast_view(
+  cx: &Cx,
+  shell: Shell,
+  t: Theme,
+  place: Memo<Option<String>>,
+  start_edit: impl Fn(&Cx) + Clone + 'static,
+) -> Column {
   let p = move || t.pal.get();
-  // fetched while the dashboard is open, at most every 30 minutes
-  let forecast = weather::forecast(cx, &city);
+  // fetched while the dashboard is open and a place is set, at most every 30 minutes
+  let forecast = cx.weather(move || place.get().map(Location::Place), Units::Metric);
   let now = move || forecast.with(|w| w.current.clone());
   let today = move || forecast.with(|w| w.daily.first().cloned());
   let ready = move || forecast.with(|w| w.current.is_some());
   // calm loading state: a dim glyph breathing until the first fetch lands
-  let breathing = move || !ready() && shell.shown.get() && !t.solid.get();
+  let breathing = move || place.with(Option::is_some) && !ready() && shell.shown.get() && !t.solid.get();
   const SINE: fn(u32) -> Transition = |ms| Transition::new(ms).easing(Easing::InOutSine);
   let breath = cx.sequence_loop(
     1.0,
@@ -168,7 +168,7 @@ fn forecast_view(cx: &Cx, shell: Shell, t: Theme, city: String, start_edit: impl
     move || Transition::new(t.ms(260)).easing(Easing::Linear),
   );
 
-  let city_line = city.clone();
+  let city = move || place.get().unwrap_or_default();
   let now_weather = Column::new()
     .gap(10)
     .visible(ready)
@@ -198,7 +198,7 @@ fn forecast_view(cx: &Cx, shell: Shell, t: Theme, city: String, start_edit: impl
           Button::new(label(
             move || {
               now()
-                .map(|n| format!("{} · {city_line}", describe(n.condition)))
+                .map(|n| format!("{} · {}", describe(n.condition), city()))
                 .unwrap_or_default()
             },
             move || text_style(t, 16.0, p().muted),
