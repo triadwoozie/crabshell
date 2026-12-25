@@ -3,7 +3,6 @@
 //! Lock button and the machine going to sleep lock it; only the right
 //! password unlocks it.
 
-use std::path::PathBuf;
 use std::rc::Rc;
 
 use crate::notch::{self, Shape};
@@ -21,19 +20,16 @@ const ISLAND_R: f32 = 24.0;
 struct Lock {
   text: Signal<String>,
   busy: Signal<bool>,
+  /// What the empty field says: what went wrong, or PAM's question.
   notice: Signal<Option<String>>,
   /// Bumped on a wrong password, to shake the island.
   shakes: Signal<u32>,
 }
 
-/// The signal that locks the screen while true. It lives in the runtime
-/// directory, so a shell that reloads or crashes while locked locks again,
-/// and a reboot starts unlocked.
+/// The signal that locks the screen while true. A shell that reloads or
+/// crashes while locked locks again, and a reboot starts unlocked.
 pub fn locked(cx: &Cx) -> Signal<bool> {
-  match std::env::var_os("XDG_RUNTIME_DIR") {
-    Some(dir) => cx.json_file(PathBuf::from(dir).join("notch-island/locked.json"), false),
-    None => cx.signal(false),
-  }
+  cx.runtime_state("locked", false)
 }
 
 pub fn setup(cx: &Cx, s: State) {
@@ -45,34 +41,29 @@ pub fn setup(cx: &Cx, s: State) {
     notice: cx.signal(None),
     shakes: cx.signal(0),
   };
-  // The password typed before PAM asked for it.
-  let pending = cx.signal(None::<String>);
   let fail = move |message: String| {
     lock.notice.set(Some(message));
     lock.shakes.update(|n| *n += 1);
   };
-  {
-    let pam = pam.clone();
-    cx.effect(move || match state.get() {
-      PamState::Asking { .. } => {
-        if let Some(password) = pending.get_untracked() {
-          pending.set(None);
-          pam.respond(password);
-        }
+  cx.effect(move || match state.get() {
+    // Another question than the password's, such as a one-time code.
+    PamState::Asking { message, .. } => {
+      lock.busy.set(false);
+      lock.text.set(String::new());
+      lock.notice.set(Some(message));
+    }
+    PamState::Done(result) => {
+      lock.busy.set(false);
+      lock.text.set(String::new());
+      match result {
+        PamResult::Success => s.locked.set(false),
+        PamResult::Failure => fail("Wrong password".into()),
+        PamResult::Error { message, .. } => fail(message),
+        _ => fail("Authentication failed".into()),
       }
-      PamState::Done(result) => {
-        lock.busy.set(false);
-        lock.text.set(String::new());
-        match result {
-          PamResult::Success => s.locked.set(false),
-          PamResult::Failure => fail("Wrong password".into()),
-          PamResult::Error { message, .. } => fail(message),
-          _ => fail("Authentication failed".into()),
-        }
-      }
-      _ => {}
-    });
-  }
+    }
+    _ => {}
+  });
   // A fresh field each time it locks, and the island closed under it.
   cx.effect(move || {
     if s.locked.get() {
@@ -95,8 +86,7 @@ pub fn setup(cx: &Cx, s: State) {
     if matches!(state.get_untracked(), PamState::Asking { .. }) {
       pam.respond(password);
     } else {
-      pending.set(Some(password));
-      pam.start(None);
+      pam.check(password);
     }
   });
 

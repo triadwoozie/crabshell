@@ -280,16 +280,11 @@ fn sky_name(condition: Condition) -> &'static str {
 /// Open-Meteo's forecast for `s.weather_location`, only fetched when set.
 fn weather(cx: &Cx, s: State) -> Column {
   let draft = cx.signal(String::new());
-  let place_list = cx.memo(move || {
-    active_location(&s.weather_location.get())
-      .into_iter()
-      .collect::<Vec<_>>()
-  });
-  let has_place = move || place_list.with(|p| !p.is_empty());
+  let place = cx.memo(move || active_location(&s.weather_location.get()));
+  let has_place = move || place.with(Option::is_some);
 
   let start_edit = move || {
-    let cur = active_location(&s.weather_location.get_untracked()).unwrap_or_default();
-    draft.set(cur);
+    draft.set(place.get_untracked().unwrap_or_default());
     s.weather_editing.set(true);
   };
 
@@ -351,30 +346,22 @@ fn weather(cx: &Cx, s: State) -> Column {
       .on_click(move |_| start_edit()),
     );
 
-  let forecast = Column::new()
-    .style(Style::new().grow(1.0))
-    .visible(has_place)
-    .children_keyed(
-      move || place_list.get(),
-      |place: &String| place.clone(),
-      move |cx, place| {
-        let name = place.get_untracked();
-        forecast_for(cx, s, name, draft)
-      },
-    );
-
   Column::new()
     .gap(8)
     .style(Style::new().grow(1.0).shrink(1.0).min_width(0.0))
     .child(editor)
-    .child(forecast)
+    .child(forecast(cx, s, place, start_edit).visible(has_place))
     .child(unset_view)
 }
 
-/// Forecast for one configured place; lives in a keyed child context so
-/// changing or clearing the place disposes its `cx.weather` completely.
-fn forecast_for(cx: &Cx, s: State, place_name: String, draft: Signal<String>) -> Column {
-  let w = cx.weather(Location::Place(place_name.clone()), Units::Metric);
+/// The forecast for `place`, under a line that names it and edits it.
+fn forecast(
+  cx: &Cx,
+  s: State,
+  place: Memo<Option<String>>,
+  start_edit: impl Fn() + 'static,
+) -> Column {
+  let w = cx.weather(move || place.get().map(Location::Place), Units::Metric);
   let has = move || w.with(|w| w.current.is_some());
   let get = move |f: fn(&CurrentWeather, Option<&DailyWeather>) -> String| {
     move || {
@@ -387,7 +374,6 @@ fn forecast_for(cx: &Cx, s: State, place_name: String, draft: Signal<String>) ->
     }
   };
 
-  let edit_place = place_name.clone();
   let place_bar = Row::new()
     .gap(4)
     .align(Align::Center)
@@ -403,7 +389,8 @@ fn forecast_for(cx: &Cx, s: State, place_name: String, draft: Signal<String>) ->
             Text::new(move || {
               let label = w
                 .with(|w| w.place.clone())
-                .unwrap_or_else(|| place_name.clone());
+                .or_else(|| place.get())
+                .unwrap_or_default();
               format!("{label} · Open-Meteo")
             })
             .ellipsis(true)
@@ -430,10 +417,7 @@ fn forecast_for(cx: &Cx, s: State, place_name: String, draft: Signal<String>) ->
           .radius(6.0),
       )
       .hover_style(Style::new().background(FILL))
-      .on_click(move |_| {
-        draft.set(edit_place.clone());
-        s.weather_editing.set(true);
-      }),
+      .on_click(move |_| start_edit()),
     )
     .child(
       Button::new(
