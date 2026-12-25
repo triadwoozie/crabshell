@@ -20,7 +20,7 @@ mod theme;
 mod tray;
 
 use crabshell::prelude::*;
-use serde::{Deserialize, Serialize};
+use crabshell::serde::{Deserialize, Serialize};
 
 use theme::Palette;
 
@@ -31,7 +31,7 @@ pub const WALLPAPER: &[u8] = include_bytes!("assets/pixel-lake-wallhaven-rqyxpw.
 pub const TASKBAR_H: u32 = 34;
 
 #[derive(Clone, PartialEq, Serialize, Deserialize, Debug)]
-#[serde(default)]
+#[serde(default, crate = "crabshell::serde")]
 pub struct Prefs {
   pub theme: String,
   /// "picture" or "teal".
@@ -49,6 +49,7 @@ impl Default for Prefs {
 
 /// Where a dialog is: closed, on screen, or only a taskbar button.
 #[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(crate = "crabshell::serde")]
 pub enum Win {
   Closed,
   Open,

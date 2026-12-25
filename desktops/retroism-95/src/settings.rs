@@ -209,7 +209,7 @@ fn about(ui: Ui) -> Row {
       )
       .child(Row::new().style(Style::new().height(10.0)))
       .child(Text::new(
-        "A late-1990s desktop for Hyprland, written with Crabshell 1.0.",
+        "A late-1990s desktop for Hyprland, written with Crabshell.",
       ))
       .child(Text::new(
         "Pixel lake by Xeleph. Ark Pixel font by TakWolf, SIL OFL 1.1.",

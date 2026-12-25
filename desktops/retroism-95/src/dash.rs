@@ -100,54 +100,49 @@ fn weather(cx: &Cx, ui: Ui) -> Column {
     draft.set(String::new());
     ui.weather_location.set(WEATHER_UNSET.into());
   };
-  let forecast = Column::new().children_keyed(
-    move || place.get().into_iter().collect::<Vec<_>>(),
-    |p: &String| p.clone(),
-    move |cx, p| {
-      let target = p.get_untracked();
-      let w = cx.weather(Location::Place(target.clone()), Units::Metric);
-      let now = move || w.with(|w| w.current.clone());
-      Column::new()
-        .gap(4)
+  let w = cx.weather(move || place.get().map(Location::Place), Units::Metric);
+  let now = move || w.with(|w| w.current.clone());
+  let forecast = Column::new()
+    .gap(4)
+    .visible(move || place.with(Option::is_some))
+    .child(
+      Row::new()
+        .gap(10)
+        .align(Align::Center)
+        .child(icons::icon_dyn(
+          move || now().map_or("cloud", |n| weather_icon(n.condition, n.is_day)),
+          2,
+        ))
         .child(
-          Row::new()
-            .gap(10)
-            .align(Align::Center)
-            .child(icons::icon_dyn(
-              move || now().map_or("cloud", |n| weather_icon(n.condition, n.is_day)),
-              2,
-            ))
-            .child(
-              Text::new(move || now().map_or("--".into(), |n| format!("{:.0}°C", n.temperature)))
-                .style(Style::new().font(BIG)),
-            )
-            .child(Text::new(move || {
-              now().map_or(String::new(), |n| describe(n.condition).into())
-            })),
+          Text::new(move || now().map_or("--".into(), |n| format!("{:.0}°C", n.temperature)))
+            .style(Style::new().font(BIG)),
         )
         .child(Text::new(move || {
-          now().map_or(
-            w.with(|w| w.error.clone())
-              .map_or("Fetching the forecast...".into(), |_| {
-                "The forecast couldn't be fetched.".into()
-              }),
-            |n| {
-              format!(
-                "Feels like {:.0}°, wind {:.0} km/h",
-                n.apparent_temperature, n.wind_speed
-              )
-            },
+          now().map_or(String::new(), |n| describe(n.condition).into())
+        })),
+    )
+    .child(Text::new(move || {
+      now().map_or(
+        w.with(|w| w.error.clone())
+          .map_or("Fetching the forecast...".into(), |_| {
+            "The forecast couldn't be fetched.".into()
+          }),
+        |n| {
+          format!(
+            "Feels like {:.0}°, wind {:.0} km/h",
+            n.apparent_temperature, n.wind_speed
           )
-        }))
-        .child(
-          Text::new(move || {
-            w.with(|w| w.place.clone())
-              .unwrap_or_else(|| target.clone())
-          })
-          .style(move || Style::new().color(pal().muted)),
-        )
-    },
-  );
+        },
+      )
+    }))
+    .child(
+      Text::new(move || {
+        w.with(|w| w.place.clone())
+          .or_else(|| place.get())
+          .unwrap_or_default()
+      })
+      .style(move || Style::new().color(pal().muted)),
+    );
   let unset = Text::new("Location: UNSET. Enter a city below.")
     .style(move || Style::new().color(pal().muted))
     .visible(move || place.with(Option::is_none));
