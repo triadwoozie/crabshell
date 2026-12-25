@@ -205,7 +205,7 @@ pub fn center(cx: &Cx, output: &Output, _open: Signal<bool>) -> PanelWindow {
       Row::new()
         .align(Align::Center)
         .gap(px(4))
-        .child(Text::new("notifications").style(ink(TAN)))
+        .child(Text::new("alerts").style(ink(TAN)))
         .child(Spacer::new())
         .child(
           small(Box::new(|| "dnd".into()), Box::new(move || dnd.get()))

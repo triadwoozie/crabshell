@@ -19,7 +19,7 @@ Follow the [preview, lock checks and switching steps](https://w0x7y.dev/crabshel
 - **Weather:** Starts as `UNSET` (zero network requests until configured). Set or clear a city inline in the dashboard or via `crabshell ipc weather set <city>`.
 - **Screenshots:** Install `grim` for the control center's `snapshot` action and `slurp` for `region`. Install `wl-copy` to also copy the image. Both actions wait until the panel hides and save to `~/Pictures/Screenshots`.
 - **Lock screen and greeter:** [Set up PAM for the lock screen](https://w0x7y.dev/crabshell/docs/lock.html#pam) and test it before relying on it. [Set up greeter wallpaper sharing](https://w0x7y.dev/crabshell/docs/lock.html#greeter-wallpaper) if you use a greeter.
-- **State:** Persists wallpaper choice, Do Not Disturb, and weather location via `cx.saved_state`.
+- **State:** The wallpaper and the weather location survive a reboot, through `cx.saved_state`. The lock survives a crash but not a reboot, through `cx.runtime_state`. Do Not Disturb and caffeine survive only a reload, through `cx.session_state`.
 
 ## IPC commands
 

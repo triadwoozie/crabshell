@@ -6,7 +6,6 @@ use crate::pixel;
 use crate::theme::*;
 use crate::walls;
 use crabshell::prelude::*;
-use std::path::PathBuf;
 use std::rc::Rc;
 
 /// The PAM service: `/etc/pam.d/crabshell`, from `sudo crabshell setup lock`.
@@ -17,16 +16,9 @@ const DATE: Font = Font::new(FAMILY, 26.4);
 
 /// Locks the session while the returned signal is true: `crabshell ipc
 /// lock lock`, the control center, or the machine going to sleep. It is
-/// kept in the runtime directory, so a reload or a crash locks again and a
-/// reboot starts unlocked.
+/// kept until a reboot, so a reload or a crash locks again.
 pub fn setup(cx: &Cx, wallpaper: Signal<String>) -> Signal<bool> {
-  let locked = match std::env::var_os("XDG_RUNTIME_DIR") {
-    Some(dir) => cx.json_file(
-      PathBuf::from(dir).join("crabshell/zenities-lock.json"),
-      false,
-    ),
-    None => cx.signal(false),
-  };
+  let locked = cx.runtime_state("locked", false);
   cx.ipc("lock", "lock", move |_| {
     locked.set(true);
     Ok(String::new())
@@ -36,33 +28,24 @@ pub fn setup(cx: &Cx, wallpaper: Signal<String>) -> Signal<bool> {
   let state = pam.state();
   // One field's text, shared by every output's surface.
   let entry = cx.signal(String::new());
-  // Enter was pressed before PAM asked for the password.
-  let waiting = cx.signal(false);
   let notice = cx.signal(String::new());
-  {
-    let pam = pam.clone();
-    cx.effect(move || match state.get() {
-      PamState::Asking { .. } if waiting.get_untracked() => {
-        waiting.set(false);
-        pam.respond(entry.get_untracked());
-        entry.set(String::new());
-      }
-      PamState::Done(result) => {
-        waiting.set(false);
-        entry.set(String::new());
-        match result {
-          PamResult::Success => {
-            notice.set(String::new());
-            locked.set(false);
-          }
-          PamResult::Failure => notice.set("wrong password, try again".into()),
-          PamResult::Error { message, .. } => notice.set(message),
-          _ => notice.set("authentication failed".into()),
+  cx.effect(move || match state.get() {
+    // Another question than the password's, such as a one-time code.
+    PamState::Asking { message, .. } => notice.set(message),
+    PamState::Done(result) => {
+      entry.set(String::new());
+      match result {
+        PamResult::Success => {
+          notice.set(String::new());
+          locked.set(false);
         }
+        PamResult::Failure => notice.set("wrong password, try again".into()),
+        PamResult::Error { message, .. } => notice.set(message),
+        _ => notice.set("authentication failed".into()),
       }
-      _ => {}
-    });
-  }
+    }
+    _ => {}
+  });
   let accept = Rc::new(move |text: &str| match state.get_untracked() {
     PamState::Asking { .. } => {
       pam.respond(text);
@@ -71,9 +54,9 @@ pub fn setup(cx: &Cx, wallpaper: Signal<String>) -> Signal<bool> {
     PamState::Busy => {}
     _ if text.is_empty() => {}
     _ => {
-      waiting.set(true);
       notice.set(String::new());
-      pam.start(None);
+      pam.check(text);
+      entry.set(String::new());
     }
   });
 

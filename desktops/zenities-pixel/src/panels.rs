@@ -345,7 +345,7 @@ fn read(s: &SystemStats, battery: Option<f32>) -> Reading {
     .find(|d| d.mount_point == "/")
     .and_then(|d| pct(d.total.saturating_sub(d.available), d.total));
   Reading {
-    cpu: (s.memory_total > 0).then_some(s.cpu * 100.0),
+    cpu: s.sampled.then_some(s.cpu * 100.0),
     temp: s.cpu_temp,
     mem: pct(
       s.memory_total.saturating_sub(s.memory_available),
@@ -861,8 +861,7 @@ fn condition(c: Condition) -> &'static str {
 }
 
 /// The weather card, as wide as the month grid. Fetches nothing until a
-/// location is set, and runs `cx.weather` inside a child context keyed on the
-/// trimmed place so changing or clearing it disposes the previous forecast.
+/// location is set.
 fn weather_card(cx: &Cx) -> Column {
   let saved = controls::shell(cx).weather_location;
   let place = cx.memo(move || controls::weather_place(&saved.get()));
@@ -964,11 +963,7 @@ fn weather_card(cx: &Cx) -> Column {
     .child(header)
     .child(
       Column::new()
-        .children_keyed(
-          move || place.get().into_iter().collect::<Vec<_>>(),
-          |place| place.clone(),
-          |cx, place| weather_forecast(cx, place.get_untracked()),
-        )
+        .child(weather_forecast(cx, place).visible(move || place.with(Option::is_some)))
         .child(
           Text::new("set a place for forecast")
             .style(ink(MUTED))
@@ -977,9 +972,9 @@ fn weather_card(cx: &Cx) -> Column {
     )
 }
 
-/// The live forecast for a configured `place`, mounted only while set.
-fn weather_forecast(cx: &Cx, place: String) -> Column {
-  let weather = cx.weather(Location::Place(place), Units::Metric);
+/// The live forecast for `place`, empty while there is none.
+fn weather_forecast(cx: &Cx, place: Memo<Option<String>>) -> Column {
+  let weather = cx.weather(move || place.get().map(Location::Place), Units::Metric);
   let now = cx.memo(move || weather.with(|w| w.current.clone()));
   let days = cx.memo(move || weather.with(|w| w.daily.iter().take(5).cloned().collect::<Vec<_>>()));
   let deg = |t: f64| format!("{t:.0}°");

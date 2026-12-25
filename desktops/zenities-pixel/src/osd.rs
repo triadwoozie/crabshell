@@ -36,22 +36,16 @@ pub fn setup(cx: &Cx) {
   let brightness = cx.memo(move || backlights.with(|all| controls::backlight_percent(all)));
   let showing = cx.signal(Level::Volume);
   let hide = cx.after(HIDE, || {}).stopped();
-  let watch = move |level: Level, read: Memo<Option<Option<u32>>>| {
-    let mut last = None;
-    cx.effect(move || {
-      let now = read.get();
-      // The first value is where it was at startup, not a change.
-      if now.is_some() && last.is_some() && now != last && !cc.get_untracked() {
-        showing.set(level);
-        hide.restart();
-      }
-      last = now;
-    });
+  let show = move |level| {
+    if !cc.get_untracked() {
+      showing.set(level);
+      hide.restart();
+    }
   };
-  watch(Level::Volume, volume);
-  watch(
-    Level::Brightness,
-    cx.memo(move || brightness.get().map(Some)),
+  cx.on_change(move || volume.get(), move |_, _| show(Level::Volume));
+  cx.on_change(
+    move || brightness.get(),
+    move |_, _| show(Level::Brightness),
   );
   let shown = cx.memo(move || hide.running() && !cc.get());
   let focused = cx.focused_output();
