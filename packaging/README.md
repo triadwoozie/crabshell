@@ -8,12 +8,12 @@ For user setup, see [install and run](https://w0x7y.dev/crabshell/docs/install.h
 
 The [release workflow](../.github/workflows/release.yml) builds and uploads the CLI tarballs and `SHA256SUMS` when you push a matching `v<version>` tag. To rebuild an existing tag, use **Actions**, **release**, then **Run workflow**.
 
-| Linux target                | Minimum glibc for the v1.3.0 binary |
+| Linux target                | Minimum glibc for the v1.4.0 binary |
 | --------------------------- | ----------------------------------- |
 | `x86_64-unknown-linux-gnu`  | 2.34                                |
 | `aarch64-unknown-linux-gnu` | 2.39                                |
 
-These floors are the highest required (non-weak) glibc symbol versions reported by `readelf --version-info` for the [v1.3.0 archives](https://github.com/w0x7y/crabshell/releases/tag/v1.3.0), after verifying them against `SHA256SUMS`. Check both binaries again when the build runners or toolchains change. A prebuilt CLI still needs the Rust toolchain and [system libraries](https://w0x7y.dev/crabshell/docs/install.html#requirements) to compile a config.
+These floors are the highest required (non-weak) glibc symbol versions reported by `readelf --version-info` for the [v1.4.0 archives](https://github.com/w0x7y/crabshell/releases/tag/v1.4.0), after verifying them against `SHA256SUMS`. Check both binaries again when the build runners or toolchains change. A prebuilt CLI still needs the Rust toolchain and [system libraries](https://w0x7y.dev/crabshell/docs/install.html#requirements) to compile a config.
 
 ## Crates.io and desktop lockfiles
 

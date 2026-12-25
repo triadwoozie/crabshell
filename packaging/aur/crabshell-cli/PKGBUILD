@@ -1,6 +1,6 @@
 # Maintainer: w0x7y <https://github.com/w0x7y/crabshell>
 pkgname=crabshell-cli
-pkgver=1.3.0
+pkgver=1.4.0
 pkgrel=1
 pkgdesc="The crabshell command: creates, checks, runs and calls into a Rust Wayland desktop shell config"
 arch=('x86_64' 'aarch64')
@@ -32,7 +32,7 @@ optdepends=(
 makedepends=('cargo')
 options=('!lto')
 source=("crabshell-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('90cb96e711171f53ac697fe4ccfe82a20492562959e1a85500ce6f6b684d9aab')
+sha256sums=('b207152ff6d357bd919dfc9649440c75558d6bb3143b7b3fcd153ea237c5b023')
 
 prepare() {
   cd "crabshell-$pkgver"
