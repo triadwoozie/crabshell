@@ -22,7 +22,7 @@ Follow the [preview, lock checks and switching steps](https://w0x7y.dev/crabshel
 
 ## IPC commands
 
-All six base desktops share the same `shell` IPC targets (see [desktops/README.md](../README.md#shared-keybinds)):
+All base desktops share the same `shell` IPC targets (see [desktops/README.md](../README.md#shared-keybinds)):
 
 - `crabshell ipc shell launcher apps` / `clip`
 - `crabshell ipc shell toggle dash|cc|notifs|picker|status`

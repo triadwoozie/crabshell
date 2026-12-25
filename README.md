@@ -42,7 +42,7 @@ saving `~/.config/crabshell/src/main.rs` rebuilds and swaps the shell. a one-lin
 
 ### base desktops
 
-six complete hyprland shells live in [desktops/](desktops/). rime also supports sway. on niri, preview a preset and port the parts you want into the niri template.
+seven complete hyprland shells live in [desktops/](desktops/). minimal and rime also support sway. on niri, preview a preset and port the parts you want into the niri template.
 
 ~ [rime](desktops/rime/) - frosted-glass top islands, dark and light themes, wallpaper picker, launcher, control center and lock screen (cpu, gpu for the picker)
 
@@ -55,6 +55,10 @@ six complete hyprland shells live in [desktops/](desktops/). rime also supports 
 ~ [glyph-dots](desktops/glyph-dots/) - monochrome dot-matrix bar, sliding dashboard and a-z launcher (cpu)
 
 ![glyph-dots with a monochrome top bar and open dot-matrix dashboard](docs/site/img/desktop-glyph-dots.jpg)
+
+~ [minimal](desktops/minimal/) - flat text-only top bar and panels, square corners, dark and light themes, no motion (cpu)
+
+![minimal with a thin text bar and open control center](docs/site/img/desktop-minimal.jpg)
 
 ~ [notch-island](desktops/notch-island/) - dynamic top-center notch with lazy panes and live alt+tab previews (cpu)
 

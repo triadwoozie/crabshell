@@ -12,6 +12,7 @@ members = [
 exclude = [
     "desktops/caelestia-ink",
     "desktops/glyph-dots",
+    "desktops/minimal",
     "desktops/notch-island",
     "desktops/retroism-95",
     "desktops/rime",

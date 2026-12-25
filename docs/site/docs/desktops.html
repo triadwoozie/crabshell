@@ -6,7 +6,7 @@
     <title>Base desktops | Crabshell docs</title>
     <meta
       name="description"
-      content="Six complete Hyprland desktop shells ready to copy, install and run with Crabshell: Rime, Caelestia Ink, Glyph Dots, Notch Island, Retroism 95 and Zenities Pixel."
+      content="Seven complete Hyprland desktop shells ready to copy, install and run with Crabshell: Rime, Caelestia Ink, Glyph Dots, Minimal, Notch Island, Retroism 95 and Zenities Pixel."
     />
     <script>
       try {
@@ -30,11 +30,11 @@
       <article>
         <h1>Base desktops</h1>
         <p class="lede">
-          Six complete Hyprland desktop shells under <code>desktops/</code> in
+          Seven complete Hyprland desktop shells under <code>desktops/</code> in
           the repository. Preview one in a private compositor, activate it on
-          Hyprland or use it as a starting point for your own shell. Rime also
-          detects Sway. For niri, start from its template and port the pieces
-          you need.
+          Hyprland or use it as a starting point for your own shell. Minimal and
+          Rime also detect Sway. For niri, start from its template and port the
+          pieces you need.
         </p>
 
         <h2 id="use-one">Preview or activate a desktop</h2>
@@ -54,16 +54,16 @@
         <pre><code class="sh">$ crabshell preview crabshell/desktops/rime</code></pre>
         <h3 id="activate-desktop">Activate a compatible desktop</h3>
         <p>
-          All six presets target Hyprland. On Sway use Rime. On niri stay with
-          preview until you have adapted the preset. Rime's wallpaper picker and
-          Caelestia Ink's animated drawers use the optional
+          All seven presets target Hyprland. On Sway use Minimal or Rime. On
+          niri stay with preview until you have adapted the preset. Rime's
+          wallpaper picker and Caelestia Ink's animated drawers use the optional
           <a href="drawing.html#gpu">GPU renderer</a> when a Vulkan adapter is
           available. See the desktop's entry below for fonts and window rules.
         </p>
         <div class="warn">
           <p class="callout-title">This replaces the active config</p>
           <p>
-            All six desktops try to lock the screen when logind signals a
+            All seven desktops try to lock the screen when logind signals a
             suspend, even without a lock keybind. Before switching, check that
             you can sign in on another virtual terminal and
             <a href="lock.html#lock">test unlocking and recovery</a> in a
@@ -116,14 +116,14 @@
               <code>wl-copy</code> for screenshot actions.
             </li>
             <li>
-              Weather starts as <code>UNSET</code>. These configs fetch a
-              forecast once you set a city in the UI or with
+              Weather starts as <code>UNSET</code>. Every desktop except Minimal
+              fetches a forecast once you set a city in the UI or with
               <code>crabshell ipc weather set &lt;city&gt;</code>.
             </li>
           </ul>
         </div>
 
-        <h2 id="overview">The six desktops</h2>
+        <h2 id="overview">The seven desktops</h2>
         <table>
           <thead>
             <tr>
@@ -158,6 +158,14 @@
               <td>
                 Dot-matrix clock ripple, circular gauges, A-Z dotted app
                 launcher
+              </td>
+            </tr>
+            <tr>
+              <td><a href="#minimal">minimal</a></td>
+              <td>Flat, text-only top bar and panels</td>
+              <td>CPU</td>
+              <td>
+                Square corners, no motion, dark/light themes, one settings file
               </td>
             </tr>
             <tr>
@@ -335,6 +343,57 @@
           >.
         </p>
 
+        <h2 id="minimal">minimal</h2>
+        <div class="compositor-options">
+          <div data-compositor="sway">
+            <strong>Sway</strong>
+            <p>
+              Minimal detects Sway. Check
+              <a href="#keybinds">the Sway bindings</a> and
+              <a href="#activate-desktop">lock recovery</a> before switching.
+            </p>
+          </div>
+          <div data-compositor="niri">
+            <strong>Niri</strong>
+            <p>
+              Preview the layout, then adapt the
+              <a href="first-bar.html#workspaces">workspace row</a> in a
+              separate niri config.
+            </p>
+            <pre><code class="sh">$ crabshell preview crabshell/desktops/minimal</code></pre>
+          </div>
+          <div data-compositor="hyprland">
+            <strong>Hyprland</strong>
+            <p>
+              Preview first, then follow the
+              <a href="#activate-desktop">activation and recovery steps</a>.
+            </p>
+            <pre><code class="sh">$ crabshell preview crabshell/desktops/minimal</code></pre>
+          </div>
+        </div>
+        <figure class="shot">
+          <img
+            src="../img/desktop-minimal.jpg"
+            width="960"
+            height="540"
+            alt="Minimal desktop showing the thin text bar, a city wallpaper and the open control center."
+          />
+        </figure>
+        <p>
+          A flat, text-only shell with square corners and solid dark and light
+          palettes, where nothing moves or blurs. Includes a control center,
+          system meters, launcher with inline math, CSS colors and clipboard
+          history, notifications, Alt+Tab window list, wallpaper list, volume
+          display, polkit/Bluetooth agents, and PAM lock screen. The font,
+          folders, terminal and theme commands are in one settings file. Uses
+          <code>IosevkaTerm Nerd Font Mono</code> (or another monospaced Nerd
+          Font).
+          <a
+            href="https://github.com/w0x7y/crabshell/tree/main/desktops/minimal"
+            >Browse <code>desktops/minimal</code></a
+          >.
+        </p>
+
         <h2 id="notch-island">notch-island</h2>
         <div class="compositor-options">
           <div data-compositor="sway">
@@ -489,8 +548,8 @@
           <div data-compositor="sway">
             <strong>Sway</strong>
             <p>
-              Rime listens for Sway binding events. Replace conflicting bindings
-              in <code>~/.config/sway/config</code>.
+              Minimal and Rime listen for Sway binding events. Replace
+              conflicting bindings in <code>~/.config/sway/config</code>.
             </p>
             <pre><code>bindsym $mod+space exec crabshell ipc shell launcher apps
 bindsym Mod1+Tab nop rime-tab next
@@ -515,7 +574,7 @@ Alt+Shift+Tab { spawn "crabshell" "ipc" "shell" "switcher" "prev"; }</code></pre
               Every base desktop answers the same <code>shell</code> IPC
               commands, so one set of binds in
               <code>~/.config/hypr/hyprland.lua</code>
-              (Hyprland 0.57+) works across all six:
+              (Hyprland 0.57+) works across all seven:
             </p>
             <pre><code class="lua">local crab = "crabshell ipc "
 
