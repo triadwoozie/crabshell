@@ -4,10 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Crabshell, a Rust toolkit for desktop shells</title>
-    <meta
-      name="description"
-      content="Write a Wayland desktop shell in Rust, with bars, launchers, lock screens and notifications. The measured CPU-rendered service bar uses 21.3 MiB at idle."
-    />
+    <meta name="description" content="Write a desktop shell in Rust." />
     <script>
       try {
         var t = localStorage.getItem("crabshell:theme");
@@ -36,12 +33,7 @@
               <span style="--i: 2">Rust crate.</span>
             </h1>
             <p class="lede" style="--i: 3">
-              Build bars, launchers, notifications and lock screens for Wayland
-              in Rust. Save a file and your shell reloads live. Check the
-              <a href="docs/install.html#requirements"
-                >Linux and build requirements</a
-              >
-              before installing.
+              A full Rust replacement for Quickshell on Wayland.
             </p>
             <pre
               class="install"
@@ -84,40 +76,35 @@
         <div class="wrap">
           <h2>Light, and asleep when idle</h2>
           <p class="intro">
-            The counter bar stays asleep at idle. The bar with workspaces, tray
-            and volume wakes once a minute for its clock.
+            Same 3-window Wayland shell (1080p wallpaper, bar and dashboard) at
+            idle on one monitor. See
+            <a href="docs/performance.html">performance</a> for full benchmarks.
           </p>
           <figure class="mem">
             <dl>
               <div>
+                <dt>Quickshell 0.3.2 (OpenGL)</dt>
+                <dd>
+                  <span class="mem-bar other" style="--n: 279.8"></span>
+                  <b>279.8 <small>MiB</small></b>
+                </dd>
+              </div>
+              <div>
                 <dt>Quickshell 0.3.2 (software)</dt>
                 <dd>
-                  <span class="mem-bar other" style="--n: 61.9"></span>
-                  <b>61.9 <small>MiB</small></b>
+                  <span class="mem-bar other" style="--n: 163.6"></span>
+                  <b>163.6 <small>MiB</small></b>
                 </dd>
               </div>
               <div>
                 <dt>Crabshell 1.4</dt>
                 <dd>
-                  <span class="mem-bar" style="--n: 18.7"></span>
-                  <b>18.7 <small>MiB</small></b>
+                  <span class="mem-bar" style="--n: 32.7"></span>
+                  <b>32.7 <small>MiB</small></b>
                 </dd>
               </div>
             </dl>
-            <figcaption>
-              Measured on the same 1080p headless Sway runner (2026-12-25)
-              drawing the same static text bar on the CPU. Crabshell 1.4 drew
-              its first frame in 15.9 ms against 54.0 ms for Quickshell on Qt's
-              software backend (184.9 MiB and 130.0 ms on OpenGL over llvmpipe).
-            </figcaption>
           </figure>
-          <p class="intro">
-            In the
-            <a href="docs/architecture.html#numbers"
-              >Crabshell 1.4 suite on the same runner</a
-            >, the counter used 18.8 MiB and drew its first frame in 15.8 ms.
-            The bar with workspaces, tray, volume and clock used 21.3 MiB.
-          </p>
         </div>
       </section>
 
@@ -279,22 +266,6 @@
                     aria-hidden="true"
                   >
                     <path
-                      d="M4 0h4v1h-4zM5 1h2v1h-2zM3 2h6v1h-6zM2 3h8v1h-8zM1 4h4v1h-4zM6 4h5v1h-5zM1 5h4v1h-4zM6 5h5v1h-5zM1 6h4v1h-4zM8 6h3v1h-3zM1 7h10v1h-10zM1 8h10v1h-10zM2 9h8v1h-8zM3 10h6v1h-6z"
-                    /></svg
-                  ><strong>Reloads on save</strong>
-                  <span
-                    >A one-line bar edit rebuilt in about a second in testing.
-                    Theme JSON applies without a build.</span
-                  >
-                </li>
-                <li>
-                  <svg
-                    class="glyph"
-                    viewBox="0 0 12 12"
-                    shape-rendering="crispEdges"
-                    aria-hidden="true"
-                  >
-                    <path
                       d="M3 0h2v1h-2zM7 0h2v1h-2zM2 1h2v1h-2zM8 1h2v1h-2zM2 2h2v1h-2zM8 2h2v1h-2zM2 3h2v1h-2zM8 3h2v1h-2zM1 4h2v1h-2zM9 4h2v1h-2zM0 5h2v1h-2zM10 5h2v1h-2zM1 6h2v1h-2zM9 6h2v1h-2zM2 7h2v1h-2zM8 7h2v1h-2zM2 8h2v1h-2zM8 8h2v1h-2zM2 9h2v1h-2zM8 9h2v1h-2zM3 10h2v1h-2zM7 10h2v1h-2z"
                     /></svg
                   ><strong>Configured in Rust</strong>
@@ -343,7 +314,7 @@
             </li>
             <li>
               <pre><code class="sh">$ crabshell run</code></pre>
-              <p>Start the bar with live reload.</p>
+              <p>Start the bar.</p>
             </li>
           </ol>
           <p class="intro">

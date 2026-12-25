@@ -32,7 +32,7 @@ Nothing from Quickshell carries over. Users write their shell as a Rust crate th
 
 ### Worse than Quickshell
 
-- **Reload is slower.** Quickshell reloads QML in well under a second. Here every edit costs a rebuild plus a restart, measured at 1.0 s for a one-line edit (see Performance targets).
+- **Reload is slower.** Quickshell reloads QML in well under a second. Here every edit costs a rebuild plus a restart, measured at 0.7 s for a one-line edit (see Performance targets).
 - **Configs need Rust.** That is a higher bar than QML for users, and for you while you learn.
 - **A smaller ecosystem.** Start from the [base desktops](../desktops/README.md) or copy parts from the [examples](site/docs/examples.html).
 
@@ -702,20 +702,31 @@ One Cargo workspace with seven crates. Each crate owns one area, so an agent can
 
 ## Performance targets
 
-For a new comparison, run the same workload on the same machine and output. If the bar shows workspaces, use Quickshell's `Quickshell.I3` module and check its Sway connection. The 1.4 static-bar comparison and the counter and service bar rows below were measured on the same GitHub CI runner.
+For a new comparison, run the same workload on the same machine and output. If the bar shows workspaces, use Quickshell's `Quickshell.I3` module and check its Sway connection. The 1.4 Crabshell and Quickshell measurements below were taken on the same Core i9-12900KF and RTX 3080 Ti desktop.
 
 | Metric                                          | Target                                                     | Measured                                               | How to measure                                                      |
 | ----------------------------------------------- | ---------------------------------------------------------- | ------------------------------------------------------ | ------------------------------------------------------------------- |
-| Idle memory (RSS), v0.1 bar on one 1080p output | 30 MB or less, and at most a quarter of Quickshell's       | 21.3 MiB for the service bar, 18.8 MiB for the counter | `ps -o rss= -p <pid>` after 60 s idle                               |
+| Idle memory (RSS), v0.1 bar on one 1080p output | 30 MB or less, and at most a quarter of Quickshell's       | 22.8 MiB for the service bar, 22.2 MiB for the counter | `ps -o rss= -p <pid>` after 60 s idle                               |
 | Idle wakeups                                    | 1 per minute with a minute clock and nothing else changing | The bar wakes at the minute boundary only. Counter: 0  | `perf stat -e 'syscalls:sys_exit_epoll_wait' -p <pid> -- sleep 300` |
-| Startup to first frame                          | 100 ms or less                                             | 15.8 ms for the counter, counted from the first start  | The shell logs the time from `main` to its first committed buffer   |
+| Startup to first frame                          | 100 ms or less                                             | 12.8 ms for the counter, 10.4 ms for the service bar   | The shell logs the time from `main` to its first committed buffer   |
 | Workspace switch to screen                      | Within one frame, 16 ms at 60 Hz                           | Median 0.4 ms                                          | The shell logs the time from the IPC event to the commit            |
-| Rebuild after a one-line edit                   | 10 s or less                                               | 1.0 s                                                  | The supervisor logs each build's duration                           |
-| Time a reload leaves the screen without a bar   | 200 ms or less                                             | None: 115 screenshots through a reload all show it     | The CLI's exit check screenshots the private Sway through a reload  |
-| Back after `kill -9`                            | 2 s or less                                                | 1.015 s                                                | `crates/crabshell-cli/tests/exit_check.rs`                          |
-| Supervisor RSS with the shell up                | No target                                                  | 5.5 MiB                                                | `ps -o rss= -p <pid>`                                               |
+| Rebuild after a one-line edit                   | 10 s or less                                               | 0.7 s                                                  | The supervisor logs each build's duration                           |
+| Time a reload leaves the screen without a bar   | 200 ms or less                                             | None: 94 screenshots through a reload all show it      | The CLI's exit check screenshots the private Sway through a reload  |
+| Back after `kill -9`                            | 2 s or less                                                | 1.021 s                                                | `crates/crabshell-cli/tests/exit_check.rs`                          |
+| Supervisor RSS with the shell up                | No target                                                  | 4.4 MiB                                                | `ps -o rss= -p <pid>`                                               |
 
-Measured on 2026-12-24 and 2026-12-25 with 1.4 release builds on headless Sway, on GitHub's CI runner. The last four rows are from the supervisor exit check. On the same CI runner drawing the identical static text bar (3 interleaved runs each, 1920×1080 at scale 1), Crabshell 1.4 used a median 18.7 MiB RSS (15.6 MiB PSS, 15.9 ms first frame, 0 idle wakeups), against 61.9 MiB RSS (55.3 MiB PSS, 54.0 ms first frame, 0 idle wakeups) for Quickshell 0.3.2 on Qt's software backend, or 184.9 MiB RSS (177.9 MiB PSS, 130.0 ms) on default OpenGL over llvmpipe. The counter's memory depends on the machine too, so compare runs from one machine: on the Ryzen 5 7535U laptop that took the earlier figures it used 21.2 MiB at 1.4 (20.6 MiB at 0.16, 20.0 MiB at 0.15, 19.7 MiB at 0.12, 19.8 MiB at 0.11.1, 19.7 MiB at 0.9.5, 19.5 MiB at 0.8.2, 18.0 MiB at 0.7 before reading whether a screen reader is on; the 1.4 service bar used 23.8 MiB and the dashboard 32.0 MiB there). The memory, wakeup, first-frame and workspace-switch rows come from `measure_the_counter_bar` on one 1920×1080 output at scale 1. The exit check uses the template bar under `crabshell run`. At the original Phase 0 go/no-go check on hardware OpenGL, the static text bar used 13.2 MiB in the spike and 125.2 MiB in Quickshell 0.3.2 ([archived Phase 0 results](https://github.com/w0x7y/crabshell/blob/v0.16.3/spike/RESULTS.md#quickshell-baseline)).
+| Crabshell 1.4 vs Quickshell 0.3.2             | Idle RSS  | Idle PSS  | First frame |
+| --------------------------------------------- | --------- | --------- | ----------- |
+| Live service bar, Crabshell 1.4 (CPU)         | 22.6 MiB  | 15.5 MiB  | 12.1 ms     |
+| Live service bar, Quickshell 0.3.2 (software) | 93.3 MiB  | 72.9 MiB  | 48.1 ms     |
+| Live service bar, Crabshell 1.4 (GPU)         | 132.2 MiB | 91.1 MiB  | 23.7 ms     |
+| Live service bar, Quickshell 0.3.2 (OpenGL)   | 201.5 MiB | 130.5 MiB | 179.3 ms    |
+| 3-window shell, Crabshell 1.4 (CPU)           | 32.7 MiB  | 21.3 MiB  | 20.1 ms     |
+| 3-window shell, Crabshell 1.4 (GPU)           | 149.9 MiB | 104.7 MiB | 34.0 ms     |
+| 3-window shell, Quickshell 0.3.2 (software)   | 163.6 MiB | 129.9 MiB | 65.3 ms     |
+| 3-window shell, Quickshell 0.3.2 (OpenGL)     | 279.8 MiB | 203.7 MiB | 201.5 ms    |
+
+Measured on 2026-12-25 with 1.4 release builds on headless Sway 1.12 (Core i9-12900KF, RTX 3080 Ti, one 1920x1080 output at scale 1, live PipeWire sink at 75%, warm shader cache medians across 3 interleaved runs). Cold shader cache on run 1 used 274.4 and 359.8 MiB for Quickshell OpenGL and 181.4 and 191.9 MiB for Crabshell GPU. Archived Phase 0 and earlier laptop runs live in git history.
 
 This table holds the latest numbers. A change that moves one updates its row; older runs are in git history.
 
@@ -780,7 +791,7 @@ Upstream reports, with their drafts, are tracked in [issue #3](https://github.co
 - A config-local PAM directory, as Quickshell's `PamContext.configDirectory`, waits on nonstick too: it has no `pam_start_confdir`, and the crates forbid the `unsafe` a call of their own would need. A lock screen's own PAM stack goes in `/etc/pam.d`.
 - On the default CPU backend, an animated full-screen mask region costs about 7 ms a frame at scale 2 (13.2 ms on a Ryzen 5 7535U), and a 1080p `WallPicker` slide or bloom repaints the whole window in about 26 ms (Core i9-12900KF). Opting into `--features gpu` and giving the picker's window `.renderer(RenderBackend::Gpu)` cuts the 1080p `WallPicker` to 1.0 ms on an RTX 3080 Ti and 4.8 ms on an AMD integrated GPU (2.8 and 11.5 ms at 4K 2×).
 - The text shaper still needs Crabshell's leading-space fix on elided lines and still uses `fontdb 0.23` with unmaintained `ttf-parser 0.25.1` (`RUSTSEC-2026-0192`). Upstream cosmic-text fixed these on `main` through PR #535 and `fontdb 0.24`.
-- Settled limits: wlr window views pair by app id and title. Hyprland 0.57 gives exact capture IDs and window geometry through IPC. Wayland doesn't give clients output-relative positions for their own windows. Hyprland 0.42 and later are supported. The dashboard uses 37.0 MiB with a 1080p wallpaper, which takes about 16 MiB with its window buffer. The 30 MB cap applies to the still-bar benchmark.
+- Settled limits: wlr window views pair by app id and title. Hyprland 0.57 gives exact capture IDs and window geometry through IPC. Wayland doesn't give clients output-relative positions for their own windows. Hyprland 0.42 and later are supported. The dashboard uses 38.6 MiB with a 1080p wallpaper, which takes about 16 MiB with its window buffer. The 30 MB cap applies to the still-bar benchmark.
 - Output captures include the shell itself. The compositor can blur what is behind a panel, but it cannot give `ShaderEffect` a live texture of the layers under it. The GPU backend still presents through `wl_shm`. A direct buffer path needs safe GPU ownership transfer to the compositor as well as export and synchronization.
 - Crabshell has no wrapper widgets, since a `Stack` or `Button` with a padded style covers `WrapperItem`, `WrapperRectangle` and `WrapperMouseArea`, and `Style::clip` covers `ClippingRectangle`.
 
@@ -794,11 +805,11 @@ They live in [AGENTS.md](../AGENTS.md), with the commands that test a change.
 
 ## Risks and open questions
 
-The biggest risk is the reload loop. A rebuild per edit, 1.0 s for a one-line change, is the price of compiled configs, still slower than Quickshell's QML reload. The second is the size of the goal: Quickshell exposes about 240 QML types, so full parity is many phases past v0.1.
+The biggest risk is the reload loop. A rebuild per edit, 0.7 s for a one-line change, is the price of compiled configs, still slower than Quickshell's QML reload. The second is the size of the goal: Quickshell exposes about 240 QML types, so full parity is many phases past v0.1.
 
 | Risk                                      | Why it matters                                                              | Mitigation                                                                                                                                                                                                       |
 | ----------------------------------------- | --------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Reload misses the goal                    | A rebuild per edit, against Quickshell's QML reload                         | Fast dev profile that the CLI sets, a small config crate (1.0 s rebuild), Phase 19's overlap removes the blink, and JSON themes via `cx.json_file` + `Color` serde + `Font::named` reload live with zero rebuild |
+| Reload misses the goal                    | A rebuild per edit, against Quickshell's QML reload                         | Fast dev profile that the CLI sets, a small config crate (0.7 s rebuild), Phase 19's overlap removes the blink, and JSON themes via `cx.json_file` + `Color` serde + `Font::named` reload live with zero rebuild |
 | You review Rust you can't fully judge yet | Bugs in the reactive core or event loop hide well                           | Small changes, required tests, headless Sway screenshots, and plain-language explanations from agents                                                                                                            |
 | Tray apps bend the spec                   | Electron, Qt and Ayatana apps each implement StatusNotifierItem differently | Tested in Phase 4 against fake and real Electron, Qt and Ayatana apps                                                                                                                                            |
 | Text looks worse than Qt's                | Grayscale antialiasing by default                                           | Compared side by side in Phase 0; LCD subpixel text is opt-in through `cx.set_subpixel_order`                                                                                                                    |

@@ -30,37 +30,45 @@
       <article>
         <h1>What costs memory and CPU</h1>
         <p class="lede">
-          A CPU-rendered bar with workspaces, tray, volume and clock used 21.3
-          MiB on one 1080p output. Its clock woke it once a minute. Additional
-          windows, services and renderers change those numbers.
+          A CPU-rendered bar with workspaces, tray, volume and clock used 22.8
+          MiB on one 1080p output and woke once a minute. Additional windows,
+          services and renderers change those numbers.
         </p>
         <h2 id="baseline">A still shell</h2>
         <p>
-          These are release builds of Crabshell 1.4 with the CPU renderer on
-          headless Sway, one 1920×1080 output at scale 1, measured on GitHub's
-          CI runner on 2026-12-24.
-          <a href="architecture.html#numbers">The benchmark table</a> also lists
-          first-frame and reload results.
+          Release builds of Crabshell 1.4 on headless Sway 1.12 (Core
+          i9-12900KF, RTX 3080 Ti, one 1920x1080 output at scale 1, 2026-12-25).
         </p>
         <table>
           <thead>
             <tr>
               <th>What</th>
               <th>Memory</th>
+              <th>Timing and wakeups</th>
             </tr>
           </thead>
           <tbody>
             <tr>
               <td>The counter example</td>
-              <td>18.8 MiB</td>
+              <td>22.2 MiB</td>
+              <td>12.8 ms first frame, 0 idle wakeups</td>
             </tr>
             <tr>
               <td>The v0.1 bar: workspaces, tray, volume and clock</td>
-              <td>21.3 MiB</td>
+              <td>22.8 MiB</td>
+              <td>
+                10.4 ms first frame, 1/min wakeup, 0.4 ms workspace switch
+              </td>
             </tr>
             <tr>
               <td>The dashboard example over a 1080p wallpaper</td>
-              <td>37.0 MiB</td>
+              <td>38.6 MiB shown, 37.8 MiB hidden</td>
+              <td>23.3 ms first frame, 0 hidden wakeups</td>
+            </tr>
+            <tr>
+              <td>Supervisor (<code>crabshell run</code>)</td>
+              <td>4.4 MiB</td>
+              <td>0.7 s one-line rebuild, 0 blink across 94 reload frames</td>
             </tr>
           </tbody>
         </table>
@@ -69,6 +77,80 @@
           is most of the dashboard's extra. Linking libpulse costs about 2.1
           MiB, volume widget or not, unless you
           <a href="#features">leave the <code>audio</code> feature out</a>.
+        </p>
+        <h2 id="comparison">Crabshell 1.4 vs Quickshell 0.3.2</h2>
+        <p>
+          Measured on the same machine and headless Sway session (3 interleaved
+          runs each, live PipeWire sink at 75%, warm shader cache medians).
+        </p>
+        <table>
+          <thead>
+            <tr>
+              <th>Workload and renderer</th>
+              <th>Idle RSS</th>
+              <th>Idle PSS</th>
+              <th>First frame</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Live service bar, Crabshell 1.4 (CPU)</td>
+              <td>22.6 MiB</td>
+              <td>15.5 MiB</td>
+              <td>12.1 ms</td>
+            </tr>
+            <tr>
+              <td>Live service bar, Quickshell 0.3.2 (software)</td>
+              <td>93.3 MiB</td>
+              <td>72.9 MiB</td>
+              <td>48.1 ms</td>
+            </tr>
+            <tr>
+              <td>Live service bar, Crabshell 1.4 (GPU)</td>
+              <td>132.2 MiB</td>
+              <td>91.1 MiB</td>
+              <td>23.7 ms</td>
+            </tr>
+            <tr>
+              <td>Live service bar, Quickshell 0.3.2 (OpenGL)</td>
+              <td>201.5 MiB</td>
+              <td>130.5 MiB</td>
+              <td>179.3 ms</td>
+            </tr>
+            <tr>
+              <td>3-window shell, Crabshell 1.4 (CPU)</td>
+              <td>32.7 MiB</td>
+              <td>21.3 MiB</td>
+              <td>20.1 ms</td>
+            </tr>
+            <tr>
+              <td>3-window shell, Crabshell 1.4 (GPU)</td>
+              <td>149.9 MiB</td>
+              <td>104.7 MiB</td>
+              <td>34.0 ms</td>
+            </tr>
+            <tr>
+              <td>3-window shell, Quickshell 0.3.2 (software)</td>
+              <td>163.6 MiB</td>
+              <td>129.9 MiB</td>
+              <td>65.3 ms</td>
+            </tr>
+            <tr>
+              <td>3-window shell, Quickshell 0.3.2 (OpenGL)</td>
+              <td>279.8 MiB</td>
+              <td>203.7 MiB</td>
+              <td>201.5 ms</td>
+            </tr>
+          </tbody>
+        </table>
+        <p>
+          The 3-window shell runs a 1080p wallpaper, a top service bar and a
+          560x320 rounded dashboard across Sway workspaces, tray, notifications,
+          PipeWire audio, UPower, power profiles, MPRIS and IPC. Cold shader
+          cache on run 1 used 274.4 and 359.8 MiB for Quickshell OpenGL and
+          181.4 and 191.9 MiB for Crabshell GPU. Crabshell CPU woke only for its
+          minute clock, while Crabshell GPU woke about 275 times a minute on
+          NVIDIA's Vulkan driver.
         </p>
         <h2 id="features">Leave out what you don't use</h2>
         <p>
