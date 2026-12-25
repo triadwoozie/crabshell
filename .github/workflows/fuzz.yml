@@ -32,22 +32,58 @@ jobs:
       - uses: ./.github/actions/apt-install
         with:
           packages: pkg-config libfontconfig1-dev libpulse-dev libxkbcommon-dev libpam0g-dev
-      - run: cargo install --locked cargo-fuzz@0.13.2
+      - name: Install prebuilt cargo-fuzz 0.13.2
+        run: |
+          set -euo pipefail
+          tmp=$(mktemp -d "$RUNNER_TEMP/cargo-fuzz.XXXXXX")
+          trap 'rm -rf "$tmp"' EXIT
+          curl -fsSL --retry 5 --retry-all-errors --connect-timeout 15 --max-time 60 \
+            https://github.com/rust-fuzz/cargo-fuzz/releases/download/0.13.2/cargo-fuzz-0.13.2-x86_64-unknown-linux-musl.tar.gz \
+            -o "$tmp/cargo-fuzz.tar.gz"
+          echo "b5b704018b63e0f151c17a057ac53b5111e1db545d1b9f72fee79f08a545931c  $tmp/cargo-fuzz.tar.gz" | sha256sum -c
+          mkdir -p "$HOME/.cargo/bin"
+          tar -xzf "$tmp/cargo-fuzz.tar.gz" -C "$HOME/.cargo/bin" cargo-fuzz
       - name: Fuzz each target for a minute
         run: |
+          set -euo pipefail
           # The parsers' dependencies at the versions the workspace pins.
           cp Cargo.lock fuzz/
-          cargo fuzz build
+          # The prebuilt musl cargo-fuzz binary defaults --target to musl, which rejects ASan.
+          target_triple=x86_64-unknown-linux-gnu
+          cargo fuzz build --target "$target_triple"
+          mapfile -t targets < <(cargo fuzz list)
+          pids=()
+          names=()
           failed=0
-          for target in $(cargo fuzz list); do
+          drain_one() {
+            local pid=${pids[0]} name=${names[0]}
+            pids=("${pids[@]:1}")
+            names=("${names[@]:1}")
+            local rc=0
+            wait "$pid" || rc=$?
+            echo "::group::fuzz $name (exit $rc)"
+            cat "$RUNNER_TEMP/fuzz-$name.log"
+            echo "::endgroup::"
+            [ "$rc" -eq 0 ] || failed=1
+          }
+          # Run up to 3 single-threaded fuzzers at once on the 4-vCPU runner.
+          for target in "${targets[@]}"; do
             mkdir -p "fuzz/corpus/$target"
-            cargo fuzz run "$target" "fuzz/corpus/$target" "fuzz/seeds/$target" -- \
-              -max_total_time=60 -timeout=10 || failed=1
+            cargo fuzz run --target "$target_triple" "$target" "fuzz/corpus/$target" "fuzz/seeds/$target" -- \
+              -max_total_time=60 -timeout=10 >"$RUNNER_TEMP/fuzz-$target.log" 2>&1 &
+            pids+=("$!")
+            names+=("$target")
+            if [ "${#pids[@]}" -ge 3 ]; then
+              drain_one
+            fi
+          done
+          while [ "${#pids[@]}" -gt 0 ]; do
+            drain_one
           done
           exit "$failed"
       # An input that crashed a target
       - if: failure()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: fuzz-artifacts
           path: fuzz/artifacts

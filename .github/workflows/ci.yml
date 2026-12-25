@@ -1,20 +1,32 @@
 name: ci
 
 # Nothing the Rust jobs build or test reads these. docs/design.md isn't here:
-# a CLI test compares the config template with it. docs.yml checks every push.
+# a CLI test compares the config template with it. docs.yml checks every push,
+# and configs.yml checks desktops and migration examples.
 on:
   push:
     branches: [main]
-    paths-ignore: &docs
+    paths-ignore: &non-rust
       - "*.md"
       - "LICENSE-*"
+      - .git-blame-ignore-revs
       - .gitignore
       - .github/ISSUE_TEMPLATE/**
+      - .github/workflows/configs.yml
+      - .github/workflows/docs.yml
+      - .github/workflows/fuzz.yml
+      - .github/workflows/pages.yml
+      - .github/workflows/release.yml
+      - baseline/**
+      - desktops/**
       - docs/build-search.mjs
       - docs/crates/**
       - docs/site/**
+      - flake.nix
+      - packaging/**
+      - skills/**
   pull_request:
-    paths-ignore: *docs
+    paths-ignore: *non-rust
 
 permissions:
   contents: read
@@ -48,8 +60,16 @@ jobs:
           packages: pkg-config libfontconfig1-dev libpulse-dev libxkbcommon-dev libpam0g-dev
       - name: Check dependency licenses and advisories against deny.toml
         run: |
-          cargo install --locked cargo-deny@0.20.2
-          cargo deny check licenses advisories
+          set -euo pipefail
+          tmp=$(mktemp -d "$RUNNER_TEMP/cargo-deny.XXXXXX")
+          trap 'rm -rf "$tmp"' EXIT
+          curl -fsSL --retry 5 --retry-all-errors --connect-timeout 15 --max-time 60 \
+            https://github.com/EmbarkStudios/cargo-deny/releases/download/0.20.2/cargo-deny-0.20.2-x86_64-unknown-linux-musl.tar.gz \
+            -o "$tmp/cargo-deny.tar.gz"
+          echo "9f12ed4c49936e09b48bf862b595cde2fe64fcbd9d74dfacac6131ca824c8d5f  $tmp/cargo-deny.tar.gz" | sha256sum -c
+          tar -xzf "$tmp/cargo-deny.tar.gz" -C "$tmp" --strip-components=1 \
+            cargo-deny-0.20.2-x86_64-unknown-linux-musl/cargo-deny
+          "$tmp/cargo-deny" check licenses advisories
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo clippy -p crabshell-render -p crabshell-wayland -p crabshell --all-targets --features gpu -- -D warnings
@@ -84,7 +104,7 @@ jobs:
       - run: cargo test --workspace --config "$OPTIMIZE_RENDER" -- --test-threads=12
       # A golden that doesn't match leaves the picture it drew here
       - if: failure()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: golden-failures
           path: target/golden-failures
@@ -102,66 +122,40 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
+          key: semver
       - uses: ./.github/actions/apt-install
         with:
           packages: pkg-config libfontconfig1-dev libpulse-dev libxkbcommon-dev libpam0g-dev
-      - name: Find the latest stable release
-        id: stable
+      - name: Check public APIs against the latest stable release
         run: |
+          set -euo pipefail
           tag=$(git tag --sort=-v:refname | grep -E '^v[0-9]+[.][0-9]+[.][0-9]+$' | sed -n '1p')
           test -n "$tag"
-          echo "tag=$tag" >> "$GITHUB_OUTPUT"
-      - name: Check public APIs against the latest stable release
-        uses: obi1kenobi/cargo-semver-checks-action@ca1782ea2c032f531b2c3fc696c447fa4962536d # v2.10
-        with:
-          baseline-rev: ${{ steps.stable.outputs.tag }}
-          release-type: minor
-          exclude: crabshell-cli
-          feature-group: default-features
-          version: "0.52.0"
-      # The check leaves the release's sources here, and the next one would find
-      # every crate twice.
-      - run: rm -rf semver-checks
-      - name: Check GPU public APIs against the latest stable release
-        uses: obi1kenobi/cargo-semver-checks-action@ca1782ea2c032f531b2c3fc696c447fa4962536d # v2.10
-        with:
-          baseline-rev: ${{ steps.stable.outputs.tag }}
-          release-type: minor
-          exclude: crabshell-cli
-          feature-group: all-features
-          version: "0.52.0"
-          shared-key: gpu
-      - name: Compile the standalone migration examples
-        run: |
-          set -eu
-          cargo fetch --locked
-          port=$(mktemp -d)
-          trap 'rm -rf "$port"' EXIT
-          mkdir -p "$port/src/bin"
-          cp skills/port-quickshell-to-crabshell/references/*.rs "$port/src/bin/"
-          cp Cargo.lock "$port/"
-          cat > "$port/Cargo.toml" <<EOF
-          [package]
-          name = "migration-examples"
-          version = "0.0.0"
-          edition = "2024"
-          [dependencies]
-          crabshell = { path = "$PWD/crates/crabshell" }
-          EOF
-          cargo check --manifest-path "$port/Cargo.toml" --target-dir target --bins --offline
-      - name: Check base desktops against workspace crabshell
-        run: |
-          for dir in desktops/*/; do
-            echo "Checking $dir"
-            cargo update \
-              --manifest-path "${dir}Cargo.toml" \
-              --config "patch.crates-io.crabshell.path=\"$PWD/crates/crabshell\"" \
-              -p crabshell
-            cargo check \
-              --manifest-path "${dir}Cargo.toml" \
-              --target-dir target/desktops-check \
-              --config "patch.crates-io.crabshell.path=\"$PWD/crates/crabshell\""
-          done
+          tmp=$(mktemp -d "$RUNNER_TEMP/semver-checks.XXXXXX")
+          cleanup() {
+            git worktree remove --force "$tmp/baseline" 2>/dev/null || true
+            rm -rf "$tmp" target/semver-checks/semver-checks target/semver-checks/doc
+          }
+          trap cleanup EXIT
+          curl -fsSL --retry 5 --retry-all-errors --connect-timeout 15 --max-time 60 \
+            https://github.com/obi1kenobi/cargo-semver-checks/releases/download/v0.52.0/cargo-semver-checks-x86_64-unknown-linux-musl.tar.gz \
+            -o "$tmp/cargo-semver-checks.tar.gz"
+          echo "4fc67b86b97db25d0bb8b0b0b90210cdf59289c19af5b2ab75e1f6b6c2afc771  $tmp/cargo-semver-checks.tar.gz" | sha256sum -c
+          tar -xzf "$tmp/cargo-semver-checks.tar.gz" -C "$tmp" cargo-semver-checks
+          git worktree add --detach "$tmp/baseline" "$tag"
+          # Share target/semver-checks across both passes and with rust-cache.
+          export CARGO_TARGET_DIR="$PWD/target/semver-checks"
+          "$tmp/cargo-semver-checks" semver-checks check-release \
+            --baseline-root "$tmp/baseline" \
+            --release-type minor \
+            --exclude crabshell-cli \
+            --default-features
+          # Only these three crates have features beyond their defaults (gpu).
+          "$tmp/cargo-semver-checks" semver-checks check-release \
+            --baseline-root "$tmp/baseline" \
+            --release-type minor \
+            -p crabshell-render -p crabshell-wayland -p crabshell \
+            --all-features
 
   gpu:
     runs-on: ubuntu-latest
@@ -191,7 +185,7 @@ jobs:
           --config "$OPTIMIZE_RENDER" --
           --skip gpu --skip device --skip renderer --skip looks:: --skip sides::
       - if: failure()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: gpu-golden-failures
           path: target/golden-failures
@@ -236,8 +230,9 @@ jobs:
               cargo build -p crabshell --release --example desktop --example overview --example notes --example dashboard
               cargo test -p crabshell --test headless -- --ignored --test-threads=2 --skip bar:: --skip motion_control::
           # RSS, first frame, idle wakeups and switch latency, with nothing beside them.
+          # Shares the shell cache because it compiles the same release and headless deps.
           - suite: budgets
-            cache: budgets
+            cache: shell
             run: |
               cargo build -p crabshell --release --example counter --example bar
               CRABSHELL_MEASURE=1 cargo test -p crabshell --test headless measure_the_counter_bar -- --ignored --nocapture
@@ -252,12 +247,23 @@ jobs:
     steps:
       - name: Install build deps, Sway 1.12, labwc, PipeWire and Lavapipe
         run: |
-          pacman -Syu --noconfirm --needed \
-            git curl unzip zstd ca-certificates rustup pkgconf procps-ng tzdata \
-            fontconfig noto-fonts-emoji hicolor-icon-theme dbus glib2 \
-            libpulse libxkbcommon pam \
-            sway labwc grim wl-clipboard \
+          packages=(
+            git curl unzip zstd ca-certificates rustup pkgconf procps-ng tzdata
+            fontconfig noto-fonts-emoji hicolor-icon-theme dbus glib2
+            libpulse libxkbcommon pam
+            sway labwc grim wl-clipboard
             pipewire pipewire-pulse vulkan-swrast
+          )
+          sed -i 's/^#\?ParallelDownloads.*/ParallelDownloads = 10/' /etc/pacman.conf
+          # Retry only package downloads so an interrupted install never leaves a broken DB.
+          for attempt in 1 2 3 4; do
+            rm -f /var/lib/pacman/db.lck
+            timeout -k 5 90 pacman -Syuw --noconfirm --needed "${packages[@]}" && break
+            echo "::warning::pacman download attempt $attempt failed or stalled"
+            [ "$attempt" -lt 4 ] || exit 1
+            sleep 2
+          done
+          pacman -Su --noconfirm --needed "${packages[@]}"
           # Arch's sway/labwc/pipewire binaries can carry cap_sys_nice, which Docker rejects with EPERM on exec.
           for bin in /usr/bin/sway /usr/bin/labwc /usr/bin/pipewire; do
             if [ -f "$bin" ] && [ ! -L "$bin" ]; then
@@ -287,13 +293,13 @@ jobs:
           RUN: ${{ matrix.run }}
         run: runuser -u tester -- env -u SWAYSOCK HOME=/home/tester bash -euxc "$RUN"
       - if: always() && matrix.suite == 'budgets'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: headless-measurements
           path: target/tmp/headless/measurements.txt
           if-no-files-found: ignore
       - if: failure()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: headless-${{ matrix.suite }}-golden-failures
           path: |
