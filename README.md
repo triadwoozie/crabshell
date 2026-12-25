@@ -4,7 +4,13 @@
 
 a rust replacement for quickshell for sway, hyprland, niri and other wlroots compositors. your whole desktop shell is a rust crate. see the [docs overview](https://w0x7y.dev/crabshell/docs/).
 
-in [crabshell 1.4 benchmarks](https://w0x7y.dev/crabshell/docs/performance.html), a 3-window shell with wallpaper, bar and dashboard used 32.7 MiB on cpu vs 279.8 MiB in quickshell 0.3.2 on opengl (163.6 MiB software). a live service bar used 22.6 MiB.
+| shell                       | idle ram  |
+| --------------------------- | --------- |
+| quickshell 0.3.2 (opengl)   | 279.8 MiB |
+| quickshell 0.3.2 (software) | 163.6 MiB |
+| crabshell 1.4               | 32.7 MiB  |
+
+see [the performance page](https://w0x7y.dev/crabshell/docs/performance.html#comparison) for test details, hardware and full benchmarks.
 
 ### ai disclosure
 
